@@ -175,7 +175,7 @@ async function start() {
   const cabNow = () => player.cabHere()
   const stepCtl = (id, d, min, max) => { const c = cabNow(); if (!c) return; const v = Math.max(min, Math.min(max, Math.round(((sim.controls[id] ?? 0) + d) * 100) / 100)); const r = sim.set(id, v, c); if (r && r.ok === false) toast(r.reason) }
   const toggle = (id, vals = [0, 1]) => { const c = cabNow(); if (!c) return; const i = vals.indexOf(sim.controls[id] ?? 0); const r = sim.set(id, vals[(i + 1) % vals.length], c); if (r && r.ok === false) toast(r.reason) }
-  const momentary = { Space: 'sifaPedal', KeyN: 'hornHigh', KeyB: 'hornLow', KeyX: 'sander' }
+  const momentary = { Space: 'sifaPedal', KeyC: 'hornHigh', KeyB: 'hornLow', KeyX: 'sander' }
   const actions = {
     stand: () => player.stand(),
   }
@@ -319,7 +319,7 @@ const KEYS = [
   { key: 'R / F', what: 'seated: direction switch forward / back' },
   { key: 'P  M  U', what: 'seated: pantograph, main circuit breaker, parking brake' },
   { key: 'Space', what: 'Sifa (vigilance) pedal' },
-  { key: 'N / B', what: 'horn high / low' },
+  { key: 'C / B', what: 'horn high / low' },
   { key: 'X', what: 'sand' },
   { key: 'L  K  Y', what: 'signal lights, cab light, wiper' },
   { key: 'Backspace', what: 'emergency stop' },

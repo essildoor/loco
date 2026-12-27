@@ -4,7 +4,7 @@ import * as THREE from 'three'
 
 const KEY = {
   panto: 'P', mcb: 'M', parkingBrake: 'U', throttle: 'W / S', trainBrake: 'D / A', locoBrake: 'T / G', reverser: 'R / F',
-  headlights: 'L', cabLight: 'K', wiper: 'Y', sifaPedal: 'Space', hornHigh: 'N', hornLow: 'B', sander: 'X',
+  headlights: 'L', cabLight: 'K', wiper: 'Y', sifaPedal: 'Space', hornHigh: 'C', hornLow: 'B', sander: 'X',
 }
 const _box = new THREE.Box3(), _c = new THREE.Vector3(), _p = new THREE.Vector3(), _l = new THREE.Vector3()
 

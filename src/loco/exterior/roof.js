@@ -73,11 +73,10 @@ function pantoBase() {
   g.lathe([[0.03, 0], [0.085, 0.005], [0.085, 0.02], [0.07, 0.035], [0.092, 0.06], [0.07, 0.085], [0.092, 0.11], [0.07, 0.135], [0.092, 0.16], [0.07, 0.185], [0.085, 0.20], [0.085, 0.215], [0.03, 0.22]], 18, C.rubber, 0.7, 0, mat4(-0.14, 0.27, 0.36, Math.PI / 2, 0, 0))
   g.box(0.20, 0.16, 0.02, -0.14, 0.27, 0.59, 0x45484b, 0.5, 0.6, { r: 0.004 })
   g.cylAB([-0.14, 0.27, 0.36], [-0.14, 0.27, P.A[0] + 0.02], 0.014, 0.014, C.steel, 0.35, 1, 8)
-  for (const x of [0.10, 0.20]) g.spring(x, 0, 0, 0.36, 0.03, 0.006, 12, C.steelDark, 0.4, 0.9, 5, 10)
+  for (const x of [0.16, 0.25]) g.with(mat4(x, 0.265, -0.42, Math.PI / 2, 0, 0), q => { q.spring(0, 0, 0, 0.50, 0.026, 0.0055, 16, C.steelDark, 0.4, 0.9, 5, 10); q.cylAB([0, 0.50, 0], [0, 0.56, 0], 0.008, 0.008, C.steel, 0.4, 1, 6) })
   g.tube([[-0.14, 0.27, 0.60], [-0.14, 0.20, 0.68], [-0.30, 0.10, 0.72], [-0.30, 0.01, 0.72]], 0.012, C.copper, 0.4, 1, { radial: 6, seg: 12 })
   // current shunts (braided copper) from the frame to the arm axle
   g.tube([[0.26, 0.24, P.A[0] - 0.03], [0.25, 0.30, P.A[0] - 0.09], [0.22, 0.33, P.A[0] - 0.03]], 0.012, C.copper, 0.55, 0.9, { radial: 6, seg: 8 })
-  // the lowering springs lie along the frame: rotate them (they were made along +Y)
   return g
 }
 function pantoLower() {

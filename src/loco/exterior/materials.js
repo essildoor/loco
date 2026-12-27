@@ -15,7 +15,7 @@ const BEGIN_V = `#include <begin_vertex>\nvPbr = pbr; vLp = position; vLn = norm
 
 /** body paint: clear-coated, dusty low down and on upward faces, rain streaks */
 export function makePaint() {
-  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.07, envMapIntensity: 1.0 })
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.07, envMapIntensity: 0.85 })
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VARY_V).replace('#include <begin_vertex>', BEGIN_V)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', VARY_F)
@@ -34,6 +34,9 @@ export function makePaint() {
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor * vPbr.x, 0.92, lDirt);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = vPbr.y;`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= (1.0 - 0.9 * lDirt) * step(vPbr.x, 1.5);\nmaterial.clearcoatRoughness = mix(material.clearcoatRoughness, 0.45, lDirt);\n#endif`)
+      // the sky of a game scene is far brighter against its sun than the real one: hold the sky sheen down so the
+      // colour stays saturated (sun highlights are untouched)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.4;\n#ifdef USE_CLEARCOAT\nclearcoatSpecularIndirect *= 0.4;\n#endif`)
   }
   m.customProgramCacheKey = () => 'loco-paint'
   return m
@@ -125,7 +128,7 @@ export function makeDecalMaterial(texture) {
 // ---- palette (sRGB hex) ----------------------------------------------------------------------------------------
 export const C = {
   red: 0x7e0d11,          // body
-  graphite: 0x1c1e21,     // front mask
+  graphite: 0x141517,     // front mask
   sill: 0x25272a,         // frame / sill
   roof: 0x878b90,         // roof skin
   well: 0x54585c,         // roof well floor (non-slip coating)
@@ -138,7 +141,7 @@ export const C = {
   tread: 0xc9ccd0,        // polished running surface
   alu: 0xa9adb1,
   stainless: 0xb9bcc0,
-  copper: 0xb87344,
+  copper: 0x9a5f3a,
   brass: 0xa88a3c,
   insul: 0x8d949a,        // silicone insulator sheds
   insulBrown: 0x5b2a1c,

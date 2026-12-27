@@ -34,7 +34,7 @@ function wheelsetGeo() {
 }
 /** the two friction rings bolted to the web of one wheel. s: +1 for the wheel at +x */
 function discGeo(s) {
-  const g = new Geo(), f = 0x6c6d6f
+  const g = new Geo(), f = 0x58595c
   g.push(mat4(0, 0, 0, 0, 0, 0, s, 1, 1))
   g.lathe([[0.478, 0.085, 0x4a4541, 0.6, 0.6], [0.478, 0.119, f, 0.36, 1], [0.212, 0.119, 0x4a4541, 0.6, 0.6], [0.212, 0.085]], 56, f, 0.36, 1, toX(XB, 0, 0), 0.3)
   g.lathe([[0.212, 0.05, 0x4a4541, 0.6, 0.6], [0.212, 0.016, f, 0.36, 1], [0.478, 0.016, 0x4a4541, 0.6, 0.6], [0.478, 0.05]], 56, f, 0.36, 1, toX(XB, 0, 0), 0.3)

@@ -60,6 +60,11 @@ function atlas() {
     c.strokeStyle = '#08090a'; c.lineWidth = 5; c.beginPath(); c.roundRect(8, 8, w - 16, h - 16, 12); c.stroke()
     for (const y of [50, h - 50]) { c.fillStyle = '#9a9da0'; c.beginPath(); c.arc(w - 34, y, 10, 0, 7); c.fill(); c.fillStyle = '#08090a'; c.fillRect(w - 40, y - 2, 12, 4) }
   })
+  item('hatch', 920, 600, 620, 300, (w, h) => {
+    c.strokeStyle = 'rgba(0,0,0,0.9)'; c.lineWidth = 5; c.beginPath(); c.roundRect(8, 8, w - 16, h - 16, 26); c.stroke()
+    c.strokeStyle = 'rgba(120,124,128,0.35)'; c.lineWidth = 2; c.beginPath(); c.roundRect(12, 12, w - 24, h - 24, 23); c.stroke()
+    for (const x of [70, w - 70]) { c.fillStyle = '#8f9295'; c.beginPath(); c.arc(x, h - 34, 9, 0, 7); c.fill(); c.fillStyle = '#08090a'; c.fillRect(x - 7, h - 36, 14, 4) }
+  })
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8
   return { tex, items }
 }
@@ -87,7 +92,7 @@ export function buildDecals() {
   const W = B.W
   for (const [ei, ry] of [[1, 0], [2, Math.PI]]) {
     g.push(new THREE.Matrix4().makeRotationY(ry))
-    putFront('num', 1.875, 0.105)
+    putFront('num', 1.875, 0.105); putFront('hatch', 1.625, 0.36)
     for (const s of [1, -1]) {
       const n = [s, 0, 0]
       put('num', [s * W, 1.98, 6.18], n, 0.125); put('uic', [s * W, 1.84, 6.18], n, 0.05)

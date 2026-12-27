@@ -310,6 +310,8 @@ export function buildBody() {
     }
   }
   seam(B.CAB_Z, B.YB); seam(-B.CAB_Z, B.YB)
+  // joint between the frame sill and the side wall
+  for (const s of [1, -1]) trim.quadTo([s * (W + 0.0012), B.SILL_Y - 0.004, -B.CAB_Z], [s * (W + 0.0012), B.SILL_Y - 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, -B.CAB_Z], [s, 0, 0], C.black, 0.8, 0)
   for (const z of [-4.8, -1.6, 1.6, 4.8]) seam(z, B.YS, 0.003)
 
   return { paint, inner, glass, trim, rows }

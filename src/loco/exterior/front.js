@@ -71,8 +71,8 @@ function buffer(s) {
   g.lathe([[0.135, 0], [0.135, 0.05], [0.118, 0.07], [0.118, 0.33], [0.124, 0.33], [0.124, 0.36], [0.10, 0.36]], 28, C.sill, 0.6, 0.3, mat4(x, y, BEAM_Z + 0.03, Math.PI / 2, 0, 0))
   g.lathe([[0.098, 0], [0.098, 0.28], [0.13, 0.30]], 28, 0x3b3d3f, 0.32, 1, mat4(x, y, BEAM_Z + 0.33, Math.PI / 2, 0, 0))
   // head plate: rectangular with rounded corners, slightly convex, greasy face
-  g.box(0.52, 0.34, 0.036, x, y, BUF_FACE - 0.020, 0x35373a, 0.5, 0.9, { r: 0.016, seg: 2 })
-  g.add(new THREE.SphereGeometry(1.6, 16, 6, 0, Math.PI * 2, 0, 0.105), 0x2a2b2d, 0.28, 1, mat4(x, y, BUF_FACE - 1.6 - 0.001, Math.PI / 2, 0, 0, 1.52, 1, 1))
+  g.box(0.52, 0.34, 0.036, x, y, BUF_FACE - 0.027, 0x35373a, 0.5, 0.9, { r: 0.016, seg: 2 })
+  g.add(new THREE.SphereGeometry(1.6, 16, 6, 0, Math.PI * 2, 0, 0.105), 0x3b3d40, 0.22, 1, mat4(x, y, BUF_FACE - 1.6 - 0.001, Math.PI / 2, 0, 0, 1.52, 1, 1))
   return g
 }
 
@@ -177,7 +177,7 @@ function glowMesh(points, mat) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(corner, 2)); g.setAttribute('dir', new THREE.Float32BufferAttribute(dir, 3))
   g.setIndex(idx); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.4, 9.2), 3)
-  const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 5; m.visible = false
+  const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 5; m.visible = false; shell(m, 'lampGlow')
   return m
 }
 
@@ -251,7 +251,7 @@ export function buildFront(group, mats) {
     const rake = Math.atan2(0.67, 1.22)
     for (const s of [1, -1]) {
       const mount = new THREE.Group(), arm = wiperGeo().mesh(mats.multi, `wiper${e}${s > 0 ? 'L' : 'R'}`)
-      mount.position.set(s * 0.40, 2.262, frontAt(s * 0.40, 2.262) + 0.012); mount.rotation.x = -rake
+      mount.position.set(s * 0.13, 2.262, frontAt(s * 0.13, 2.262) + 0.012); mount.rotation.x = -rake
       mount.add(arm); shell(arm)
       const holder = new THREE.Group(); holder.applyMatrix4(R); holder.add(mount); group.add(holder)
       wipers.push({ arm, s, end: e })
@@ -279,14 +279,14 @@ export function buildFront(group, mats) {
       const isLead = lead === 0 ? true : lead === endSign
       const w = head > 0 && isLead ? (head > 1 ? 1 : 0.45) : 0, r = head > 0 && lead !== 0 && !isLead ? 1 : 0
       L.white.material.emissiveIntensity = w * 60; L.red.material.emissiveIntensity = r * 9
-      L.glowW.visible = w > 0; L.glowW.material.uniforms.uPower.value = w * 1.6; L.glowW.material.uniforms.uSize.value = 0.30 + 0.5 * w
-      L.glowR.visible = r > 0; L.glowR.material.uniforms.uPower.value = r * 0.9; L.glowR.material.uniforms.uSize.value = 0.30
+      L.glowW.visible = w > 0; L.glowW.material.uniforms.uPower.value = 0.35 + w * 0.75; L.glowW.material.uniforms.uSize.value = 0.20 + 0.26 * w
+      L.glowR.visible = r > 0; L.glowR.material.uniforms.uPower.value = r * 0.75; L.glowR.material.uniforms.uSize.value = 0.20
     }
     const sgn = lead < 0 ? -1 : 1, on = head > 0 && lead !== 0
     for (let k = 0; k < 3; k++) {
       const sp = spots[k], h = sp.userData.home
       sp.position.set(sgn * h[0], h[1], sgn * h[2]); sp.target.position.set(sgn * h[0] * 0.6, k === 2 ? 0.4 : 0.1, sgn * (h[2] + (k === 2 ? 70 : 45)))
-      sp.intensity = on ? (head > 1 ? (k === 2 ? 2200 : 3800) : (k === 2 ? 120 : 260)) : 0
+      sp.intensity = on ? (head > 1 ? (k === 2 ? 1800 : 3000) : (k === 2 ? 90 : 200)) : 0
     }
     // wipers of the active cab
     const wmode = state.wiper ?? 0
@@ -297,7 +297,7 @@ export function buildFront(group, mats) {
         const period = wmode === 2 ? 1.5 : 4.5, ph = (wt % period) / 1.5
         f = ph < 1 ? 0.5 - 0.5 * Math.cos(ph * Math.PI * 2) : 0
       }
-      w.arm.rotation.z = -w.s * (0.10 + 1.05 * f)
+      w.arm.rotation.z = -w.s * (1.33 - 1.24 * f)        // parked low along the bottom edge, sweeping up towards the centre
     }
   }
   return { update }

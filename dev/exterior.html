@@ -103,6 +103,12 @@ function loop() {
     document.getElementById('i').textContent = q.has('hud') ? JSON.stringify(window.__info) : ''
     window.__ext = ext; window.__state = state; window.__ready = true
   }
+  if (n === 90 && q.has('perf')) {
+    // GPU cost of a frame: timed renders with a blocking readback after each
+    const gl = r.getContext(), px = new Uint8Array(4), t0 = performance.now()
+    for (let k = 0; k < 30; k++) { comp.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) }
+    window.__perf = { msPerFrame: +((performance.now() - t0) / 30).toFixed(2) }
+  }
   requestAnimationFrame(loop)
 }
 loop()

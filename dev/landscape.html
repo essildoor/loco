@@ -1,0 +1,99 @@
+<!doctype html><meta charset="utf-8"><title>landscape</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}#hud{position:fixed;left:8px;top:6px;color:#fff;font:12px/1.4 ui-monospace,monospace;text-shadow:0 0 3px #000;white-space:pre;pointer-events:none}</style>
+<div id="hud"></div>
+<script type="module">
+// Dev page for the landscape alone: own renderer, fly camera.
+//   ?cam=x,y,z&look=x,y,z      camera and what it looks at
+//   ?s=2000[&h=2.8][&rev=1]    the driver's eye on the main line at chainage s, looking along the line
+//   ?fov=60 &hud=0 &shadows=0 &exposure=0.5 &tm=aces|agx|neutral
+// Keys: WASD move, QE down/up, shift = fast, drag = look.  window.__info = {fps, drawCalls, triangles}; window.__bench(n).
+import * as THREE from 'three'
+globalThis.__LANDSCAPE_DEBUG = Object.fromEntries(new URLSearchParams(location.search))
+const { createLandscape, groundHeight } = await import('/src/world/landscape.js')
+import { trackPose, PLACES, MAIN_LENGTH } from '/src/sim/track.js'
+const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d, vec = (k) => q.get(k)?.split(',').map(Number)
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement)
+renderer.shadowMap.enabled = q.get('shadows') !== '0'; renderer.shadowMap.type = THREE.PCFSoftShadowMap
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(num('fov', 60), innerWidth / innerHeight, 0.15, 45000)
+let yaw = 0, pitch = 0
+const setLook = (p, t) => { camera.position.set(...p); const d = new THREE.Vector3(...t).sub(camera.position).normalize(); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(d.y) }
+if (q.has('s')) {
+  const s = num('s', 700), rev = q.get('rev') === '1' ? -1 : 1, p = trackPose('main', s), h = num('h', 2.8)
+  setLook([p.x, h, p.z], [p.x + Math.cos(p.h) * 100 * rev, h - 1.5, p.z + Math.sin(p.h) * 100 * rev])
+} else if (q.has('cam')) setLook(vec('cam'), vec('look') ?? [0, 0, 0])
+else { const l = PLACES.locoStartPose; setLook([l.x - 22, groundHeight(l.x - 22, l.z + 24) + 1.7, l.z + 24], [l.x + 4, 2.2, l.z]) }
+const info = window.__info = { fps: 0, drawCalls: 0, triangles: 0 }
+const t0 = performance.now()
+const land = await createLandscape({ scene, renderer, camera, onProgress: (f, l) => { document.getElementById('hud').textContent = `loading ${l} ${(f * 100) | 0}%` } })
+info.buildMs = Math.round(performance.now() - t0); info.stats = land.stats
+Object.assign(window, { __scene: scene, __land: land, __renderer: renderer, __camera: camera, THREE })
+const tm = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping, none: THREE.NoToneMapping }
+renderer.toneMapping = q.has('tm') ? tm[q.get('tm')] : land.look.toneMapping
+renderer.toneMappingExposure = num('exposure', land.look.exposure)
+scene.environmentIntensity = num('env', land.look.envIntensity)
+// a stand-in for the locomotive, so scale and lighting can be judged (?box=0 hides it)
+if (q.get('box') !== '0') {
+  const l = PLACES.locoStartPose
+  const box = new THREE.Mesh(new THREE.BoxGeometry(18.6, 3.2, 3.0), new THREE.MeshPhysicalMaterial({ color: 0x9a1a1e, roughness: 0.3, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.08 }))
+  box.position.set(l.x, 2.3, l.z); box.castShadow = box.receiveShadow = true; scene.add(box)
+}
+const keys = new Set()
+addEventListener('keydown', e => keys.add(e.code)); addEventListener('keyup', e => keys.delete(e.code))
+let drag = false
+renderer.domElement.addEventListener('pointerdown', () => drag = true); addEventListener('pointerup', () => drag = false)
+addEventListener('pointermove', e => { if (drag) { yaw -= e.movementX * 0.003; pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * 0.003)) } })
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() })
+const fwd = new THREE.Vector3(), rgt = new THREE.Vector3(), state = {}, ctx = { camera, time: 0 }
+function step(dt) {
+  camera.rotation.set(pitch, yaw, 0, 'YXZ')
+  const v = (keys.has('ShiftLeft') ? 60 : 8) * dt
+  fwd.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)); rgt.set(Math.cos(yaw), 0, -Math.sin(yaw))
+  if (keys.has('KeyW')) camera.position.addScaledVector(fwd, v); if (keys.has('KeyS')) camera.position.addScaledVector(fwd, -v)
+  if (keys.has('KeyD')) camera.position.addScaledVector(rgt, v); if (keys.has('KeyA')) camera.position.addScaledVector(rgt, -v)
+  if (keys.has('KeyE')) camera.position.y += v; if (keys.has('KeyQ')) camera.position.y -= v
+  camera.updateMatrixWorld()
+  ctx.time += dt
+  land.update(state, dt, ctx)
+  renderer.render(scene, camera)
+}
+/** Bench with groups of objects hidden in turn (by name prefix): where the frame time goes. */
+window.__profile = (n = 30) => {
+  const out = { all: window.__bench(n) }
+  const vis = (pre, v) => scene.traverse(o => { if (o.name.startsWith(pre) && (o.isMesh || o.isGroup)) o.userData._hid = v ? undefined : (o.userData._hid ?? o.visible), o.visible = v ? (o.userData._hidV ?? o.visible) : false })
+  const groups = {}
+  scene.traverse(o => { if (!o.isMesh) return; const k = o.name.startsWith('impostors-') ? 'impostors' : /-L\d-/.test(o.name) ? 'near' : o.name.split('-')[0] || 'other'; (groups[k] ||= []).push(o) })
+  for (const [k, list] of Object.entries(groups)) {
+    const was = list.map(o => o.visible); list.forEach(o => o.visible = false)
+    const b = window.__bench(n); out['without ' + k] = { ms: b.ms, calls: b.drawCalls, tris: b.triangles, objects: list.length }
+    list.forEach((o, i) => o.visible = was[i])
+  }
+  renderer.shadowMap.enabled = false; land.sun.castShadow = false
+  const b = window.__bench(n); out['without shadows'] = { ms: b.ms, calls: b.drawCalls, tris: b.triangles }
+  renderer.shadowMap.enabled = true; land.sun.castShadow = true
+  return out
+}
+/** Render n frames back to back and wait for the GPU: milliseconds per frame, free of the 60 Hz cap. */
+window.__bench = (n = 60, move = 0) => {
+  const gl = renderer.getContext(), px = new Uint8Array(4)
+  step(0.016); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+  const t = performance.now()
+  for (let i = 0; i < n; i++) { if (move) { camera.position.x += move * 0.016 } step(0.016) }
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+  const ms = (performance.now() - t) / n
+  return { ms: +ms.toFixed(2), fps: Math.round(1000 / ms), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, programs: renderer.info.programs.length, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }
+}
+let frames = 0, last = performance.now(), acc = 0, n = 0
+const hud = document.getElementById('hud'); if (q.get('hud') === '0') hud.style.display = 'none'
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now
+  step(dt); acc += dt; n++
+  if (acc > 0.5) {
+    info.fps = Math.round(n / acc); info.drawCalls = renderer.info.render.calls; info.triangles = renderer.info.render.triangles; acc = 0; n = 0
+    const p = camera.position
+    hud.textContent = `${info.fps} fps  ${info.drawCalls} draws  ${(info.triangles / 1000) | 0}k tris  build ${info.buildMs} ms\ncam ${p.x.toFixed(0)},${p.y.toFixed(1)},${p.z.toFixed(0)}`
+  }
+  if (++frames === 6) window.__ready = true
+})
+</script>

@@ -1,0 +1,267 @@
+// The terrain mesh: one quadtree over 65 km, leaf size chosen by the distance to the railway (2 m quads on the
+// formation, 512 m quads in the far ranges), every leaf a 16 x 16 grid whose edge vertices are snapped onto its coarser
+// neighbour's edge, so there are no cracks and no skirts. The leaves are merged into ~512 m batches (one draw each).
+// Nothing here depends on the camera: no LOD switching at run time, no hitches at 160 km/h.
+import * as THREE from 'three'
+import { groundHeight, railDistance, forestDensity, detailDistance, PORTAL_X, LAKE } from './height.js'
+
+const N = 16
+const ROOT = { x0: -30720, z0: -32768, size: 65536 }
+const LEVELS = [[10, 32], [46, 64], [170, 128], [420, 256], [950, 512], [2100, 1024], [4800, 2048], [10000, 4096]]
+const targetSize = (d) => { for (const [lim, s] of LEVELS) if (d < lim) return s; return 8192 }
+const wants = (x0, z0, size) => size > targetSize(Math.max(0, detailDistance(x0 + size / 2, z0 + size / 2) - size * 0.7072))
+
+function collectLeaves() {
+  const leaves = []
+  const walk = (x0, z0, size) => {
+    if (size > 32 && wants(x0, z0, size)) { const h = size / 2; walk(x0, z0, h); walk(x0 + h, z0, h); walk(x0, z0 + h, h); walk(x0 + h, z0 + h, h) }
+    else leaves.push({ x0, z0, size })
+  }
+  walk(ROOT.x0, ROOT.z0, ROOT.size)
+  return leaves
+}
+/** Size of the leaf that contains a point (the same descent as collectLeaves). */
+function leafSizeAt(x, z) {
+  let x0 = ROOT.x0, z0 = ROOT.z0, size = ROOT.size
+  if (x < x0 || z < z0 || x >= x0 + size || z >= z0 + size) return 0
+  while (size > 32 && wants(x0, z0, size)) { size /= 2; if (x >= x0 + size) x0 += size; if (z >= z0 + size) z0 += size }
+  return size
+}
+
+const hg = new Float64Array((N + 3) * (N + 3))
+function fillLeaf(leaf, pos, nrm, mat, o) {
+  const { x0, z0, size } = leaf, q = size / N, W = N + 3
+  for (let j = -1; j <= N + 1; j++) for (let i = -1; i <= N + 1; i++) hg[(j + 1) * W + i + 1] = groundHeight(x0 + i * q, z0 + j * q)
+  // coarser neighbours: west, east, north (z-), south (z+)
+  const nb = [leafSizeAt(x0 - 1, z0 + size / 2), leafSizeAt(x0 + size + 1, z0 + size / 2), leafSizeAt(x0 + size / 2, z0 - 1), leafSizeAt(x0 + size / 2, z0 + size + 1)]
+  const snap = (c, fixed, alongX, qn) => {      // height of the coarse edge at coordinate c along it
+    const a = Math.floor(c / qn) * qn
+    if (c - a < 1e-6) return NaN
+    const ha = alongX ? groundHeight(a, fixed) : groundHeight(fixed, a), hb = alongX ? groundHeight(a + qn, fixed) : groundHeight(fixed, a + qn)
+    return ha + (hb - ha) * (c - a) / qn
+  }
+  let minY = 1e9, maxY = -1e9
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+    const x = x0 + i * q, z = z0 + j * q, k = (j + 1) * W + i + 1
+    let h = hg[k]
+    if (i === 0 && nb[0] > size) { const s = snap(z, x, false, nb[0] / N); if (s === s) h = s }
+    else if (i === N && nb[1] > size) { const s = snap(z, x, false, nb[1] / N); if (s === s) h = s }
+    if (j === 0 && nb[2] > size) { const s = snap(x, z, true, nb[2] / N); if (s === s) h = s }
+    else if (j === N && nb[3] > size) { const s = snap(x, z, true, nb[3] / N); if (s === s) h = s }
+    pos[o * 3] = x; pos[o * 3 + 1] = h; pos[o * 3 + 2] = z
+    const nx = -(hg[k + 1] - hg[k - 1]) / (2 * q), nz = -(hg[k + W] - hg[k - W]) / (2 * q), il = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
+    nrm[o * 3] = nx * il; nrm[o * 3 + 1] = il; nrm[o * 3 + 2] = nz * il
+    const D = size <= 256 ? railDistance(x, z) : 1e9
+    mat[o * 2] = Math.min(64, D); mat[o * 2 + 1] = forestDensity(x, z, h, D)
+    if (h < minY) minY = h; if (h > maxY) maxY = h
+    o++
+  }
+  leaf.minY = minY; leaf.maxY = maxY
+}
+
+/** Tileable smooth noise texture, three independent channels (macro colour variation, blend break-up, canopy). */
+export function makeNoiseTexture(size = 256) {
+  const data = new Uint8Array(size * size * 4)
+  let seed = 9001
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+  for (let c = 0; c < 4; c++) {
+    const acc = new Float32Array(size * size)
+    let amp = 0.5, tot = 0
+    for (const G of [8, 16, 32, 64]) {
+      const g = new Float32Array(G * G); for (let i = 0; i < G * G; i++) g[i] = rnd()
+      const s = G / size
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const fx = x * s, fy = y * s, ix = Math.floor(fx), iy = Math.floor(fy)
+        let u = fx - ix, v = fy - iy; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v)
+        const x1 = (ix + 1) % G, y1 = (iy + 1) % G
+        const a = g[iy * G + ix], b = g[iy * G + x1], cc = g[y1 * G + ix], d = g[y1 * G + x1]
+        acc[y * size + x] += amp * (a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v)
+      }
+      tot += amp; amp *= 0.5
+    }
+    // stretch to the full range: the shaders threshold these
+    let mn = 1e9, mx = -1e9
+    for (let i = 0; i < acc.length; i++) { mn = Math.min(mn, acc[i]); mx = Math.max(mx, acc[i]) }
+    for (let i = 0; i < acc.length; i++) data[i * 4 + c] = Math.round(255 * (acc[i] - mn) / (mx - mn))
+  }
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter
+  t.generateMipmaps = true; t.needsUpdate = true
+  return t
+}
+
+const LAYERS = ['rocky_trail', 'forest_leaves_02', 'leaves_forest_ground', 'forest_ground_04', 'rock_face_03', 'gray_rocks']
+async function loadArrays(renderer, base = '/tex/') {
+  const R = 1024, n = LAYERS.length
+  const diff = new Uint8Array(R * R * 4 * n), nor = new Uint8Array(R * R * 4 * n)
+  const cv = document.createElement('canvas'); cv.width = cv.height = R
+  const cx = cv.getContext('2d', { willReadFrequently: true })
+  const load = (url) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('texture ' + url)); im.src = url })
+  const imgs = await Promise.all(LAYERS.flatMap(a => [load(`${base}${a}/diff_1k.jpg`), load(`${base}${a}/nor_gl_1k.jpg`)]))
+  for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) {
+    cx.drawImage(imgs[i * 2 + k], 0, 0, R, R)
+    ;(k ? nor : diff).set(cx.getImageData(0, 0, R, R).data, i * R * R * 4)
+  }
+  const mk = (data, srgb) => {
+    const t = new THREE.DataArrayTexture(data, R, R, n)
+    t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter
+    t.generateMipmaps = true; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true
+    return t
+  }
+  return { diff: mk(diff, true), nor: mk(nor, false) }
+}
+
+function makeMaterial(tex, noiseTex) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
+  m.userData.uniforms = {
+    tDiff: { value: tex.diff }, tNor: { value: tex.nor }, tNoise: { value: noiseTex },
+    uBore: { value: new THREE.Vector3(PORTAL_X - 0.05, 6.5, 9.2) },
+    uLake: { value: new THREE.Vector4(LAKE.x, LAKE.z, LAKE.level, 0) },
+  }
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, m.userData.uniforms)
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aM;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vM;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normal;\nvM = aM;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+precision highp sampler2DArray;
+uniform sampler2DArray tDiff; uniform sampler2DArray tNor; uniform sampler2D tNoise;
+uniform vec3 uBore; uniform vec4 uLake;
+varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vM;
+vec3 gNrm; float gRough;
+// one ground layer: near tiling (with its normal map) up close, a coarser tiling further out
+void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNear, vec3 tint, inout vec3 col, inout vec2 nrm, inout float wsum) {
+  if (w < 0.004) return;
+  vec3 c = vec3(0.0);
+  if (fNear > 0.0) {
+    c += fNear * textureGrad(tDiff, vec3(uvN, id), dxN, dyN).rgb;
+    nrm += w * fNear * (textureGrad(tNor, vec3(uvN, id), dxN, dyN).xy * 2.0 - 1.0);
+  }
+  if (fNear < 1.0) c += (1.0 - fNear) * textureGrad(tDiff, vec3(uvF, id), dxN * 0.13, dyN * 0.13).rgb;
+  col += w * c * tint; wsum += w;
+}`)
+      .replace('#include <map_fragment>', `
+  if (vWPos.x < uBore.x && abs(vWPos.z) < uBore.y && vWPos.y < uBore.z) discard;   // the tunnel bore
+  {
+    vec3 wp = vWPos; vec3 wn = normalize(vWNrm);
+    float dist = length(vViewPosition);
+    float slope = 1.0 - wn.y;
+    float D = vM.x, forest = vM.y;
+    vec3 nz1 = texture2D(tNoise, wp.xz / 41.0).rgb;
+    vec3 nz2 = texture2D(tNoise, wp.xz / 263.0).rgb;
+    vec3 nz3 = texture2D(tNoise, wp.xz / 2100.0).rgb;
+    vec2 uvN = wp.xz / 3.1, uvF = wp.xz / 23.7;
+    vec2 dxN = dFdx(uvN), dyN = dFdy(uvN);
+    float fNear = 1.0 - smoothstep(16.0, 60.0, dist);
+    float alt = wp.y + (nz2.r - 0.5) * 160.0;
+    // weights
+    float wSteep = smoothstep(0.30, 0.44, slope + (nz1.g - 0.5) * 0.10 + (nz2.g - 0.5) * 0.08);       // rock above ~47 deg
+    float wEarth = smoothstep(0.10, 0.19, slope + (nz1.r - 0.5) * 0.09) * (1.0 - wSteep);              // bare earth on cut slopes
+    float alpine = smoothstep(560.0, 860.0, alt);
+    float wScree = alpine * smoothstep(0.07, 0.2, slope + (nz1.b - 0.5) * 0.1) * (1.0 - wSteep);
+    wEarth *= 1.0 - alpine;
+    float wGravel = (1.0 - smoothstep(3.6, 7.6, D + (nz1.r - 0.5) * 4.5)) * step(D, 63.0);
+    float wBase = (1.0 - wSteep) * (1.0 - wEarth) * (1.0 - wScree);
+    float lit = smoothstep(0.25, 0.75, forest + (nz1.b - 0.5) * 0.5);
+    float wLitter = wBase * lit, wGrass = wBase * (1.0 - lit);
+    wGrass *= 1.0 - wGravel; wLitter *= 1.0 - wGravel; wEarth *= 1.0 - wGravel;
+    vec3 col = vec3(0.0); vec2 dn = vec2(0.0); float ws = 0.0;
+    float mv = 0.78 + 0.44 * nz2.b;                                    // patchiness at 100 m scale
+    vec3 dry = mix(vec3(1.0), vec3(1.12, 1.0, 0.72), alpine);          // alpine grass is straw coloured in autumn
+    layer(0.0, wGravel, uvN * 1.4, uvF, dxN * 1.4, dyN * 1.4, fNear, vec3(0.80, 0.78, 0.76), col, dn, ws);
+    layer(1.0, wGrass, uvN, uvF, dxN, dyN, fNear, vec3(0.95, 1.0, 0.80) * mv * dry, col, dn, ws);
+    layer(2.0, wLitter, uvN, uvF, dxN, dyN, fNear, vec3(0.86, 0.74, 0.62) * mv, col, dn, ws);
+    layer(3.0, wEarth, uvN, uvF, dxN, dyN, fNear, vec3(0.92, 0.84, 0.74) * (0.85 + 0.3 * nz2.b), col, dn, ws);
+    layer(5.0, wScree, uvN * 0.6, uvF * 0.35, dxN * 0.6, dyN * 0.6, fNear, vec3(0.86, 0.85, 0.84) * mv, col, dn, ws);
+    if (wSteep > 0.004) {                                              // rock: projected from the side it faces
+      vec3 bw = wn * wn; float bx = bw.x / max(1e-4, bw.x + bw.z);
+      vec2 ua = wp.zy / 7.0, ub = wp.xy / 7.0;
+      vec3 r = textureGrad(tDiff, vec3(ua, 4.0), dFdx(ua), dFdy(ua)).rgb * bx + textureGrad(tDiff, vec3(ub, 4.0), dFdx(ub), dFdy(ub)).rgb * (1.0 - bx);
+      vec2 uc = wp.xz / 61.0 + wp.y / 37.0;
+      r *= 0.75 + 0.5 * texture2D(tNoise, uc).g;
+      r = mix(vec3(dot(r, vec3(0.3, 0.5, 0.2))), r, 0.45) * vec3(0.92, 0.94, 1.0) * 1.15;   // grey limestone, not red sandstone
+      col += wSteep * r; ws += wSteep;
+    }
+    col /= max(ws, 1e-3); dn /= max(ws, 1e-3);
+    // under the trees beyond the shadow map: the ground is in shade
+    float farShade = forest * smoothstep(110.0, 170.0, dist);
+    col *= 1.0 - 0.5 * farShade;
+    // far away the forest reads as a canopy: gold and russet broadleaves, dark conifers gaining with height
+    float cn = texture2D(tNoise, wp.xz / 97.0).r, cn2 = texture2D(tNoise, wp.xz / 19.0).g;
+    float conif = smoothstep(0.38, 0.62, nz2.g * 0.75 + nz3.r * 0.25 + (wp.y - 120.0) / 1300.0);
+    vec3 broad = mix(vec3(0.50, 0.30, 0.055), vec3(0.36, 0.13, 0.035), smoothstep(0.35, 0.7, cn));
+    broad = mix(broad, vec3(0.30, 0.27, 0.05), smoothstep(0.62, 0.9, nz1.g) * 0.7);
+    vec3 canopy = mix(broad, vec3(0.035, 0.065, 0.03), conif) * (0.5 + 0.75 * cn2);
+    float wCan = smoothstep(0.2, 0.6, forest) * smoothstep(260.0, 620.0, dist) * (1.0 - wSteep);
+    col = mix(col, canopy, wCan);
+    // snow on the high ground, less of it on steep faces
+    float snow = smoothstep(1260.0, 1480.0, alt + (nz3.g - 0.5) * 300.0) * (1.0 - smoothstep(0.42, 0.62, slope));
+    col = mix(col, vec3(0.86, 0.89, 0.93), snow);
+    // the lake bed
+    float bed = smoothstep(uLake.z + 0.25, uLake.z - 0.6, wp.y) * step(distance(wp.xz, uLake.xy), 420.0);
+    col = mix(col, vec3(0.10, 0.09, 0.06), bed * 0.75);
+    diffuseColor.rgb = col;
+    gRough = mix(mix(0.93, 0.82, wSteep), 0.55, snow);
+    float nStr = fNear * (1.0 - wCan) * 0.9;
+    vec3 nW = normalize(wn + vec3(dn.x, 0.0, dn.y) * nStr + vec3(cn2 - 0.5, 0.0, cn - 0.5) * wCan * 0.9);
+    gNrm = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+  }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRough;')
+      .replace('#include <normal_fragment_maps>', 'normal = gNrm;')
+  }
+  m.customProgramCacheKey = () => 'loco-terrain'
+  return m
+}
+
+/**
+ * Build the terrain. Returns { group, material, stats }. Heavy (about a second): yields to the event loop between
+ * batches and reports progress.
+ */
+export async function createTerrain({ renderer, onProgress, noiseTex }) {
+  const tex = await loadArrays(renderer)
+  const material = makeMaterial(tex, noiseTex)
+  const leaves = collectLeaves()
+  const batches = new Map()
+  for (const l of leaves) {
+    const g = l.size <= 512 ? 512 : l.size <= 4096 ? 4096 : 16384
+    const key = g + ':' + Math.floor(l.x0 / g) + ':' + Math.floor(l.z0 / g)
+    let b = batches.get(key); if (!b) batches.set(key, b = { leaves: [], near: g === 512 })
+    b.leaves.push(l)
+  }
+  const group = new THREE.Group(); group.name = 'terrain'
+  const V = (N + 1) * (N + 1)
+  let done = 0, tris = 0, last = performance.now()
+  for (const b of batches.values()) {
+    const n = b.leaves.length
+    const pos = new Float32Array(n * V * 3), nrm = new Float32Array(n * V * 3), mat = new Float32Array(n * V * 2)
+    const idx = new (n * V > 65535 ? Uint32Array : Uint16Array)(n * N * N * 6)
+    let minY = 1e9, maxY = -1e9, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
+    b.leaves.forEach((l, li) => {
+      fillLeaf(l, pos, nrm, mat, li * V)
+      let o = li * N * N * 6
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const a = li * V + j * (N + 1) + i, c = a + N + 1
+        idx[o++] = a; idx[o++] = c; idx[o++] = a + 1; idx[o++] = a + 1; idx[o++] = c; idx[o++] = c + 1
+      }
+      minY = Math.min(minY, l.minY); maxY = Math.max(maxY, l.maxY)
+      x0 = Math.min(x0, l.x0); x1 = Math.max(x1, l.x0 + l.size); z0 = Math.min(z0, l.z0); z1 = Math.max(z1, l.z0 + l.size)
+    })
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
+    g.setAttribute('aM', new THREE.BufferAttribute(mat, 2))
+    g.setIndex(new THREE.BufferAttribute(idx, 1))
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, minY, z0), new THREE.Vector3(x1, maxY, z1))
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
+    const mesh = new THREE.Mesh(g, material)
+    mesh.receiveShadow = true; mesh.castShadow = b.near; mesh.matrixAutoUpdate = false
+    mesh.name = 'terrain-batch'
+    group.add(mesh)
+    tris += n * N * N * 2; done += n
+    if (performance.now() - last > 40) { onProgress?.(done / leaves.length, 'terrain'); await new Promise(r => setTimeout(r, 0)); last = performance.now() }
+  }
+  return { group, material, stats: { leaves: leaves.length, batches: batches.size, triangles: tris } }
+}

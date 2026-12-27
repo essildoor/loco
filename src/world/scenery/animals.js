@@ -36,13 +36,26 @@ export function cow(b, { pose = 'stand', breed = 'simmental', k = 1, seed = 0 } 
       : pose === 'look' ? [[0.76, 1.08, 0.22, 0.34], [1.04, 1.3, 0.17, 0.25], [1.2, 1.5, 0.14, 0.18]]
         : [[0.76, 1.06, 0.22, 0.34], [1.08, 1.2, 0.17, 0.25], [1.3, 1.3, 0.14, 0.18]]
     b.loft('decal', spine(neck.map(p => p.map(S))), tone, { uv: [uv[0], uv[1], uv[0] + (uv[2] - uv[0]) * 0.3, uv[3]], cap: false })
-    const hd = pose === 'graze' ? [[1.2, 0.56, 0.14, 0.17], [1.34, 0.32, 0.135, 0.16], [1.44, 0.1, 0.1, 0.1]]
-      : pose === 'look' ? [[1.16, 1.48, 0.14, 0.17], [1.42, 1.53, 0.135, 0.16], [1.68, 1.47, 0.1, 0.1]]
-        : [[1.26, 1.3, 0.14, 0.17], [1.5, 1.22, 0.135, 0.16], [1.72, 1.06, 0.1, 0.1]]
-    b.loft('decal', spine(hd.map(p => p.map(S))), white, { uv: W, cols: [white, white, muzzle] })
-    // ears
-    const e0 = hd[0]
-    for (const s of [-1, 1]) b.box('matte.nc', S(e0[0] + 0.02), S(e0[1] + 0.08), s * S(0.19), S(0.05), S(0.09), S(0.16), mul(white, 0.8), { ry: s * 0.3 })
+    // the head: poll, broad forehead with the eyes, long face, wide muzzle. From (x, y) at the poll to the nose
+    const [h0, h1] = pose === 'graze' ? [[1.2, 0.58], [1.45, 0.1]] : pose === 'look' ? [[1.16, 1.5], [1.7, 1.46]] : [[1.26, 1.32], [1.73, 1.05]]
+    const hx = h1[0] - h0[0], hy = h1[1] - h0[1], hl = Math.hypot(hx, hy), ux = hx / hl, uy = hy / hl, nx = -uy, ny = ux     // n = towards the top of the skull
+    const at = (t, up = 0) => [h0[0] + hx * t + nx * up, h0[1] + hy * t + ny * up]
+    const brown = breed === 'brown', face = brown ? mul(rgb(0x7d6a55), tone[0]) : white, ringC = brown ? rgb(0xc2b49c) : white, nose = brown ? rgb(0x2e2824) : muzzle
+    const hd = [[0, 0.125, 0.15], [0.2, 0.152, 0.176], [0.46, 0.128, 0.15], [0.74, 0.108, 0.118], [0.93, 0.104, 0.1], [1.0, 0.09, 0.082]].map(([t, rz, ry]) => [...at(t, t < 0.5 ? 0 : -0.012), rz, ry])
+    b.loft('decal', spine(hd.map(p => p.map(S))), face, { uv: W, cols: [face, face, face, ringC, nose, nose] })
+    // eyes, ears (out to the sides below the poll), short horns on most
+    const earC = brown ? mul(rgb(0x5a4a3c), tone[0]) : rgb(0x8c4a22), eye = rgb(0x0c0a08), horn = rgb(0xb9b09a)
+    const turn = Math.atan2(uy, ux)
+    for (const s of [-1, 1]) {
+      const e = at(0.24, 0.07), r = at(0.03, 0.05)
+      b.box('gloss.nc', S(e[0]), S(e[1]), s * S(0.142), S(0.045), S(0.035), S(0.02), eye)
+      b.sub(S(r[0]), S(r[1]), s * S(0.2), 0, () => {
+        b.box('matte.nc', 0, 0, s * S(0.05), S(0.075), S(0.03), S(0.19), earC, { ry: s * 0.35 })
+        b.box('matte.nc', S(0.012), S(0.004), s * S(0.05), S(0.045), S(0.03), S(0.13), rgb(0xcfae9c), { ry: s * 0.35 })
+      })
+      if (seed % 4 !== 1) { const a = at(-0.02, 0.13), c = at(0.03, 0.25); b.cyl('matte.nc', [S(a[0]), S(a[1]), s * S(0.085)], [S(c[0]), S(c[1]), s * S(0.2)], S(0.024), S(0.008), 5, horn, { caps: '', cols: [horn, rgb(0x3a342c)] }) }
+    }
+    void turn
     // legs: upper (in the hide) and lower (white socks), hooves
     const upper = breed === 'brown' ? mul(rgb(0x8f7a62), 0.95) : rgb(0x8c4a22)
     for (const [x, front] of [[0.56, true], [-0.8, false]]) for (const s of [-1, 1]) {

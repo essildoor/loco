@@ -67,7 +67,7 @@ export function buildVillage(S, plan) {
   b.at(0, 0, 0, 0, () => {
     for (const r of ROADS) if (r.site === 'hirschbach') {
       const fix = r.endAtCrossing === 'end' ? { end: XING_Y } : null
-      samples[r.id] = buildRoad(b, r, gh, { fix })
+      samples[r.id] = buildRoad(b, r, gh, { fix, lod: S.lod })
       for (const p of r.pts) S.touch(p[0], p[1], 4)
     }
     // pavement along the north side of the valley road through the village (the left side of its direction)

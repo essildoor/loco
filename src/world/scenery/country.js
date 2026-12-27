@@ -10,7 +10,7 @@ import { car, tractor, trailer, timberTruck } from './vehicles.js'
 import { herd } from './animals.js'
 import { bale, baleStack, dungHeap, beehives, waysideCross, logStack, timberStack, feedingRack, boat } from './farmprops.js'
 import { ROADS, LINDENHOF, SONNHOF, SAWMILL, CHAPEL, FORSTHAUS, LAKE, XING_Y, area } from './layout.js'
-import { buildRoad } from './roads.js'
+import { buildRoad, turningPlace } from './roads.js'
 
 const D2R = Math.PI / 180
 
@@ -19,16 +19,26 @@ function roadsOf(S, id, fixes = {}) {
   S.b.at(0, 0, 0, 0, () => {
     for (const r of ROADS) if (r.site === id) {
       const fix = r.endAtCrossing === 'start' ? { start: XING_Y } : r.endAtCrossing === 'end' ? { end: XING_Y } : fixes[r.id] ?? null
-      out[r.id] = buildRoad(S.b, r, S.gh, { fix })
+      out[r.id] = buildRoad(S.b, r, S.gh, { fix, lod: S.lod })
       for (const p of r.pts) S.touch(p[0], p[1], 4)
+      if (r.landing) landing(S, r, out[r.id])
     }
   })
   return out
 }
+/** The end of a track in the forest: a turning place and, on the forest roads, a stack of logs waiting for the lorry. */
+export function landing(S, r, samples) {
+  const t = turningPlace(S.b, samples, S.gh, r.id === 'alpweg' ? 4.5 : 5.5)
+  S.touch(t.x, t.z, 9)
+  if (!/^forest|^forst/.test(r.id)) return t
+  const x = t.x - t.tz * 8.2, z = t.z + t.tx * 8.2
+  S.put(x, z, Math.atan2(t.tz, t.tx), () => logStack(S.b, S, 6, 3, 5))
+  return t
+}
 /** A gravel track that is not part of the planned network (its course depends on the terrain found at build time). */
 function buildRoadTo(S, pts, width = 3.2) {
   let out = null
-  S.b.at(0, 0, 0, 0, () => { out = buildRoad(S.b, { id: 'adhoc', kind: 'track', width, pts }, S.gh, {}) })
+  S.b.at(0, 0, 0, 0, () => { out = buildRoad(S.b, { id: 'adhoc', kind: 'track', width, pts }, S.gh, { lod: S.lod }) })
   for (const p of pts) S.touch(p[0], p[1], 4)
   return out
 }

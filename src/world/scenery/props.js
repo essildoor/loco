@@ -30,7 +30,11 @@ export function drapedArea(S, key, F, [u0, u1, v0, v1], col, lift = 0.08, cell =
     }
   })
   S.touch(...F.p((u0 + u1) / 2, (v0 + v1) / 2), Math.hypot(u1 - u0, v1 - v0) / 2)
+  // the far stand-in: one flat quad in the paving's colour
+  const pc = PROXY_GROUND[key.split('.')[0]] ?? 0x77715f, Q = (u, v) => { const w = F.p(u, v); return [w[0], S.gh(w[0], w[1]) + 0.05, w[1]] }
+  S.lod.at(0, 0, 0, 0, () => S.lod.quad2('proxyG', Q(u0, v0), Q(u1, v0), Q(u1, v1), Q(u0, v1), pc, { n: [0, 1, 0] }))
 }
+const PROXY_GROUND = { cobble: 0x7f7c74, cobbleG: 0x7f7c74, asphalt: 0x5b5957, gravel: 0x77715f }
 
 const walk = (pts, step, fn) => {
   // fn(x, z, heading, len, dAlong) for pieces of about `step` along a world polyline
@@ -46,8 +50,8 @@ const walk = (pts, step, fn) => {
 }
 
 /** A dry-stone or mortared wall along a world polyline, stepping with the ground. gaps: [[d0, d1]] along its length. */
-export function stoneWall(S, pts, { h = 1.1, th = 0.45, step = 2.6, gaps = [], col = 0x8f8b80, collide = true } = {}) {
-  const b = S.b, c = tint('stone', col), cop = tint('stone', 0xa7a398)
+export function stoneWall(S, pts, { h = 1.1, th = 0.45, step = 2.6, gaps = [], col = 0x77736a, collide = true } = {}) {
+  const b = S.b, c = tint('stone', col), cop = tint('stone', 0x89857b)
   walk(pts, step, (p, q, hd, L, d) => {
     if (gaps.some(g => d + L / 2 > g[0] && d + L / 2 < g[1])) return
     const ga = S.gh(p[0], p[1]), gb = S.gh(q[0], q[1]), top = Math.max(ga, gb) + h, bot = Math.min(ga, gb) - 0.35, mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2
@@ -131,8 +135,8 @@ export function hikingPost(b, blades) {
 
 /** The village fountain: a long stone trough, a column with a spout. Frame: trough along X. */
 export function fountain(b, S) {
-  const st = tint('stone', 0x9a968c), dk = tint('stone', 0x6f6c63), L = 4.0, W = 1.5, H = 0.78, t = 0.2
-  b.box('stone', 0, 0.05, 0, L + 1.6, 0.14, W + 1.6, tint('stone', 0x8a867c))                 // the step it stands on
+  const st = tint('stone', 0x7c7970), dk = tint('stone', 0x5d5a53), L = 4.0, W = 1.5, H = 0.78, t = 0.2
+  b.box('stone', 0, 0.05, 0, L + 1.6, 0.14, W + 1.6, tint('stone', 0x6f6c64))                 // the step it stands on
   for (const s of [-1, 1]) { b.box('stone', 0, H / 2 + 0.1, s * (W / 2 - t / 2), L, H, t, st, { cols: [dk, st] }); b.box('stone', s * (L / 2 - t / 2), H / 2 + 0.1, 0, t, H, W - 2 * t, st, { cols: [dk, st] }) }
   b.quad('glass', [-L / 2 + t, H - 0.02, W / 2 - t], [L / 2 - t, H - 0.02, W / 2 - t], [L / 2 - t, H - 0.02, -W / 2 + t], [-L / 2 + t, H - 0.02, -W / 2 + t])
   // the column, its cap, two spouts

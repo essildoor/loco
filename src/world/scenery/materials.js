@@ -4,16 +4,17 @@ import * as THREE from 'three'
 import { rgb } from './kit.js'
 
 const TEX = '/tex/'
-/** asset, tile size in metres, mean linear colour of the diffuse map (so a vertex tint gives a chosen average colour). */
+/** asset, tile size in metres, mean linear colour of the diffuse map (so a vertex tint gives a chosen average colour).
+ *  All maps are 1k files; nor: 512 = the normal map goes to the graphics card at 512 px (roofs, road surfaces). */
 const PHOTO = {
   plaster: { asset: 'painted_plaster_wall', tile: 2.6, mean: [0.401, 0.366, 0.346], rough: 0.92, nScale: 0.6 },
   wood: { asset: 'weathered_planks', tile: 1.5, mean: [0.080, 0.058, 0.043], rough: 0.86, nScale: 1.0 },
-  roof: { asset: 'roof_09', tile: 1.9, mean: [0.251, 0.184, 0.128], rough: 0.8, nScale: 1.3 },
-  shingle: { asset: 'roof_slates_02', tile: 2.6, mean: [0.285, 0.244, 0.184], rough: 0.9, nScale: 1.2 },
+  roof: { asset: 'roof_09', tile: 1.9, mean: [0.251, 0.184, 0.128], rough: 0.8, nScale: 1.3, nor: 512 },
+  shingle: { asset: 'roof_slates_02', tile: 2.6, mean: [0.285, 0.244, 0.184], rough: 0.9, nScale: 1.2, nor: 512 },
   stone: { asset: 'stone_wall_04', tile: 2.0, mean: [0.169, 0.148, 0.125], rough: 0.93, nScale: 1.2 },
-  cobble: { asset: 'cobblestone_floor_08', tile: 1.5, mean: [0.297, 0.271, 0.226], rough: 0.85, nScale: 1.2 },
-  asphalt: { asset: 'asphalt_02', tile: 5.0, mean: [0.104, 0.102, 0.090], rough: 0.9, nScale: 0.8, ground: true },
-  gravel: { file: 'rocky_trail', tile: 3.0, mean: [0.291, 0.220, 0.146], rough: 0.95, nScale: 1.0, ground: true },
+  cobble: { asset: 'cobblestone_floor_08', tile: 1.5, mean: [0.297, 0.271, 0.226], rough: 0.85, nScale: 1.2, nor: 512 },
+  asphalt: { asset: 'asphalt_02', tile: 5.0, mean: [0.104, 0.102, 0.090], rough: 0.9, nScale: 0.8, ground: true, nor: 512 },
+  gravel: { file: 'rocky_trail', tile: 3.0, mean: [0.291, 0.220, 0.146], rough: 0.95, nScale: 1.0, ground: true, nor: 512 },
 }
 
 /** Vertex tint that makes the material `name` come out with the average colour `hex` (times k). */
@@ -22,9 +23,15 @@ export function tint(name, hex, k = 1) {
   return [c[0] / m[0] * k, c[1] / m[1] * k, c[2] / m[2] * k]
 }
 
-function load(loader, path, srgb, aniso) {
+function load(loader, path, srgb, aniso, size = 0) {
   return new Promise((res) => {
     loader.load(TEX + path, (t) => {
+      if (size && t.image.width > size) {
+        // a map that does not need its full size on the graphics card (normal maps of roofs and road surfaces)
+        const c = document.createElement('canvas'); c.width = c.height = size
+        c.getContext('2d').drawImage(t.image, 0, 0, size, size)
+        t.dispose(); t = new THREE.CanvasTexture(c); t.name = path
+      }
       t.wrapS = t.wrapT = THREE.RepeatWrapping
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
       t.anisotropy = aniso
@@ -34,7 +41,7 @@ function load(loader, path, srgb, aniso) {
 }
 
 // ---- the atlas ---------------------------------------------------------------------------------------------------
-const AW = 2048, AH = 2048
+const AW = 2048, AH = 1536
 const regions = {}
 /** uv rectangle [u0, v0, u1, v1] of an atlas region (v0 = bottom). */
 export const decalUV = (name) => regions[name]
@@ -44,7 +51,9 @@ function buildAtlas() {
   const g = cv.getContext('2d')
   g.fillStyle = '#777'; g.fillRect(0, 0, AW, AH)
   let sx = 0, sy = 0, rowH = 0
-  const region = (name, w, h, draw) => {
+  // regions are queued and packed tallest first (shelves), which keeps the atlas 2048 x 1536
+  const queue = [], region = (name, w, h, draw) => queue.push({ name, w, h, draw })
+  const pack = ({ name, w, h, draw }) => {
     if (sx + w > AW) { sx = 0; sy += rowH + 4; rowH = 0 }
     const x = sx, y = sy
     sx += w + 4; rowH = Math.max(rowH, h)
@@ -205,7 +214,9 @@ function buildAtlas() {
     for (let r = 0; r < 16; r++) { c.fillStyle = r % 4 === 0 ? '#444' : '#777'; c.fillRect(14, 48 + r * 16, 30, 6); c.fillRect(56, 48 + r * 16, 70 + rnd() * 90, 6); c.fillRect(214, 48 + r * 16, 24, 6) }
   })
   region('white', 16, 16, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 16, 16) })
-  const tex = new THREE.CanvasTexture(cv)
+  queue.sort((a, b) => b.h - a.h); queue.forEach(pack)
+  if (sy + rowH > AH) console.warn('scenery: the decal atlas is full', sy + rowH, AH)
+  const tex = new THREE.CanvasTexture(cv); tex.name = 'scenery-decal'; tex.userData.used = sy + rowH
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true
   return tex
 }
@@ -258,7 +269,7 @@ export async function createMaterials(renderer) {
   await Promise.all(Object.entries(PHOTO).map(async ([name, d]) => {
     const [map, normalMap] = await Promise.all([
       load(loader, d.file ? `${d.file}/diff_1k.jpg` : `${d.asset}/${d.asset}_diff_1k.jpg`, true, aniso),
-      load(loader, d.file ? `${d.file}/nor_gl_1k.jpg` : `${d.asset}/${d.asset}_nor_gl_1k.jpg`, false, aniso),
+      load(loader, d.file ? `${d.file}/nor_gl_1k.jpg` : `${d.asset}/${d.asset}_nor_gl_1k.jpg`, false, aniso, d.nor ?? 0),
     ])
     for (const t of [map, normalMap]) if (t) t.repeat.set(1 / d.tile, 1 / d.tile)
     const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: d.rough, metalness: 0, vertexColors: true })
@@ -282,6 +293,8 @@ export async function createMaterials(renderer) {
   M.decal = new THREE.MeshStandardMaterial({ map: buildAtlas(), roughness: 0.75, metalness: 0, vertexColors: true }); M.decal.name = 'scenery-decal'
   // far stand-ins: plain colours, no shadows
   M.proxy = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); M.proxy.userData.cast = false; M.proxy.name = 'scenery-proxy'
+  // roads and paving in the far stand-in (on the ground: wins the depth test against the terrain)
+  M.proxyG = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -12 }); M.proxyG.userData.cast = false; M.proxyG.name = 'scenery-proxy-ground'
   M.smoke = smokeMaterial(); M.smoke.name = 'scenery-smoke'
   M.wire = new THREE.LineBasicMaterial({ color: 0x15171a }); M.wire.name = 'scenery-wire'
   return M

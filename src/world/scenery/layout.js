@@ -68,17 +68,22 @@ const via = (F, list) => list.map(([u, v]) => F.p(u, v))
   road('oberdorfW', 'lane', 3.8, 'hirschbach', via(F, [[-100, 37.6], [-104, 58], [-98, 82], [-78, 97], [-45, 99], [-12, 100], [4, 103]]))
   road('oberdorfE', 'lane', 3.8, 'hirschbach', via(F, [[8, 104.5], [28, 102], [50, 101], [82, 92], [102, 72], [109, 52], [111, 37.6]]))
   road('bahnhof', 'lane', 5.0, 'hirschbach', via(F, [[0, 31.4], [0, 16.5]]))
+  // where the Kirchgasse's asphalt ends the alp track begins: up the slope behind the village in two hairpins to the
+  // hut (a steady 15 %; the points come from out/scenery/alpweg.mjs, which walks the terrain at that grade)
+  road('alpweg', 'track', 2.8, 'alphuette', via(F, [[-14, 184], [-10, 208], [6, 236], [10.4, 255.5], [27.7, 265.5], [46.9, 270.4], [59.6, 281.5], [66.7, 297.3], [85, 305], [89.3, 307.6], [80, 319.1], [64.1, 329.9], [44.8, 334.4], [28.2, 345.5], [11.7, 356.7], [-4.7, 368.1], [-8, 371.8], [6.4, 376.1], [26.1, 378.8], [38, 393.1], [42.2, 407.4], [49, 426]]), { landing: 'end' })
 }
 
-if (LINDENHOF) road('lindenhofTrack', 'track', 3.0, 'lindenhof', via(LINDENHOF, [[5, 74], [10, 60], [24, 45], [58, 36], [118, 32], [176, 34], [208, 40], [232, 52]]))
-if (SONNHOF) road('sonnhofTrack', 'track', 3.0, 'sonnhof', via(SONNHOF, [[5, 78], [9, 58], [20, 40], [44, 30], [96, 27], [160, 28], [218, 32], [246, 44]]))
+// The farm and forest tracks run on into the forest and end there (a log landing with a turning place): the valley has
+// no through road, the railway is its link to the world.
+if (LINDENHOF) road('lindenhofTrack', 'track', 3.0, 'lindenhof', via(LINDENHOF, [[5, 74], [10, 60], [24, 45], [58, 36], [118, 32], [176, 34], [208, 40], [232, 52], [258, 61], [286, 66]]), { landing: 'end' })
+if (SONNHOF) road('sonnhofTrack', 'track', 3.0, 'sonnhof', via(SONNHOF, [[5, 78], [9, 58], [20, 40], [44, 30], [96, 27], [160, 28], [218, 32], [246, 44], [268, 53], [294, 58]]), { landing: 'end' })
 if (SAWMILL) {
   // the forest road over the old crossing: down from the woods in the north, through the sawmill yard, on into the forest
-  road('forestN', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, -XING_APPROACH], [0, -26], [-5, -48], [-20, -72], [-42, -94], [-66, -108]]), { endAtCrossing: 'start' })
-  road('forestS', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, XING_APPROACH], [0, 32], [-2, 54], [-4, 82], [-13, 108], [-32, 130], [-58, 146]]), { endAtCrossing: 'start' })
+  road('forestN', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, -XING_APPROACH], [0, -26], [-5, -48], [-20, -72], [-42, -94], [-66, -108], [-88, -123], [-110, -140]]), { endAtCrossing: 'start', landing: 'end' })
+  road('forestS', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, XING_APPROACH], [0, 32], [-2, 54], [-4, 82], [-14, 104], [-40, 114], [-75, 112], [-110, 102], [-142, 92]]), { endAtCrossing: 'start', landing: 'end' })
 }
 if (CHAPEL) road('chapelPath', 'path', 1.5, 'chapel', via(CHAPEL, [[-52, 16], [-46, 40], [-34, 72], [-18, 104], [-6, 122], [0, 127]]))
-if (FORSTHAUS) road('forstTrack', 'track', 3.0, 'forsthaus', via(FORSTHAUS, [[3, 54], [-8, 38], [-36, 29], [-84, 27], [-124, 31], [-150, 42]]))
+if (FORSTHAUS) road('forstTrack', 'track', 3.0, 'forsthaus', via(FORSTHAUS, [[3, 54], [-8, 38], [-36, 29], [-84, 27], [-124, 31], [-150, 42]]), { landing: 'end' })
 
 /**
  * Paved or gravelled ground beside the roads (the village square, the station forecourt, the farm and sawmill yards):

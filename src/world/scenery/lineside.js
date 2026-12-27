@@ -10,6 +10,8 @@ import { archetype } from './village.js'
 import { fence, hikingPost } from './props.js'
 import { raisedHide, powerPole, wires, bale, waysideCross } from './farmprops.js'
 import { frameAt, CLEARINGS, sampleRoad, ROADS, ALP, ALP_UV } from './layout.js'
+import { buildRoad } from './roads.js'
+import { landing } from './country.js'
 
 /** Is main chainage s clear of tunnels, bridges and stations (with a margin)? */
 const clearOf = (s, m = 40) => ![...TUNNELS, ...BRIDGES, ...STATIONS].some(t => s > t.s0 - m && s < t.s1 + m)
@@ -101,6 +103,8 @@ export function buildLineside(mk, gh) {
       const P = { ...archetype(S.rnd, 'walser'), w: 7.5, d: 9, storeys: 1, sh: 2.5, knee: 1.1, pitch: 24, oe: 1.0, og: 1.2, ground: 'stone', gable: 'wood', timber: 0x2c221b, roofKey: 'shingle', roofCol: 0x77716a,
         balcony: 0, shutters: 0x6b2a22, smoke: true, woodpile: 'left', plinth: 0.4, flowers: false }
       S.place(best.x, best.z, down, P.w, P.d, P.plinth, (drop) => house(b, S, { ...P, drop: drop + 0.5 }))
+      // the track up from the village (layout.js 'alpweg'), with its turning place beside the hut
+      b.at(0, 0, 0, 0, () => { for (const r of ROADS) if (r.site === 'alphuette') { const sm = buildRoad(b, r, gh, { lod: S.lod }); for (const q of r.pts) S.touch(q[0], q[1], 4); if (r.landing) landing(S, r, sm) } })
       const c = Math.cos(down), sn = Math.sin(down)
       fence(S, [[best.x + c * 9 - sn * 8, best.z + sn * 9 + c * 8], [best.x - c * 9 - sn * 8, best.z - sn * 9 + c * 8]], { type: 'rail' })
       if (!best.pure) CLEARINGS.push({ x: best.x, z: best.z, r: 45, id: 'alphuette', towards: [best.p.x, best.p.z] })

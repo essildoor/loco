@@ -71,6 +71,7 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
   stats.footprints = rects.length
   stats.maskMisses = rects.filter(r => builtDistance(r[3], r[4]) > 0.5).map(r => r[0])
   if (stats.maskMisses.length) console.warn(`scenery: ${stats.maskMisses.length} of ${rects.length} footprints are not in the built mask (${[...new Set(stats.maskMisses)].join(', ')}): run node out/scenery/genfoot.mjs`)
+  stats.gpu = gpuReport(group)
   stats.buildMs = Math.round(performance.now() - t0)
   stats.colliders = colliders.length
   if (scene) scene.add(group)
@@ -106,4 +107,33 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
       }
     },
   }
+}
+
+/** What the scenery holds on the graphics card: every texture once (by image), and the geometry bytes. */
+function gpuReport(root) {
+  const geo = new Set(), tex = new Map()
+  let geometryBytes = 0, meshes = 0
+  const see = (t, mat) => {
+    if (!t?.isTexture || !t.image) return
+    const id = t.source?.uuid ?? t.uuid; if (tex.has(id)) { tex.get(id).users++; return }
+    const w = t.image.width ?? 0, h = t.image.height ?? 0, mip = t.generateMipmaps !== false && t.minFilter !== THREE.LinearFilter && t.minFilter !== THREE.NearestFilter
+    tex.set(id, { name: t.name || t.image.currentSrc?.split('/tex/')[1] || mat, w, h, mip, bytes: Math.round(w * h * 4 * (mip ? 4 / 3 : 1)), users: 1 })
+  }
+  root.traverse((o) => {
+    const g = o.geometry; if (!g) return
+    meshes++
+    if (!geo.has(g)) {
+      geo.add(g)
+      for (const k in g.attributes) geometryBytes += g.attributes[k].array.byteLength
+      if (g.index) geometryBytes += g.index.array.byteLength
+    }
+    if (o.isInstancedMesh) geometryBytes += o.instanceMatrix.array.byteLength
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m) continue
+      for (const k in m) see(m[k], m.name)
+      if (m.uniforms) for (const k in m.uniforms) see(m.uniforms[k]?.value, m.name)
+    }
+  })
+  const textures = [...tex.values()], textureBytes = textures.reduce((a, t) => a + t.bytes, 0)
+  return { meshes, geometries: geo.size, geometryBytes, textures, textureBytes, renderTargets: 0 }
 }

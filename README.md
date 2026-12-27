@@ -20,7 +20,8 @@ Options in the address: `?q=med` or `?q=low` if it does not run smoothly (defaul
 the tutorial hints. The picture is locked to 60 frames a second: a frame is drawn on every refresh of a 60 Hz screen, every second one at
 120 Hz (and at 144 Hz, 72 a second, since 60 does not divide 144 evenly), and the drawing resolution drops a little
 by itself where the scene is too heavy to hold that, and comes back when it can (`?scale=1` fixes it at full
-resolution, `?fps=<n>` sets a plain cap, `?fps=0` none).
+resolution, `?fps=<n>` sets a plain cap, `?fps=0` none). On a 4K television it draws at about 1080p - 1440p and the
+on-screen cards are enlarged to match (`?ui=<factor>` sets their size by hand).
 
 ## Play
 

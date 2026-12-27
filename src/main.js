@@ -373,9 +373,19 @@ async function start() {
   const inCoach = { coach: -1, x: 0, z: 0, seated: false }
   const peopleCtx = { camera, daylight: 1, inCoach: -1 }
   // resolution follows the GPU so that the frame rate holds (`?scale=<0.5 ... 1>` fixes it instead)
+  // The scale it may go down to and where it starts depend on the screen: the floor is about 1080p's worth of pixels
+  // (on a 4K television that is half the linear resolution, still sharp from a sofa), the start about 3.2 megapixels,
+  // which the lighter views hold at 60 (measured at 2560 x 1440 and 3840 x 2160, 2026-12-27).
+  // On a big screen driven at its native resolution (a 4K television) the on-screen cards would be tiny: scale them
+  // with the picture height. `?ui=<factor>` sets it by hand.
+  const uiZoom = () => { if (hud.dom) hud.dom.style.zoom = Q.has('ui') ? num('ui') : innerHeight > 1500 ? Math.min(2.5, innerHeight / 1080) : 1 }
+  uiZoom(); window.addEventListener('resize', uiZoom)
+  const screenPx = () => innerWidth * innerHeight * pixelRatio * pixelRatio
+  const scaleKey = `loco.scale.${Math.round(screenPx() / 1e5)}`
   const governor = createGovernor({
-    min: 0.6, max: 1, start: +(localStorage.getItem('loco.scale') || 1),
-    apply: k => { renderer.setPixelRatio(pixelRatio * k); post.setSize(innerWidth, innerHeight, pixelRatio * k); localStorage.setItem('loco.scale', k) },
+    min: Math.max(0.45, Math.min(0.75, Math.sqrt(1.9e6 / screenPx()))), max: 1,
+    start: +(localStorage.getItem(scaleKey) || Math.min(1, Math.round(Math.sqrt(3.2e6 / screenPx()) * 20) / 20)),
+    apply: k => { renderer.setPixelRatio(pixelRatio * k); post.setSize(innerWidth, innerHeight, pixelRatio * k); localStorage.setItem(scaleKey, k) },
   })
   window.__loco.governor = governor
   if (governor.scale !== 1) { renderer.setPixelRatio(pixelRatio * governor.scale); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale) }

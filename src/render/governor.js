@@ -23,7 +23,8 @@ export function createGovernor({ min = 0.6, max = 1, step = 0.05, start = max, a
         if (mean > frameMs * 1.012) quiet = 0
         if (slow && scale > min) {
           if (sinceUp < 5) fails = Math.min(fails + 1, 3)       // the last step up was too much: ask less often (8, 16, 32, 64 s)
-          g.changes++; set(scale - step * (mean > frameMs * 1.3 ? 2 : 1)); return
+          // far too slow (a 4K screen at full resolution): go straight to where the pixel count would fit
+          g.changes++; set(mean > frameMs * 1.25 ? Math.min(scale - 2 * step, scale * Math.sqrt(frameMs / mean) * 0.97) : scale - step); return
         }
       }
       if (fails && sinceUp > 5 && sinceUp - dt <= 5) fails = 0   // a step up that held: back to asking every 8 s

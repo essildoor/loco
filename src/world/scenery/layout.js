@@ -38,8 +38,11 @@ export const CHAPEL = (() => { const s = site('chapel'); return s && frameAt(s.s
 export const FORSTHAUS = (() => { const s = site('forsthaus'); return s && frameAt(s.s, -1) })()
 export const BOATHOUSE = site('boathouse')
 export const LAKE = PLAN.lake
-/** How near a road may come to a track centre away from a crossing, and where the railway's crossing approach ends. */
-export const XING_APPROACH = 8
+/**
+ * Where the railway's level crossing ends and the road begins: its deck is level with the rails out to 9.66 m from the
+ * track centre, then runs off over 4.5 m down to the formation level. ASSUMPTION (read from railway/lineside.js).
+ */
+export const XING_APPROACH = 13.9, XING_Y = -0.53
 
 // ---- roads ------------------------------------------------------------------------------------------------------
 // kind: 'street' (asphalt with a centre line), 'lane' (asphalt, narrow), 'track' (gravel farm or forest track with a
@@ -51,13 +54,13 @@ const via = (F, list) => list.map(([u, v]) => F.p(u, v))
 {
   const F = VILLAGE, xu = VILLAGE_XING_U
   // the valley road: out of the forest in the west, past the station, round to the level crossing
-  road('valley', 'street', 5.5, 'hirschbach', via(F, [[-436, 66], [-400, 55], [-340, 46], [-260, 40], [-180, 37], [-110, 35], [-40, 34], [30, 34], [100, 34], [xu - 50, 33.5], [xu - 28, 30], [xu - 11, 22], [xu - 2, 14], [xu, XING_APPROACH + 0.01]]), { endAtCrossing: 'end' })
+  road('valley', 'street', 5.5, 'hirschbach', via(F, [[-436, 66], [-400, 55], [-340, 46], [-260, 40], [-180, 37], [-110, 35], [-40, 34], [30, 34], [100, 34], [xu - 52, 33.5], [xu - 32, 31.5], [xu - 16, 27], [xu - 5.5, 21.5], [xu - 0.6, 17.2], [xu, XING_APPROACH]]), { endAtCrossing: 'end' })
   // over the crossing and inside the curve to the lake
   if (BOATHOUSE) {
     const [bu, bv] = F.inv(BOATHOUSE.x, BOATHOUSE.z)
     const dx = LAKE.x - BOATHOUSE.x, dz = LAKE.z - BOATHOUSE.z, dl = Math.hypot(dx, dz)
     const [eu, ev] = F.inv(BOATHOUSE.x - dx / dl * 6, BOATHOUSE.z - dz / dl * 6)    // stop short of the shore
-    road('lake', 'lane', 4.2, 'boathouse', via(F, [[xu, -XING_APPROACH - 0.01], [xu, -16], [xu + 1, -30], [xu + (bu - xu) * 0.3, -30 + (bv + 30) * 0.42], [xu + (bu - xu) * 0.7, bv * 0.8], [eu, ev]]), { endAtCrossing: 'start' })
+    road('lake', 'lane', 4.2, 'boathouse', via(F, [[xu, -XING_APPROACH], [xu, -22], [xu + 1, -34], [xu + (bu - xu) * 0.3, -30 + (bv + 30) * 0.42], [xu + (bu - xu) * 0.7, bv * 0.8], [eu, ev]]), { endAtCrossing: 'start' })
   }
   // lanes of the village
   road('kirchgasse', 'lane', 4.4, 'hirschbach', via(F, [[0, 36.6], [1, 60], [4, 84], [6, 104], [4, 128], [-3, 158], [-16, 188], [-28, 212]]))
@@ -65,6 +68,16 @@ const via = (F, list) => list.map(([u, v]) => F.p(u, v))
   road('oberdorfE', 'lane', 3.8, 'hirschbach', via(F, [[8, 104.5], [28, 102], [50, 101], [82, 92], [102, 72], [109, 52], [111, 37.6]]))
   road('bahnhof', 'lane', 5.0, 'hirschbach', via(F, [[0, 31.4], [0, 16.5]]))
 }
+
+if (LINDENHOF) road('lindenhofTrack', 'track', 3.0, 'lindenhof', via(LINDENHOF, [[5, 74], [10, 60], [24, 45], [58, 36], [118, 32], [176, 34], [208, 40], [232, 52]]))
+if (SONNHOF) road('sonnhofTrack', 'track', 3.0, 'sonnhof', via(SONNHOF, [[5, 78], [9, 58], [20, 40], [44, 30], [96, 27], [160, 28], [218, 32], [246, 44]]))
+if (SAWMILL) {
+  // the forest road over the old crossing: down from the woods in the north, through the sawmill yard, on into the forest
+  road('forestN', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, -XING_APPROACH], [0, -26], [-5, -48], [-20, -72], [-42, -94], [-66, -108]]), { endAtCrossing: 'start' })
+  road('forestS', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, XING_APPROACH], [0, 32], [-2, 54], [-4, 82], [-13, 108], [-32, 130], [-58, 146]]), { endAtCrossing: 'start' })
+}
+if (CHAPEL) road('chapelPath', 'path', 1.5, 'chapel', via(CHAPEL, [[-52, 16], [-46, 40], [-34, 72], [-18, 104], [-6, 122], [0, 127]]))
+if (FORSTHAUS) road('forstTrack', 'track', 3.0, 'forsthaus', via(FORSTHAUS, [[3, 54], [-8, 38], [-36, 29], [-84, 27], [-124, 31], [-150, 42]]))
 
 // ---- sampling ---------------------------------------------------------------------------------------------------
 /** A road as points every ~step metres along a Catmull-Rom curve through its control points: [{x, z, tx, tz, d}]. */

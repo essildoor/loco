@@ -1,0 +1,99 @@
+// The solitary things along the line: the power line beside the valley road, a raised hide and a hay barn in the
+// fields of Rabenhalde, a bench and a signpost on the lake shore, pasture fences, an alpine hut high on a slope.
+import { trackPose, TUNNELS, BRIDGES, STATIONS, MAIN_LENGTH } from '../../sim/track.js'
+import { PLAN } from '../plan.js'
+import { rgb } from './kit.js'
+import { tint } from './materials.js'
+import { house } from './buildings.js'
+import { bench } from './landmarks.js'
+import { archetype } from './village.js'
+import { fence, hikingPost } from './props.js'
+import { raisedHide, powerPole, wires, bale, waysideCross } from './farmprops.js'
+import { frameAt, CLEARINGS, sampleRoad, ROADS } from './layout.js'
+
+/** Is main chainage s clear of tunnels, bridges and stations (with a margin)? */
+const clearOf = (s, m = 40) => ![...TUNNELS, ...BRIDGES, ...STATIONS].some(t => s > t.s0 - m && s < t.s1 + m)
+
+/** The power line on wooden poles along the valley road into the village (built into the village's site). */
+export function powerLine(S) {
+  const r = ROADS.find(q => q.id === 'valley'); if (!r) return
+  const s = sampleRoad(r, 2)
+  let prev = null, next = 6
+  for (const p of s) {
+    if (p.d < next || p.d > 262) continue
+    next = p.d + 44
+    const x = p.x + p.tz * 7.2, z = p.z - p.tx * 7.2             // on the left of the road (the hill side)
+    const pts = S.put(x, z, Math.atan2(p.tz, p.tx), () => powerPole(S.b, 9))
+    if (prev) wires(S, prev, pts, 0.8)
+    prev = pts
+  }
+}
+
+/** Mini sites along the line. mk(id, x, z, radius) -> Site. */
+export function buildLineside(mk, gh) {
+  const open = PLAN.open
+  // ---- Rabenhalde fields: a raised hide at the forest edge north of the line, a hay barn in the meadow south of it --
+  {
+    const o = open.find(q => q[2] === 1 && q[0] > 10000) ?? [10480, 10900, 1, 200]
+    const F = frameAt((o[0] + o[1]) / 2 + 40, 1), S = mk('rabenhalde', ...F.p(0, 100), 110), b = S.b
+    { const w = F.p(60, o[3] - 14); S.put(w[0], w[1], F.face(-0.2, -1), () => raisedHide(b)) }
+    const fa = F.p(-(o[1] - o[0]) / 2 + 30, 15), fb = F.p((o[1] - o[0]) / 2 - 60, 15)
+    fence(S, [fa, fb, F.p((o[1] - o[0]) / 2 - 60, 70)], { type: 'pasture' })
+    for (let k = 0; k < 7; k++) { const w = F.p(S.rnd.range(-150, 120), S.rnd.range(40, 150)); S.put(w[0], w[1], S.rnd() * 6.3, () => bale(b, false)) }
+    const G = frameAt(o[1] - 60, -1), P = { ...archetype(S.rnd, 'stadel'), w: 6.5, d: 8, storeys: 1, sh: 3.0, knee: 0.4, ground: 'wood', logs: true, timber: 0x3b2a1e, roofCol: 0x6a6258, doorW: 2.2, doorH: 2.2, plinth: 0.45 }
+    const w = G.p(0, 78)
+    S.place(w[0], w[1], G.face(0.2, -1), P.w, P.d, P.plinth, (drop) => house(b, S, { ...P, drop }))
+    { const c = G.p(-30, 17); S.put(c[0], c[1], G.face(0, -1), () => waysideCross(b)) }
+  }
+  // ---- the lake shore by Hirschsee station: a bench with the view, a yellow signpost, a fence along the meadow ---------
+  {
+    const st = STATIONS.find(q => q.id === 'hirschsee'), o = open.find(q => q[0] < 8200 && q[1] > 8200) ?? [7900, 8480, 1, 120]
+    const side = o[2], F = frameAt(st ? st.s1 + 60 : 8320, side), S = mk('seeufer', ...F.p(0, 40), 90), b = S.b
+    const toLake = (u, v) => { const p = F.p(u, v), d = [PLAN.lake.x - p[0], PLAN.lake.z - p[1]]; return Math.atan2(-d[0], d[1]) }
+    // walk out from the line towards the lake until the bank is near, and put the bench there
+    let vb = 20; for (let v = 18; v < o[3]; v += 2) { const p = F.p(8, v + 6); if (gh(p[0], p[1]) < PLAN.lake.level + 0.5) break; vb = v }
+    { const p = F.p(8, vb); S.put(p[0], p[1], toLake(8, vb), () => bench(b, 0, 0, 0, 1.9)) }
+    { const p = F.p(-44, 17); S.put(p[0], p[1], F.head(1, 0), () => hikingPost(b, [[1, Math.PI * 0.5], [3, 0], [0, Math.PI]])) }
+    fence(S, [F.p(30, 16), F.p(130, 16)], { type: 'pasture' })
+    void rgb; void tint
+  }
+  // ---- pasture fence along the open stretch opposite Lindenhof ------------------------------------------------------
+  {
+    const o = open.find(q => q[2] === 1 && q[0] < 2000) ?? [1480, 1800, 1, 90]
+    const F = frameAt((o[0] + o[1]) / 2, 1), S = mk('weide', ...F.p(0, 40), 170), L = (o[1] - o[0]) / 2 - 25
+    fence(S, [F.p(-L, 15), F.p(L, 15), F.p(L, 70), F.p(-L, 70), F.p(-L, 15)], { type: 'pasture' })
+    for (let k = 0; k < 4; k++) { const w = F.p(S.rnd.range(-L + 10, L - 10), S.rnd.range(24, 62)); S.put(w[0], w[1], S.rnd() * 6.3, () => bale(S.b, true)) }
+  }
+  // ---- an alpine hut high on a slope, where it can be seen from the cab -----------------------------------------------
+  {
+    let best = null
+    for (let s = 2600; s < MAIN_LENGTH - 2500; s += 60) {
+      if (!clearOf(s, 150)) continue
+      for (const side of [-1, 1]) for (let off = 240; off <= 520; off += 20) {
+        const p = trackPose('main', s), x = p.x - Math.sin(p.h) * side * off, z = p.z + Math.cos(p.h) * side * off
+        const y = gh(x, z); if (y < 70 || y > 190) continue
+        const sl = Math.hypot(gh(x + 6, z) - gh(x - 6, z), gh(x, z + 6) - gh(x, z - 6)) / 12
+        if (sl > 0.42 || sl < 0.08) continue
+        // the ground between hut and line must not hide it: sample the sight line
+        let seen = true
+        for (let t = 0.15; t < 0.95; t += 0.1) { const qx = p.x + (x - p.x) * t, qz = p.z + (z - p.z) * t; if (gh(qx, qz) > 2.8 + (y + 3 - 2.8) * t + 1) { seen = false; break } }
+        if (!seen) continue
+        // away from the rest of the loop and from the village
+        if (PLAN.sites.some(q => Math.hypot(q.x - x, q.z - z) < q.radius + 150)) continue
+        const score = y - Math.abs(off - 330) * 0.2 - Math.abs(sl - 0.2) * 100 - Math.abs(s - 3900) * 0.004
+        if (!best || score > best.score) best = { score, x, z, y, s, side, p }
+      }
+    }
+    if (best) {
+      const S = mk('alphuette', best.x, best.z, 30), b = S.b
+      const down = Math.atan2(-(best.p.x - best.x), best.p.z - best.z)         // the gable looks down to the line
+      const P = { ...archetype(S.rnd, 'walser'), w: 7.5, d: 9, storeys: 1, sh: 2.5, knee: 1.1, pitch: 24, oe: 1.0, og: 1.2, ground: 'stone', gable: 'wood', timber: 0x2c221b, roofKey: 'shingle', roofCol: 0x77716a,
+        balcony: 0, shutters: 0x6b2a22, smoke: true, woodpile: 'left', plinth: 0.4, flowers: false }
+      S.place(best.x, best.z, down, P.w, P.d, P.plinth, (drop) => house(b, S, { ...P, drop: drop + 0.5 }))
+      const c = Math.cos(down), sn = Math.sin(down)
+      fence(S, [[best.x + c * 9 - sn * 8, best.z + sn * 9 + c * 8], [best.x - c * 9 - sn * 8, best.z - sn * 9 + c * 8]], { type: 'rail' })
+      CLEARINGS.push({ x: best.x, z: best.z, r: 45, id: 'alphuette', towards: [best.p.x, best.p.z] })
+      S.info = { s: Math.round(best.s), side: best.side, y: +best.y.toFixed(1) }
+    }
+  }
+}

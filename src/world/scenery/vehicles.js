@@ -31,7 +31,7 @@ export function car(b, S, { kind = 'hatch', col = 0x9da1a3 } = {}) {
     { c: [L2 - 0.22, 0, 0], r: ring(W - 0.07, y0 + 0.02, yb - (kind === 'van' ? 0.24 : 0.2)) },
     { c: [L2 - 0.04, 0, 0], r: ring(W - 0.13, y0 + 0.06, yb - 0.34) },
     { c: [L2, 0, 0], r: ring(W - 0.2, y0 + 0.12, yb - 0.42) },
-  ], c)
+  ], c, { colFn: (i, j) => (j >= 6 ? rgb(0x121314) : c) })
   // greenhouse: glass all round, the roof in body colour
   const gr = (w, yt) => [[w, yb - 0.03], [w - 0.13, yt - 0.06], [w - 0.2, yt], [-w + 0.2, yt], [-w + 0.13, yt - 0.06], [-w, yb - 0.03], [-w + 0.05, yb - 0.06], [w - 0.05, yb - 0.06]]
   const xr0 = -L2 + 0.1, xr1 = xr0 + K.rear, xf1 = xs - K.screen
@@ -44,13 +44,13 @@ export function car(b, S, { kind = 'hatch', col = 0x9da1a3 } = {}) {
   for (const s of [-1, 1]) for (const x of [xr1 + 0.05, (xr1 + xf1) / 2 - 0.1, xf1 - 0.04]) b.beam('gloss.nc', [x, yb - 0.02, s * (W - 0.035)], [x, K.H - 0.05, s * (W - 0.165)], 0.03, 0.07, c)
   // wheels and arches
   for (const x of [-K.wb / 2 - 0.05, K.wb / 2 - 0.05]) for (const s of [-1, 1]) {
-    wheel(b, x, s * (W - 0.115), wr, 0.2)
-    b.cyl('matte.nc', [x, wr + 0.01, s * (W - 0.3)], [x, wr + 0.01, s * (W - 0.004)], wr + 0.055, wr + 0.055, 12, rgb(0x0b0b0b), { caps: 'ab' })
+    wheel(b, x, s * (W - 0.085), wr, 0.2)
+    b.cyl('matte.nc', [x, wr + 0.01, s * (W - 0.3)], [x, wr + 0.01, s * (W + 0.006)], wr + 0.05, wr + 0.05, 14, rgb(0x0b0b0b), { caps: 'ab' })
   }
   // lamps, plates
   for (const s of [-1, 1]) {
-    b.box('gloss.nc', L2 - 0.1, yb - 0.3, s * (W - 0.33), 0.1, 0.1, 0.3, rgb(0xdfe4e6), { ry: -s * 0.35 })
-    b.box('gloss.nc', -L2 + 0.05, yb - 0.2, s * (W - 0.3), 0.08, 0.13, 0.3, rgb(0x7a0f0c), { ry: s * 0.3 })
+    b.box('gloss.nc', L2 - 0.115, yb - 0.3, s * (W - 0.4), 0.1, 0.1, 0.3, rgb(0xdfe4e6))
+    b.box('gloss.nc', -L2 + 0.06, yb - 0.2, s * (W - 0.36), 0.08, 0.13, 0.28, rgb(0x7a0f0c))
   }
   b.box('matte.nc', L2 + 0.005, y0 + 0.2, 0, 0.02, 0.11, 0.5, rgb(0xe8e8e2)); b.box('matte.nc', -L2 - 0.005, y0 + 0.36, 0, 0.02, 0.11, 0.5, rgb(0xe8e8e2))
   b.box('matte.nc', L2 - 0.02, y0 + 0.36, 0, 0.06, 0.13, 0.9, rgb(0x101112))                                              // grille

@@ -226,8 +226,9 @@ export function buildStation(S, F, HALT) {
       roofSlab(b, 'roof', [[-0.6, y1, dp], [L + 0.6, y1, dp], [L + 0.6, y0, 0.02], [-0.6, y0, 0.02]], tint('roof', 0x6b4a3c), 0.12, wd)
       for (let x = 0.5; x < L; x += (L - 1) / 5) { b.beam('wood.nc', [x, 2.35, 0.02], [x, y1 - 0.12 + (dp - 1.55) * 0.02, 1.55], 0.12, 0.14, wc); b.beam('wood.nc', [x, y0 - 0.2, 0.02], [x, y1 - 0.17, dp - 0.1], 0.12, 0.14, wc) }
       b.cyl('gloss.nc', [-0.6, y1 - 0.04, dp + 0.07], [L + 0.6, y1 - 0.04, dp + 0.07], 0.06, 0.06, 6, rgb(0x7d8284), { caps: 'ab' })
-      b.box('matte.nc', L / 2, 4.55, 0.085, 4.3, 0.74, 0.05, rgb(0x16181c), { skip: 'z' })
-      b.sign('decal.nc', L / 2, 4.55, 0.115, 4.14, 0.69, decalUV('station'))
+      // the name on the canopy's edge, readable from the platform and from the train
+      b.box('matte.nc', L / 2, y1 - 0.46, dp + 0.03, 4.3, 0.74, 0.05, rgb(0x16181c))
+      b.sign('decal.nc', L / 2, y1 - 0.46, dp + 0.06, 4.14, 0.69, decalUV('station'))
       // the clock on a bracket, readable along the platform
       b.cyl('gloss.nc', [3.2, 3.0, 0.02], [3.2, 3.0, 0.95], 0.03, 0.03, 5, rgb(0x1c1c1e), { caps: '' })
       b.sub(3.2, 2.72, 0.95, Math.PI / 2, () => {
@@ -239,7 +240,7 @@ export function buildStation(S, F, HALT) {
       void rnd; void flowerBox
     })
     // gable ends: the name again
-    for (const s of [1, -1]) b.sub(-s * W / 2, 0, s * L / 2, s > 0 ? 0 : Math.PI, () => { b.box('matte.nc', W / 2, 4.5, 0.085, 3.5, 0.62, 0.05, rgb(0x16181c), { skip: 'z' }); b.sign('decal.nc', W / 2, 4.5, 0.115, 3.36, 0.56, decalUV('station')) })
+    for (const s of [1, -1]) b.sub(-s * W / 2, 0, s * L / 2, s > 0 ? 0 : Math.PI, () => { b.box('matte.nc', W / 2, 3.44, 0.085, 3.5, 0.62, 0.05, rgb(0x16181c), { skip: 'z' }); b.sign('decal.nc', W / 2, 3.44, 0.115, 3.36, 0.56, decalUV('station')) })
     // street side: steps down to the forecourt
     b.sub(W / 2, 0, L / 2, -Math.PI / 2, () => {
       const hgt = P.plinth, n = Math.max(2, Math.ceil(hgt / 0.17)), hs = hgt / n, st = tint('stone', 0xa29e93), x = built.doorAt.right ?? L / 2

@@ -71,6 +71,23 @@ info.landMs = Math.round(performance.now() - t0)
 const t1 = performance.now()
 const scenery = await createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => { hud.textContent = `scenery ${l} ${(f * 100) | 0}%` } })
 info.buildMs = Math.round(performance.now() - t1); info.scenery = scenery.stats
+if (q.has('demo')) {
+  // a row of single things on flat ground 40 m above the world, for looking at models up close: ?demo=cow,car,tractor...
+  const { Site } = await import('/src/world/scenery/site.js')
+  const A = await import('/src/world/scenery/animals.js'), V = await import('/src/world/scenery/vehicles.js'), P = await import('/src/world/scenery/farmprops.js'), R = await import('/src/world/scenery/props.js')
+  const S = new Site('demo', focus[0], focus[2], 30, () => 300, 5), b = S.b
+  const things = { cow: () => A.cow(b, { pose: 'stand', seed: 3 }), graze: () => A.cow(b, { pose: 'graze', seed: 8 }), look: () => A.cow(b, { pose: 'look', breed: 'brown', seed: 2 }), sheep: () => A.sheep(b, {}), goat: () => A.sheep(b, { goat: true, pose: 'graze' }),
+    car: () => V.car(b, null, { kind: 'hatch', col: 0x1f3550 }), estate: () => V.car(b, null, { kind: 'estate', col: 0x9da1a3 }), van: () => V.car(b, null, { kind: 'van', col: 0xe4e4e0 }), offroad: () => V.car(b, null, { kind: 'offroad', col: 0x2f4a3a }),
+    tractor: () => { V.tractor(b, null, {}); b.sub(-4.6, 0, 0, 0.1, () => V.trailer(b, null, { load: 'hay' })) }, truck: () => V.timberTruck(b, null, {}), boat: () => P.boat(b, {}), boatUp: () => P.boat(b, { upside: true }), bale: () => P.bale(b, false), baleW: () => P.bale(b, true),
+    hives: () => P.beehives(b, 6), cross: () => P.waysideCross(b), hide: () => P.raisedHide(b), rack: () => P.feedingRack(b), logs: () => P.logStack(b, null, 6, 3, 4), timber: () => P.timberStack(b, null), lamp: () => R.streetLamp(b), post: () => R.hikingPost(b, [[0, 0.2], [1, 2], [3, 3.4]]),
+    sign: () => R.roadSign(b, 'warnRail', { tri: true }), fountain: () => R.fountain(b, S), shelter: () => R.busShelter(b, S), pole: () => P.powerPole(b) }
+  const list = q.get('demo').split(',').filter(k => things[k])
+  list.forEach((k, i) => b.at(focus[0] + (i - (list.length - 1) / 2) * num('gap', 4.5), 300, focus[2], num('turn', 0) * Math.PI / 180, things[k]))
+  const g = S.build(scenery.materials); scene.add(g)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x6a6c44, roughness: 1 })); floor.position.set(focus[0], 300, focus[2]); floor.receiveShadow = true; scene.add(floor)
+  const d = num('dist', 9), az = num('az', 30) * Math.PI / 180, el = num('el', 12) * Math.PI / 180
+  setLook([focus[0] + Math.sin(az) * Math.cos(el) * d, 300 + Math.sin(el) * d + 1, focus[2] + Math.cos(az) * Math.cos(el) * d], [focus[0], 300 + num('ty', 1), focus[2]])
+}
 Object.assign(window, { __scene: scene, __scenery: scenery, __renderer: renderer, __camera: camera, THREE, groundHeight })
 
 const keys = new Set()

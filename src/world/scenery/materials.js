@@ -111,14 +111,18 @@ function buildAtlas() {
   })
   // cattle hide: Simmental (red-brown and white patches); the cow geometry maps head and legs into the white band
   region('hide', 512, 512, (c, w, h) => {
-    c.fillStyle = '#e9e2d3'; c.fillRect(0, 0, w, h)
-    for (let k = 0; k < 9; k++) {
-      const x = rnd() * w, y = h * (0.05 + rnd() * 0.62), r = w * (0.1 + rnd() * 0.16)
+    c.fillStyle = '#ddd5c2'; c.fillRect(0, 0, w, h)
+    // v runs round the body from the belly (top and bottom of this tile) over the flanks and the back (the middle)
+    for (let k = 0; k < 16; k++) {
+      const x = rnd() * w, y = h * (0.2 + rnd() * 0.6), r = w * (0.1 + rnd() * 0.14)
       c.fillStyle = k % 3 === 0 ? '#7a3f1e' : '#8c4a22'
-      c.beginPath()
-      for (let a = 0; a < 6.3; a += 0.4) { const rr = r * (0.7 + rnd() * 0.6); c.lineTo(x + Math.cos(a) * rr * 1.3, y + Math.sin(a) * rr) }
-      c.closePath(); c.fill()
-      if (x < r * 1.3) { c.translate(w, 0); c.fill(); c.translate(-w, 0) }
+      for (const ox of [0, -w, w]) {
+        c.beginPath()
+        let sd = k * 97 + 13
+        const rr = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296)
+        for (let a = 0; a < 6.3; a += 0.4) { const q = r * (0.7 + rr() * 0.6); c.lineTo(x + ox + Math.cos(a) * q * 1.5, y + Math.sin(a) * q) }
+        c.closePath(); c.fill()
+      }
     }
     // short hair grain
     for (let i = 0; i < 9000; i++) { c.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)'; c.fillRect(rnd() * w, rnd() * h, 1, 3 + rnd() * 4) }
@@ -272,9 +276,9 @@ export async function createMaterials(renderer) {
   M.mark = new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -14 })
   M.mark.userData.cast = false; M.mark.name = 'scenery-mark'
   M.glass = new THREE.MeshPhysicalMaterial({ color: 0x0a0d10, roughness: 0.05, metalness: 0, ior: 2.0, vertexColors: false })
-  M.glass.userData.cast = false; M.glass.name = 'scenery-glass'
+  M.glass.name = 'scenery-glass'          // (glass casts a shadow: the houses are empty, the sun must not shine through them)
   M.glassLit = M.glass.clone(); M.glassLit.emissive = new THREE.Color(1.0, 0.62, 0.28); M.glassLit.emissiveIntensity = 0
-  M.glassLit.userData.cast = false; M.glassLit.name = 'scenery-glassLit'
+  M.glassLit.name = 'scenery-glassLit'
   M.decal = new THREE.MeshStandardMaterial({ map: buildAtlas(), roughness: 0.75, metalness: 0, vertexColors: true }); M.decal.name = 'scenery-decal'
   // far stand-ins: plain colours, no shadows
   M.proxy = new THREE.MeshLambertMaterial({ vertexColors: true }); M.proxy.userData.cast = false; M.proxy.name = 'scenery-proxy'

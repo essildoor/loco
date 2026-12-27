@@ -10,16 +10,23 @@ import { VILLAGE_XING_U } from './layout.js'
 const STEEL = 0x6f7577, DARK = 0x1f2123
 
 /** A paved patch draped on the ground: rect [u0, u1, v0, v1] in frame F, `lift` above the terrain. */
-export function drapedArea(S, key, F, [u0, u1, v0, v1], col, lift = 0.08, cell = 4, skip = null) {
+export function drapedArea(S, key, F, [u0, u1, v0, v1], col, lift = 0.08, cell = 4, skip = null, edge = null) {
   const b = S.b, nu = Math.max(1, Math.round((u1 - u0) / cell)), nv = Math.max(1, Math.round((v1 - v0) / cell))
-  const P = (i, j) => { const u = u0 + (u1 - u0) * i / nu, v = v0 + (v1 - v0) * j / nv, w = F.p(u, v); return [w[0], S.gh(w[0], w[1]) + lift, w[1], u, v] }
+  // edge: a colour the rim fades to (worn gravel running out into the grass), with a ragged outline
+  const P = (i, j) => {
+    let u = u0 + (u1 - u0) * i / nu, v = v0 + (v1 - v0) * j / nv
+    const rim = i === 0 || j === 0 || i === nu || j === nv
+    if (edge && rim) { u += Math.sin(i * 12.9898 + j * 78.233) * cell * 0.3; v += Math.sin(i * 39.346 + j * 11.135) * cell * 0.3 }
+    const w = F.p(u, v)
+    return [w[0], S.gh(w[0], w[1]) + (edge && rim ? 0.02 : lift), w[1], u, v, edge && rim ? edge : col]
+  }
   b.at(0, 0, 0, 0, () => {
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
       const a = P(i, j), bb = P(i + 1, j), c = P(i + 1, j + 1), d = P(i, j + 1)
       if (skip && skip((a[3] + c[3]) / 2, (a[4] + c[4]) / 2)) continue
       const up = (bb[2] - a[2]) * (d[0] - a[0]) - (bb[0] - a[0]) * (d[2] - a[2]) > 0
-      if (up) b.quad(key, a, bb, c, d, col, { uv: [a[3], a[4], c[3], c[4]], n: [0, 1, 0] })
-      else b.quad(key, bb, a, d, c, col, { uv: [c[3], a[4], a[3], c[4]], n: [0, 1, 0] })
+      if (up) b.quad(key, a, bb, c, d, [a[5], bb[5], c[5], d[5]], { uv: [a[3], a[4], c[3], c[4]], n: [0, 1, 0] })
+      else b.quad(key, bb, a, d, c, [bb[5], a[5], d[5], c[5]], { uv: [c[3], a[4], a[3], c[4]], n: [0, 1, 0] })
     }
   })
   S.touch(...F.p((u0 + u1) / 2, (v0 + v1) / 2), Math.hypot(u1 - u0, v1 - v0) / 2)

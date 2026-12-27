@@ -21,7 +21,7 @@ const FRAME_WHITE = 0xe9e5da, ZINC = 0x7d8284, CONCRETE = 0x9a968c
  * colAt(y) gives the vertex colour at a height (wall foot weathering, shade under the eaves); lines = extra heights
  * where the colour bends.
  */
-export function wall(b, key, W, H, ops, colAt, { lines = [], uo = 0, vo = 0 } = {}) {
+export function wall(b, key, W, H, ops, colAt, { lines = [], uo = 0, vo = 0, swap = false } = {}) {
   const xs = [0, W], ys = [0, H]
   for (const o of ops) { xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h) }
   for (const l of lines) if (l > 0.01 && l < H - 0.01) ys.push(l)
@@ -36,7 +36,7 @@ export function wall(b, key, W, H, ops, colAt, { lines = [], uo = 0, vo = 0 } = 
       if (solid && start < 0) start = i
       if (!solid && start >= 0) {
         const x0 = X[start], x1 = X[i]
-        b.quad(key, [x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [c0, c0, c1, c1], { uv: [x0 + uo, y0 + vo, x1 + uo, y1 + vo] })
+        b.quad(key, [x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [c0, c0, c1, c1], { uv: [x0 + uo, y0 + vo, x1 + uo, y1 + vo], swap })
         start = -1
       }
     }
@@ -344,7 +344,7 @@ export function house(b, S, P) {
         return q
       }
       b.sub(f.x, y0, f.z, f.a, () => b.sub(-jet, 0, jet, 0, () => {
-        wall(b, key, f.W + 2 * jet, hh, ops, colAt, { lines: s === 0 ? [0.12, 0.6, hh - 0.5] : [hh - 0.5], uo: f.W * 0.37 + s, vo: y0 })
+        wall(b, key, f.W + 2 * jet, hh, ops, colAt, { lines: s === 0 ? [0.12, 0.6, hh - 0.5] : [hh - 0.5], uo: f.W * 0.37 + s, vo: y0, swap: !!P.logs && m === 'wood' })
         for (const fn of fills) fn()
         if (jet) b.box('wood.nc', f.W / 2 + jet, -0.02, 0.0, f.W + 2 * jet + 0.04, 0.16, 0.05, mul(tc, 0.75), { grain: 0, skip: 'z' })
       }))
@@ -365,6 +365,10 @@ export function house(b, S, P) {
         } else if (P.barn && rise > 1.6) b.box('matte.nc', w / 2, rise * 0.45, jet + 0.01, 0.5, 0.7, 0.02, rgb(0x120e0b), { skip: 'z' })   // loft hatch
       })
     }
+  }
+  if (P.logs) for (const [sx, sz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) for (let y = 0.12, k = 0; y < H - 0.1; y += 0.26, k++) {
+    if (k % 2) b.box('wood.nc', sx * (w / 2 + 0.1), y, sz * (d / 2 - 0.1), 0.34, 0.22, 0.2, mul(tc, 0.9), { grain: 0 })
+    else b.box('wood.nc', sx * (w / 2 - 0.1), y, sz * (d / 2 + 0.1), 0.2, 0.22, 0.34, mul(tc, 0.9), { grain: 2 })
   }
   // roof
   const roofKey = P.roofKey ?? 'roof'

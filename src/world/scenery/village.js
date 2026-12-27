@@ -3,7 +3,7 @@
 import { rgb, mul } from './kit.js'
 import { tint } from './materials.js'
 import { house, PLASTER, TIMBER, ROOFS, SHUTTER } from './buildings.js'
-import { VILLAGE, VILLAGE_XING_U, ROADS, sampleRoad, roadDistance, HALT } from './layout.js'
+import { VILLAGE, VILLAGE_XING_U, ROADS, roadDistance, HALT, XING_Y } from './layout.js'
 import { buildRoad, pavement } from './roads.js'
 import { buildChurch, buildInn, buildStation } from './landmarks.js'
 import * as props from './props.js'
@@ -66,7 +66,7 @@ export function buildVillage(S, plan) {
   const samples = {}
   b.at(0, 0, 0, 0, () => {
     for (const r of ROADS) if (r.site === 'hirschbach') {
-      const fix = r.endAtCrossing === 'end' ? { end: gh(...F.p(VILLAGE_XING_U, 8.2)) + 0.12 } : null
+      const fix = r.endAtCrossing === 'end' ? { end: XING_Y } : null
       samples[r.id] = buildRoad(b, r, gh, { fix })
       for (const p of r.pts) S.touch(p[0], p[1], 4)
     }

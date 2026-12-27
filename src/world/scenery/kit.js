@@ -251,7 +251,9 @@ export class Batch {
       B.i[B.ni++] = a; B.i[B.ni++] = c; B.i[B.ni++] = b2; B.i[B.ni++] = b2; B.i[B.ni++] = c; B.i[B.ni++] = d
     }
     if (cap) for (const end of [0, n - 1]) {
-      const ring = P[end], ctr = sections[end].c, other = sections[end === 0 ? 1 : n - 2].c, N = norm(sub(ctr, other)), j0 = B.n, k = cols ? C(cols[end]) : cc
+      const ring = P[end], ctr = [0, 0, 0], other = sections[end === 0 ? 1 : n - 2].c, j0 = B.n, k = colFn ? C(colFn(end, 0)) : cols ? C(cols[end]) : cc
+      for (const q of ring) { ctr[0] += q[0] / m; ctr[1] += q[1] / m; ctr[2] += q[2] / m }
+      const N = norm(sub(sections[end].c, other))
       this.vert(B, ctr[0], ctr[1], ctr[2], N[0], N[1], N[2], u0 + du * (end ? 1 : 0), v0 + dv * 0.5, k[0], k[1], k[2])
       for (let j = 0; j < m; j++) this.vert(B, ring[j][0], ring[j][1], ring[j][2], N[0], N[1], N[2], u0 + du * (end ? 1 : 0), v0 + dv * j / m, k[0], k[1], k[2])
       for (let j = 0; j < m; j++) { const a = j0 + 1 + j, b2 = j0 + 1 + (j + 1) % m; if (end === 0) { B.i[B.ni++] = j0; B.i[B.ni++] = a; B.i[B.ni++] = b2 } else { B.i[B.ni++] = j0; B.i[B.ni++] = b2; B.i[B.ni++] = a } }

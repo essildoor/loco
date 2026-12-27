@@ -241,7 +241,7 @@ export function nearestTrack(x, z) {
 
 /** Named places (world coordinates), for builders and the player. */
 export const PLACES = (() => {
-  const start = { edge: 'spur', s: 78 }                       // where the locomotive stands at the start (its centre)
+  const start = { edge: 'spur', s: 215 }                      // where the locomotive stands at the start (its centre): at the east end of the rake
   const sp = trackPose('spur', start.s), halt = trackPose('main', HALT_END_S - 130), end = trackPose('main', HALT_END_S)
   return {
     locoStart: start,

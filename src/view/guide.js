@@ -4,7 +4,7 @@ import * as THREE from 'three'
 
 const KEY = {
   panto: 'P', mcb: 'M', parkingBrake: 'U', throttle: 'W / S', trainBrake: 'D / A', locoBrake: 'T / G', reverser: 'R / F',
-  headlights: 'L', cabLight: 'K', wiper: 'Y', sifaPedal: 'Space', hornHigh: 'C', hornLow: 'B', sander: 'X',
+  headlights: 'L', doors: '1 / 2 / 3', cabLight: 'K', wiper: 'Y', sifaPedal: 'Space', hornHigh: 'C', hornLow: 'B', sander: 'X',
 }
 const _box = new THREE.Box3(), _c = new THREE.Vector3(), _p = new THREE.Vector3(), _l = new THREE.Vector3()
 
@@ -69,9 +69,11 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
   function think() {
     const state = sim.state, controls = sim.controls
     const name = getProcedure()
-    const step = procedures?.currentStep?.(name, state, controls) ?? null
+    let step = procedures?.currentStep?.(name, state, controls) ?? null
     g.step = step; g.target = null
     if (!step) return null
+    const stepV = typeof step.value === 'function' ? step.value(state, controls) : step.value
+    step = stepV === step.value ? step : { ...step, value: stepV }
     const watch = step.watch?.(state, controls) ?? null
     if (!step.control) return { text: watch ?? step.title, key: null }
     // which cab holds the control

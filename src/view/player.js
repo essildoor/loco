@@ -47,6 +47,10 @@ export function createPlayer({ camera, dom, groundHeight, world, loco }) {
     for (const b of world.colliders) if (hitBox(b, x, y, z)) return true
     const l = toLoco(x, y, z)
     if (Math.abs(l.z) < 11 && Math.abs(l.x) < 3) for (const b of loco.colliders) if (hitBox(b, l.x, l.y, l.z)) return true
+    for (const v of loco.others ?? []) {
+      const q = _v.set(x, y, z).applyMatrix4(_m.copy(v.root.matrixWorld).invert())
+      if (Math.abs(q.z) < 15 && Math.abs(q.x) < 3) for (const b of v.colliders) if (hitBox(b, q.x, q.y, q.z)) return true
+    }
     return false
   }
   function surface(x, z, feetY) {

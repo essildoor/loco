@@ -1,7 +1,7 @@
 // Loco: the main program. Assembles the world, the locomotive, the player and the on-screen layer, and runs the frame.
 // Every module is optional at load (a stand-in is used and a warning printed), so the page always comes up.
 import * as THREE from 'three'
-import { poseAt, PLACES } from './sim/track.js'
+import { poseAt, advance, PLACES, RAKE, BRIDGES, CROSSINGS, MAIN_LENGTH, tunnelDepth, nearestTrack, trackPose } from './sim/track.js'
 import { createPost } from './render/post.js'
 import { createPlayer } from './view/player.js'
 import { createInteract } from './view/interact.js'
@@ -17,6 +17,9 @@ const bootEl = document.getElementById('boot'), bootBar = bootEl.querySelector('
 const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) bootMsg.textContent = msg }
 const missing = []
 const _tmp = new THREE.Vector3()
+// Modules still being written: resolved at run time, so a missing file is a warning, not a dev-server error.
+// (Switch to a literal import() once the file exists, so the production build bundles it.)
+const imp = p => import(/* @vite-ignore */ new URL(p, import.meta.url).href)
 async function part(label, fn) {
   try { return await fn() } catch (e) { missing.push(label); console.warn(`[loco] ${label}: stand-in used (${e.message})`); if (Q.has('strict')) throw e; return null }
 }
@@ -65,6 +68,10 @@ async function start() {
   const railMod = await part('railway', () => import('./world/railway.js'))
   const railway = (railMod && await part('railway.create', () => railMod.createRailway({ scene, renderer }))) || { colliders: [], floors: [], wireHeight: 5.5, update() {} }
   if (railway.group && !railway.group.parent) scene.add(railway.group)
+  progress(0.58, 'village and farms')
+  const scnMod = await part('scenery', () => imp('./world/scenery.js'))
+  const scenery = (scnMod && await part('scenery.create', () => scnMod.createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => progress(0.58 + 0.04 * f, l || 'village and farms') }))) || { colliders: [], floors: [], update() {} }
+  if (scenery.group && !scenery.group.parent) scene.add(scenery.group)
 
   // ---- locomotive ----------------------------------------------------------------------------------------------
   progress(0.62, 'locomotive')
@@ -91,6 +98,11 @@ async function start() {
   const sysMod = await part('systems', () => import('./loco/systems.js'))
   const systems = (sysMod && await part('systems.create', () => sysMod.createSystems())) || { group: new THREE.Group(), parts: [], colliders: [], update() {} }
   locoRoot.add(systems.group)
+  progress(0.84, 'coaches')
+  const coachMod = await part('coaches', () => imp('./train/coaches.js'))
+  const rake = (coachMod && await part('coaches.create', () => coachMod.createCoaches())) || { coaches: [], colliders: [], update() {} }
+  if (rake.group && !rake.group.parent) scene.add(rake.group)
+  rake.group?.traverse(o => { if (o.isMesh) o.receiveShadow = true })
   locoRoot.traverse(o => { if (o.isMesh) { if (o.castShadow === false && !o.userData.noShadow && !o.material?.transparent) o.castShadow = true; o.receiveShadow = true } })
 
   // seats, walk areas, doors (cab 2 is cab 1 turned half a turn about Y)
@@ -109,11 +121,12 @@ async function start() {
     doorOpen: (cab, side, x = (cab === 1) === (side === 'L') ? 1 : -1, z = cab === 1 ? 1 : -1) => { const d = doorAt(x, z); return !d || (d.obj.userData.open ?? 0) > 0.5 },
     speed: () => state.speed || 0,
     barriers: () => bulkheads,
+    others: rake.coaches.map((c, i) => ({ root: c.group, colliders: rake.colliders?.length ? [rake.colliders[Math.min(i, rake.colliders.length - 1)]] : [{ min: [-1.45, 0, -13.2], max: [1.45, 4.1, 13.2] }] })),
   }
   const bulkheads = []
 
   // ---- player and interaction ----------------------------------------------------------------------------------
-  const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || [])], floors: railway.floors || [] }
+  const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || []), ...(scenery.colliders || [])], floors: [...(railway.floors || []), ...(scenery.floors || [])] }
   const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi })
   const toast = text => { guide.refused(text); if (hud.toast) hud.toast(text, 'warn'); else console.log('[loco]', text) }
   const interact = createInteract({
@@ -127,9 +140,15 @@ async function start() {
       seat(cab) { if (player.mode === 'seated') player.stand(); else if (player.mode === 'aboard') player.sit(cab) },
       points() { const r = sim.setPoints(state.points === 'spur' ? 'main' : 'spur'); if (r && r.ok === false) toast(r.reason) },
       refused: toast,
+      custom(c) {
+        if (c.id !== 'coupling') return false
+        const r = sim.set('coupling', state.rake?.coupled ? 0 : 1, player.cabHere() || undefined)
+        if (r && r.ok === false && r.reason) toast(r.reason)
+        return true
+      },
     },
   })
-  interact.scan([locoRoot, railway.group, landscape.group])
+  interact.scan([locoRoot, railway.group, landscape.group, scenery.group, rake.group])
   for (const o of interact.targets) {
     const m = /^door:bulkhead:(\d)$/.exec(o.userData.control.id)
     if (m) bulkheads.push({ z: m[1] === '1' ? 6.9 : -6.9, get open() { return (o.userData.open ?? 1) > 0.5 } })
@@ -173,19 +192,29 @@ async function start() {
   const post = createPost(renderer, scene, camera, { quality })
 
   // ---- place things --------------------------------------------------------------------------------------------
-  const bogieH = [0, 0]
-  function poseLoco() {
-    const f = poseAt(state.pos, 4.95, state.points), r = poseAt(state.pos, -4.95, state.points)
+  // A vehicle stands on its two bogie pivots: the body joins them, each bogie follows the track under it.
+  function poseVehicle(root, bogies, centre, half) {
+    const f = poseAt(centre, half, state.points), r = poseAt(centre, -half, state.points)
     const yaw = Math.atan2(f.x - r.x, f.z - r.z)   // local +Z -> (sin yaw, cos yaw)
-    locoRoot.position.set((f.x + r.x) / 2, 0, (f.z + r.z) / 2)
-    locoRoot.rotation.y = yaw
-    bogieH[0] = Math.PI / 2 - f.h - yaw; bogieH[1] = Math.PI / 2 - r.h - yaw
-    if (exterior.bogies) for (let i = 0; i < 2; i++) exterior.bogies[i].rotation.y = Math.atan2(Math.sin(bogieH[i]), Math.cos(bogieH[i]))
+    root.position.set((f.x + r.x) / 2, 0, (f.z + r.z) / 2)
+    root.rotation.y = yaw
+    if (bogies) {
+      const a = Math.PI / 2 - f.h - yaw, b = Math.PI / 2 - r.h - yaw
+      bogies[0].rotation.y = Math.atan2(Math.sin(a), Math.cos(a)); bogies[1].rotation.y = Math.atan2(Math.sin(b), Math.cos(b))
+    }
+  }
+  function poseLoco() {
+    poseVehicle(locoRoot, exterior.bogies, state.pos, 4.95)
     locoRoot.updateMatrixWorld(true)
+    const rk = state.rake
+    if (rk?.pos) for (let i = 0; i < rake.coaches.length; i++) {
+      const c = rake.coaches[i]
+      poseVehicle(c.group, c.bogies, advance(rk.pos, -(i + 0.5) * RAKE.coachLength, state.points), RAKE.bogieCentres / 2)
+      c.group.updateMatrixWorld(true)
+    } else if (rake.group) rake.group.visible = false
   }
   poseLoco()
-  const sp = PLACES.locoStartPose
-  player.placeWorld(sp.x + 13, sp.z + 8.5, Math.atan2(13, 8.5) - 0.12)
+  player.placeWorld(locoRoot.position.x + 13, locoRoot.position.z + 8.5, Math.atan2(13, 8.5) - 0.12)
 
   // ---- keys ----------------------------------------------------------------------------------------------------
   const cabNow = () => player.cabHere()
@@ -225,6 +254,7 @@ async function start() {
       case 'KeyK': if (!e.repeat) toggle('cabLight'); break
       case 'KeyY': if (!e.repeat) toggle('wiper', [0, 1, 2]); break
       case 'Backspace': if (!e.repeat) toggle('emergencyStop'); break
+      case 'Digit1': case 'Digit2': case 'Digit3': if (!e.repeat) { const r = sim.set('doors', { Digit1: -1, Digit2: 0, Digit3: 1 }[e.code], cabNow()); if (r && r.ok === false) toast(r.reason) } break
     }
   })
   window.addEventListener('keyup', e => {
@@ -258,7 +288,7 @@ async function start() {
   }
   post.scan()
   try { landscape.warmUp?.(post.composer.readBuffer) } catch (e) { console.warn('[loco] warm-up skipped:', e.message) }
-  window.__loco = { guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
+  window.__loco = { rake, scenery, guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
 
   if (Q.has('scenario')) { const [n, ...a] = Q.get('scenario').split(':'); scenarios[n]?.(...a.map(Number)) }
   if (Q.has('ff')) ff(num('ff'))
@@ -287,6 +317,12 @@ async function start() {
   // ---- the frame -----------------------------------------------------------------------------------------------
   let last = performance.now()
   let time = 0, frames = 0, fpsT = 0, fps = 0, lastCalls = 0, lastTris = 0, cpuMs = 0
+  let daylight = 1
+  const sunBase = landscape.sun?.intensity ?? 3, envBase = scene.environmentIntensity ?? 1
+  const audioCtx = { inside: null, distance: 0, side: 1, speedOfListener: 0, tunnel: 0, bridge: null, crossing: 0 }
+  const bridgeKind = Object.fromEntries(BRIDGES.map(b => [b.id, b.kind]))
+  const crossingPts = CROSSINGS.map(c => ({ s: c.s, ...trackPose('main', c.s) }))
+  const loopGap = (a, b) => { const d = Math.abs(a - b) % MAIN_LENGTH; return Math.min(d, MAIN_LENGTH - d) }
   const paused = Q.has('pause')
   function frame() {
     requestAnimationFrame(frame)
@@ -297,12 +333,22 @@ async function start() {
     exterior.update?.(state, dt, { wireHeight: railway.wireHeight ?? 5.5, camera })
     cabs[0].update?.(sim, dt); cabs[1].update?.(sim, dt)
     systems.update?.(state, dt)
-    railway.update?.(state, dt, { camera })
+    // daylight falls away inside a tunnel (the camera's own depth, not the locomotive's)
+    let depth = 0
+    if (player.mode === 'aboard' || player.mode === 'seated') depth = state.pos.edge === 'main' ? tunnelDepth('main', state.pos.s + (player.mode === 'seated' ? seats[player.cab].eye.z : player.pos.z)) : 0
+    else if (player.mode === 'free' || xray.active) { const n = nearestTrack(camera.position.x, camera.position.z); depth = n.dist < 5 && camera.position.y < 7 ? tunnelDepth(n.edge, n.s) : 0 }
+    const dk = Math.min(1, depth / 140), target = 1 - 0.985 * dk * dk * (3 - 2 * dk)
+    daylight += (target - daylight) * Math.min(1, dt * 6)
+    if (landscape.setDaylight) landscape.setDaylight(daylight)
+    else { if (landscape.sun) landscape.sun.intensity = sunBase * daylight; scene.environmentIntensity = envBase * daylight }
+    railway.update?.(state, dt, { camera, daylight })
+    scenery.update?.(state, dt, { camera, time, daylight })
+    rake.update?.(state, dt, { camera, daylight, leftIsPlusX: (state.activeCab || 1) === 1 })
     player.update(dt)
     const cam = xray.active ? (xray.camera || camera) : camera
     landscape.update?.(state, dt, { camera: cam, time })
     interact.update(dt, player.cabHere())
-    const day = (landscape.sun?.intensity ?? 3) * num('cabfill', 0.55)
+    const day = sunBase * daylight * num('cabfill', 0.55)
     for (let i = 0; i < 2; i++) {
       const near = player.cabHere() === i + 1 || (player.mode !== 'walk' && player.mode !== 'free' ? false : Math.abs(locoRoot.worldToLocal(_tmp.copy(camera.position)).z - (i ? -8 : 8)) < 6 && Math.abs(_tmp.x) < 5)
       for (const l of cabs[i].fill.children) l.intensity = near ? day * l.userData.k : 0
@@ -313,7 +359,12 @@ async function start() {
     if (!(Q.has('nohints') || Q.has('nohud'))) guide.setOn(started && !xray.active && player.mode !== 'free' && (hud.hintsOn ?? true))
     guide.update(dt)
     const dist = camera.position.distanceTo(locoRoot.position)
-    audio.update?.(state, dt, { inside: player.where(), distance: dist, side: Math.sign(locoRoot.worldToLocal(camera.position.clone()).z) || 1, speedOfListener: player.where() ? Math.abs(state.speed || 0) : 0 })
+    let crossing = 0
+    if (state.pos.edge === 'main') for (const c of crossingPts) if (loopGap(state.pos.s, c.s) < 350) crossing = Math.max(crossing, 1 - Math.hypot(camera.position.x - c.x, camera.position.z - c.z) / 160)
+    audioCtx.inside = player.where(); audioCtx.distance = dist; audioCtx.side = Math.sign(locoRoot.worldToLocal(_tmp.copy(camera.position)).z) || 1
+    audioCtx.speedOfListener = player.where() ? Math.abs(state.speed || 0) : 0
+    audioCtx.tunnel = Math.min(1, depth / 60); audioCtx.bridge = state.onBridge ? bridgeKind[state.onBridge] ?? null : null; audioCtx.crossing = Math.max(0, crossing)
+    audio.update?.(state, dt, audioCtx)
     hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
     post.setCamera(cam)
     const ri = renderer.info.render; lastCalls = ri.calls; lastTris = ri.triangles; renderer.info.reset()
@@ -350,6 +401,7 @@ const KEYS = [
   { key: 'X', what: 'sand' },
   { key: 'L  K  Y', what: 'signal lights, cab light, wiper' },
   { key: 'Backspace', what: 'emergency stop' },
+  { key: '1  2  3', what: 'coach doors: release left, close, release right' },
 ]
 
 // ---- stand-ins (used only while a module is missing) -----------------------------------------------------------

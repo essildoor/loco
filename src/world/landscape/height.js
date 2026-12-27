@@ -1,46 +1,84 @@
 // The ground: one pure height function for the whole world (the player walks on it, the terrain mesh samples it, the
-// forest stands on it) and the vegetation masks derived from it. No three.js here, so it also runs in node.
+// forest and the buildings stand on it) and the vegetation masks derived from it. No three.js here: it runs in node.
 //
-// Shape: natural relief N(x, z) (a valley floor that undulates +-10 m along the line, hills from ~30 m off the line,
-// mountains from ~400 m, a lake basin, the tunnel massif in the west), then the railway earthworks cut into it:
-// within 9 m of a track centre line (and on the depot yard and the halt) the ground is the formation, y = -0.60;
-// outside that it may deviate from the formation by at most 0.65 m per metre upwards (cut slope, 33 deg) and
-// 0.55 m per metre downwards (embankment, 29 deg), so cuttings and embankments appear where the relief asks for them.
-import { sampleEdge, MAIN_LENGTH } from '../../sim/track.js'
+// Shape: natural relief N(x, z), then the railway earthworks cut into it.
+//   N = valley floor undulation (+-10 m along the line) + hills (from ~30 m off the line) + mountains (from ~400 m)
+//       + the set pieces of the scenery plan (src/world/plan.js): the turning-tunnel massif in the west, the Rabenstein
+//       spur, the rock passage ledge, the Hirschsee basin and its meadow, the mill pond, the level pads of the building
+//       sites and the chapel knoll, and last the valley of the river Wildbach carved through everything.
+//   Earthworks: within the formation half width of an open track (9.25 m; 5.5 / 6.0 m in the rock passage; 19.75 m on
+//       the platform side of a station), on the depot yard, the ground is y = -0.60 exactly. Outside it may rise by at
+//       most 0.65 m per metre (cut slope; up to 6 m per metre at the rock wall, after a fillet of scree) and fall by 0.55 m per metre (embankment;
+//       0.9 on the ledge, 1.5 at bridge abutments). Tunnels and bridges are not "open track": behind a portal wall and
+//       inside a bridge span the ground is let go of within 2 m.
+import { trackPose, MAIN_LENGTH, SPUR_LENGTH, TUNNELS, BRIDGES, STATIONS } from '../../sim/track.js'
+import { PLAN } from '../plan.js'
 import { noise2, fbm2, ridged2, sstep } from './noise.js'
 
 export const FORMATION_Y = -0.6
-/** Flat formation half width (m): the brief asks for 3.5 m exact and -0.6 ... -0.3 out to 9 m; we keep all of it flat. */
+/** Flat formation half width (m) of ordinary open track. */
 export const FORMATION_HALF = 9.25
-export const PORTAL_X = -600
-export const LAKE = { x: 1590, z: -120, rx: 250, rz: 140, level: -7.0 }
+/** Extra flat width (m) on the platform side of a station: flat to 19.75 m from the track centre. */
+export const STATION_EXTRA = 10.5
 /** The sun: a low afternoon sun in the south-west. Azimuth measured from south towards west; both in degrees. */
 export const SUN = { azimuth: 50, elevation: 27 }
 const SUN_X = -Math.sin(SUN.azimuth * Math.PI / 180), SUN_Z = Math.cos(SUN.azimuth * Math.PI / 180)   // horizontal unit vector towards the sun
+/** The big lake of the plan (Hirschsee): the line runs round three sides of it. The shore wanders +-18 m about the radius. */
+export const LAKE = { x: PLAN.lake.x, z: PLAN.lake.z, radius: PLAN.lake.radius, level: PLAN.lake.level }
+/** The mill pond in the valley by the sawmill (an ellipse). */
+export const POND = { x: 1540, z: -90, rx: 220, rz: 125, level: -7.0 }
 /** Flat railway land besides the tracks: [x0, x1, z0, z1]. Depot yard, and the strip between main line and depot road. */
 export const FLATS = [[-395, -120, 2, 60], [-395, -20, -2, 15.6]]
 /** The open meadow opposite the depot (north of the main line), so the mountains show over the forest edge. */
 export const MEADOW = [-440, -70, -105, -9]
 /** And the open ground south-west of the yard: no tall trees there, so the afternoon sun reaches the depot road. */
 export const SUN_CLEARING = [-520, -90, 60, 128]
+/** The valley floor between the two portals of the turning tunnel: hills stay low here. */
+const DEPOT_VALLEY = [-650, 250, -40, 640]
+const RP = PLAN.rockPassage
+/** River channel half width (m): the bed is 25 m wide. */
+export const RIVER_HALF = 12.5
 
-// ---- distance to the tracks ---------------------------------------------------------------------------------------
+const sat = (v) => v / Math.sqrt(Math.sqrt(1 + v * v * v * v))
+const rectDist = (r, x, z) => {
+  const dx = x < r[0] ? r[0] - x : x > r[1] ? x - r[1] : 0, dz = z < r[2] ? r[2] - z : z > r[3] ? z - r[3] : 0
+  return dx === 0 ? dz : dz === 0 ? dx : Math.sqrt(dx * dx + dz * dz)
+}
+
+// ---- the tracks ------------------------------------------------------------------------------------------------------
 const STEP = 4, CELL = 32, REACH = 64
-let S = null, cells = null, gx0 = 0, gz0 = 0, gnx = 0, gnz = 0, FAR = null
+let S = null, cells = null, gx0 = 0, gz0 = 0, gnx = 0, gnz = 0
+let ENDS = null            // portals and abutments: x, z, dx, dz (unit, into the tunnel or the span), kind (1 portal, 0 abutment)
+let BR = null              // bridge centre lines, coarse: ax, az, dx, dz, len
+let DFG = null, dfx0 = 0, dfz0 = 0, dfnx = 0, dfnz = 0
+const DFC = 48, DFMAX = 4200
+let LBOX = [0, 0, 0, 0]
+let SUNA = null, sq0 = 0, sqn = 0
+const SQ = 24
+/** Portal frames for the terrain shader and the builders: [{x, z, dx, dz}] (dx, dz = unit vector into the tunnel). */
+export const PORTALS = []
+
 function build() {
+  // open track: the main loop without tunnels and bridges, and the spur
+  const cuts = [...TUNNELS, ...BRIDGES]
+  const inCut = (s) => cuts.some(c => s > c.s0 && s < c.s1)
+  const marks = new Set([0, MAIN_LENGTH])
+  for (let s = 0; s < MAIN_LENGTH; s += STEP) marks.add(s)
+  for (const c of cuts) { marks.add(c.s0); marks.add(c.s1) }
+  const ms = [...marks].sort((a, b) => a - b)
   const segs = []
-  for (const [edge, id] of [['main', 0], ['spur', 1]]) {
-    const pts = sampleEdge(edge, STEP)
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const a = pts[i], b = pts[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z)
-      if (len < 1e-6) continue
-      segs.push(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, a.s, id)
-    }
+  const push = (edge, id, s0, s1) => {
+    const a = trackPose(edge, s0), b = trackPose(edge, s1)
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    if (len > 1e-6) segs.push(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, s0, id)
   }
+  for (let i = 0; i + 1 < ms.length; i++) if (!inCut((ms[i] + ms[i + 1]) / 2)) push('main', 0, ms[i], ms[i + 1])
+  for (let s = 0; s < SPUR_LENGTH; s += STEP) push('spur', 1, s, Math.min(SPUR_LENGTH, s + STEP))
   S = new Float64Array(segs)
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
   for (let o = 0; o < S.length; o += 7) { x0 = Math.min(x0, S[o]); x1 = Math.max(x1, S[o]); z0 = Math.min(z0, S[o + 1]); z1 = Math.max(z1, S[o + 1]) }
   gx0 = x0 - 112; gz0 = z0 - 112
+  LBOX = [x0, x1, z0, z1]
   gnx = Math.ceil((x1 + 112 - gx0) / CELL); gnz = Math.ceil((z1 + 112 - gz0) / CELL)
   const tmp = new Array(gnx * gnz)
   const reach = REACH + CELL * 0.7072 + STEP
@@ -49,51 +87,76 @@ function build() {
     const i0 = Math.max(0, Math.floor((mx - reach - gx0) / CELL)), i1 = Math.min(gnx - 1, Math.floor((mx + reach - gx0) / CELL))
     const j0 = Math.max(0, Math.floor((mz - reach - gz0) / CELL)), j1 = Math.min(gnz - 1, Math.floor((mz + reach - gz0) / CELL))
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const cx = gx0 + (i + 0.5) * CELL, cz = gz0 + (j + 0.5) * CELL
-      if (Math.hypot(cx - mx, cz - mz) > reach) continue
+      if (Math.hypot(gx0 + (i + 0.5) * CELL - mx, gz0 + (j + 0.5) * CELL - mz) > reach) continue
       const c = j * gnx + i; (tmp[c] || (tmp[c] = [])).push(k)
     }
   }
-  cells = tmp.map(a => a ? Int32Array.from(a) : null)
-  for (let c = 0; c < tmp.length; c++) if (!cells[c]) cells[c] = null
-  // coarse main line for the far field
-  const far = sampleEdge('main', 80), f = []
-  for (let i = 0; i + 1 < far.length; i++) {
-    const a = far[i], b = far[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z)
-    if (len > 1e-6) f.push(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len)
+  cells = new Array(gnx * gnz).fill(null)
+  for (let c = 0; c < tmp.length; c++) if (tmp[c]) cells[c] = Int32Array.from(tmp[c])
+
+  // ends of open track: portal walls (let go at once behind them) and bridge abutments
+  const ends = []
+  const end = (s, into, portal) => {
+    const p = trackPose('main', s), dx = Math.cos(p.h) * into, dz = Math.sin(p.h) * into
+    ends.push(p.x, p.z, dx, dz, portal ? 1 : 0)
+    if (portal) PORTALS.push({ x: p.x, z: p.z, dx, dz })
   }
-  FAR = new Float64Array(f)
-  // the same line with 2.5 km straight run-outs at both ends: the mountains stay low along the sun's path to it
-  const a = far[0], b = far[far.length - 1], g = [a.x - 2500, a.z, 1, 0, 2500, -2500]
-  for (let o = 0, s0 = 0; o < FAR.length; s0 += FAR[o + 4], o += 5) g.push(FAR[o], FAR[o + 1], FAR[o + 2], FAR[o + 3], FAR[o + 4], s0)
-  g.push(b.x, b.z, Math.cos(b.h), Math.sin(b.h), 2500, MAIN_LENGTH)
-  SUNLINE = new Float64Array(g)
+  for (const t of TUNNELS) { end(t.s0, 1, true); end(t.s1, -1, true) }
+  for (const b of BRIDGES) { end(b.s0, 1, false); end(b.s1, -1, false) }
+  ENDS = new Float64Array(ends)
+  const br = []
+  for (const b of BRIDGES) for (let s = b.s0; s < b.s1 - 1; s += 20) {
+    const a = trackPose('main', s), c = trackPose('main', Math.min(b.s1, s + 20)), len = Math.hypot(c.x - a.x, c.z - a.z)
+    br.push(a.x, a.z, (c.x - a.x) / len, (c.z - a.z) / len, len)
+  }
+  BR = new Float64Array(br)
+
+  // far field: distance to the line (the turning tunnel left out, so the massif over it is a mountain), on a grid
+  const kehr = TUNNELS.find(t => t.id === 'kehr') ?? TUNNELS[TUNNELS.length - 1]
+  const pts = []
+  for (let s = 0; s < kehr.s0; s += 80) { const p = trackPose('main', s); pts.push(p.x, p.z) }
+  { const p = trackPose('main', kehr.s0); pts.push(p.x, p.z) }
+  dfx0 = x0 - DFMAX - DFC; dfz0 = z0 - DFMAX - DFC
+  dfnx = Math.ceil((x1 + DFMAX + DFC - dfx0) / DFC) + 1; dfnz = Math.ceil((z1 + DFMAX + DFC - dfz0) / DFC) + 1
+  DFG = new Float32Array(dfnx * dfnz)
+  const np = pts.length / 2 - 1
+  const sg = new Float64Array(np * 5)
+  for (let k = 0; k < np; k++) {
+    const ax = pts[k * 2], az = pts[k * 2 + 1], vx = pts[k * 2 + 2] - ax, vz = pts[k * 2 + 3] - az, len = Math.hypot(vx, vz)
+    sg[k * 5] = ax; sg[k * 5 + 1] = az; sg[k * 5 + 2] = vx / len; sg[k * 5 + 3] = vz / len; sg[k * 5 + 4] = len
+  }
+  for (let j = 0; j < dfnz; j++) for (let i = 0; i < dfnx; i++) {
+    const x = dfx0 + i * DFC, z = dfz0 + j * DFC
+    let best = 1e18
+    for (let o = 0; o < sg.length; o += 5) {
+      const px = x - sg[o], pz = z - sg[o + 1]
+      let t = px * sg[o + 2] + pz * sg[o + 3]
+      t = t < 0 ? 0 : t > sg[o + 4] ? sg[o + 4] : t
+      const ex = px - sg[o + 2] * t, ez = pz - sg[o + 3] * t, d2 = ex * ex + ez * ez
+      if (d2 < best) best = d2
+    }
+    DFG[j * dfnx + i] = Math.sqrt(best)
+  }
+
+  // the sun gap: for each lateral coordinate q (across the sun's azimuth), how far towards the sun the line reaches
+  let q0 = 1e9, q1 = -1e9
+  for (let k = 0; k < pts.length; k += 2) { const q = pts[k] * SUN_Z - pts[k + 1] * SUN_X; q0 = Math.min(q0, q); q1 = Math.max(q1, q) }
+  sq0 = q0; sqn = Math.ceil((q1 - q0) / SQ) + 1
+  const raw = new Float32Array(sqn).fill(-1e9)
+  for (let k = 0; k + 3 < pts.length; k += 2) for (let t = 0; t < 1; t += 0.125) {
+    const x = pts[k] + (pts[k + 2] - pts[k]) * t, z = pts[k + 1] + (pts[k + 3] - pts[k + 1]) * t
+    const i = Math.round((x * SUN_Z - z * SUN_X - q0) / SQ), a = x * SUN_X + z * SUN_Z
+    if (a > raw[i]) raw[i] = a
+  }
+  for (let i = 1; i < sqn; i++) if (raw[i] < -1e8) raw[i] = raw[i - 1]
+  for (let i = sqn - 2; i >= 0; i--) if (raw[i] < -1e8) raw[i] = raw[i + 1]
+  SUNA = new Float32Array(sqn)
+  for (let i = 0; i < sqn; i++) { let m = -1e9; for (let k = Math.max(0, i - 3); k <= Math.min(sqn - 1, i + 3); k++) m = Math.max(m, raw[k]); SUNA[i] = m }
+
+  buildFeatures()
 }
 
-/**
- * How far (m) a point is from the line measured along the sun's azimuth, if the line lies down-sun of it (so the point
- * could shade the railway), with a weight in sunGapW (1 over the line itself, fading along the run-outs). Else -1.
- */
-let SUNLINE = null, sunGapW = 0
-function sunGap(x, z) {
-  if (!S) build()
-  let best = 1e18, w = 0
-  for (let o = 0; o < SUNLINE.length; o += 6) {
-    // ray p - l * sun = a + t * dir
-    const dx = SUNLINE[o + 2], dz = SUNLINE[o + 3], ex = SUNLINE[o] - x, ez = SUNLINE[o + 1] - z
-    const den = -SUN_X * dz + SUN_Z * dx
-    if (den > -1e-9 && den < 1e-9) continue
-    const l = (ex * dz - ez * dx) / den, t = (ex * SUN_Z - ez * SUN_X) / den
-    if (l < 0 || t < 0 || t > SUNLINE[o + 4] || l >= best) continue
-    best = l
-    const sAt = SUNLINE[o + 5] + t
-    w = sAt < 0 ? 1 + sAt / 2500 : sAt > MAIN_LENGTH ? 1 - (sAt - MAIN_LENGTH) / 2500 : 1
-  }
-  sunGapW = w * w * (3 - 2 * w)
-  return best < 1e17 ? best : -1
-}
-
-/** Scratch result of the last nearTrack() call (no allocation): distance, chainage, side (+1 = south), edge (0 main, 1 spur). */
+/** Scratch result of the last nearTrack() call (no allocation): distance, chainage, side (+1 = right of increasing s), edge (0 main, 1 spur). */
 const Q = { d: 1e9, s: 0, side: 1, edge: 0 }
 function nearTrack(x, z) {
   if (!S) build()
@@ -116,58 +179,229 @@ function nearTrack(x, z) {
   return (Q.d = d)
 }
 
-/** Distance to the main line, coarse (+-3 m), valid anywhere: shapes the valley. */
-export const lineDistance = (x, z) => farDist(x, z)
-function farDist(x, z) {
+/** Distance (m) to the main line (the turning tunnel excluded), from a 48 m grid: good to a few metres, capped at 4,200. */
+export function lineDistance(x, z) {
   if (!S) build()
-  let best = 1e18
-  for (let o = 0; o < FAR.length; o += 5) {
-    const px = x - FAR[o], pz = z - FAR[o + 1]
-    let t = px * FAR[o + 2] + pz * FAR[o + 3]
-    t = t < 0 ? 0 : t > FAR[o + 4] ? FAR[o + 4] : t
-    const ex = px - FAR[o + 2] * t, ez = pz - FAR[o + 3] * t, d2 = ex * ex + ez * ez
+  const fx = (x - dfx0) / DFC, fz = (z - dfz0) / DFC
+  if (fx < 0 || fz < 0 || fx >= dfnx - 1 || fz >= dfnz - 1) return DFMAX
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, c = j * dfnx + i
+  const d = DFG[c] * (1 - u) * (1 - v) + DFG[c + 1] * u * (1 - v) + DFG[c + dfnx] * (1 - u) * v + DFG[c + dfnx + 1] * u * v
+  return d > DFMAX ? DFMAX : d
+}
+
+/** Horizontal distance (m) to the nearest bridge centre line (1e9 if none within 200 m). Trees keep off bridges too. */
+export function bridgeDistance(x, z) {
+  if (!S) build()
+  let best = 4e4
+  for (let o = 0; o < BR.length; o += 5) {
+    const px = x - BR[o], pz = z - BR[o + 1]
+    if (px > 220 || px < -220 || pz > 220 || pz < -220) continue
+    let t = px * BR[o + 2] + pz * BR[o + 3]
+    t = t < 0 ? 0 : t > BR[o + 4] ? BR[o + 4] : t
+    const ex = px - BR[o + 2] * t, ez = pz - BR[o + 3] * t, d2 = ex * ex + ez * ez
     if (d2 < best) best = d2
   }
-  return Math.sqrt(best)
+  return best < 4e4 ? Math.sqrt(best) : 1e9
 }
 
-const rectDist = (r, x, z) => {
-  const dx = x < r[0] ? r[0] - x : x > r[1] ? x - r[1] : 0, dz = z < r[2] ? r[2] - z : z > r[3] ? z - r[3] : 0
-  return dx === 0 ? dz : dz === 0 ? dx : Math.sqrt(dx * dx + dz * dz)
-}
-
+// what the last railDistance() call found about the earthworks allowed here
+let rHalf = FORMATION_HALF, rUp = 0.65, rDn = 0.55
 /**
- * Effective distance (m) to railway land: <= 9 means formation. Exact up to 60 m, 1e9 beyond.
- * Leaves the nearest-track data in the scratch record (see trackSide()).
+ * Effective distance (m) to railway land: <= the formation half width means formation. Exact up to 60 m, >= 60 beyond.
+ * Leaves the nearest-track data in the scratch record (see lastTrackHit()).
  */
 export function railDistance(x, z) {
   let d = nearTrack(x, z)
+  rHalf = FORMATION_HALF; rUp = 0.65; rDn = 0.55
   if (d < 1e8) {
-    // the halt: platform ground on the north side of the last 260 m
-    if (Q.edge === 0 && Q.side < 0 && Q.s > MAIN_LENGTH - 300) d = Math.max(0, d - 10.5 * sstep(MAIN_LENGTH - 300, MAIN_LENGTH - 262, Q.s))
-    // behind the portal wall the line is underground: let go of the ground at once
-    if (x < PORTAL_X - 1) d += 30 * (PORTAL_X - 1 - x)
+    if (Q.edge === 0) {
+      const s = Q.s
+      // stations: platform ground on the platform side, from 10 m before to 10 m beyond the platform
+      for (let i = 0; i < STATIONS.length; i++) {
+        const t = STATIONS[i]
+        if (Q.side === t.side && s > t.s0 - 60 && s < t.s1 + 60) d = Math.max(0, d - STATION_EXTRA * sstep(t.s0 - 60, t.s0 - 12, s) * (1 - sstep(t.s1 + 12, t.s1 + 60, s)))
+      }
+      // the rock passage: a ledge, the wall close on one side, the drop close on the other
+      if (s > RP.s0 - 50 && s < RP.s1 + 50) {
+        const w = sstep(RP.s0 - 50, RP.s0, s) * (1 - sstep(RP.s1, RP.s1 + 50, s))
+        if (Q.side === RP.wallSide) { rHalf += (5.5 - rHalf) * w; rUp += (6 - rUp) * w } else { rHalf += (6 - rHalf) * w; rDn += (0.9 - rDn) * w }
+      }
+    }
+    // behind a portal wall the line is underground, inside a bridge span it is in the air: let go of the ground
+    for (let o = 0; o < ENDS.length; o += 5) {
+      const ax = x - ENDS[o], az = z - ENDS[o + 1]
+      if (ax > 90 || ax < -90 || az > 90 || az < -90) continue
+      const along = ax * ENDS[o + 2] + az * ENDS[o + 3]
+      if (ENDS[o + 4] === 1) { if (along > 1) d += 60 * (along - 1) }
+      else { if (along > 0.3) d += 40 * (along - 0.3); rDn += (1.5 - rDn) * (1 - sstep(25, 70, Math.sqrt(ax * ax + az * az))) }
+    }
   }
   for (let i = 0; i < FLATS.length; i++) {
     const r = rectDist(FLATS[i], x, z) + 3.5
-    if (r < d) d = r
+    if (r < d) { d = r; rHalf = FORMATION_HALF; rUp = 0.65; rDn = 0.55 }
   }
   return d
 }
-/** After railDistance(): which side of the nearest track the point is on (+1 south / right of increasing s) and where. */
+/** After railDistance(): which side of the nearest track the point is on (+1 = right of increasing s) and where. */
 export function lastTrackHit() { return Q }
 
-export const lakeE = (x, z) => { const a = (x - LAKE.x) / LAKE.rx, b = (z - LAKE.z) / LAKE.rz; return Math.sqrt(a * a + b * b) }
-
-const sat = (v) => v / Math.sqrt(Math.sqrt(1 + v * v * v * v))
-
-// ---- natural relief -------------------------------------------------------------------------------------------------
-// Hand-placed massifs: x, z, radius, extra height, extra ridge gain. North-east of the depot (behind the locomotive as
-// the player first sees it), beyond the terminus, south of the lake, and the tunnel massif in the west.
-const PEAKS = [3600, -4300, 4200, 260, 0.75, 9800, -1700, 4200, 250, 0.7, 1500, 4200, 3400, 150, 0.45, -3200, -700, 3000, 250, 0.6]
+// ---- the set pieces ----------------------------------------------------------------------------------------------------
+// Hand-placed massifs: x, z, radius, extra height, extra ridge gain: north, east, south, south-east and west of the loop.
+const PEAKS = [3600, -4300, 4200, 260, 0.75, 9800, -900, 4200, 250, 0.7, 2200, 4700, 3600, 180, 0.5, 7200, 4300, 3400, 200, 0.55, -3400, -900, 3000, 250, 0.6]
 const N0 = noise2(7.7, 0.31)
-function natural(x, z) {
-  const dF = farDist(x, z)
+const RIDGE = (() => { const t = PLAN.ridge.tunnel, a = trackPose('main', t.s0), b = trackPose('main', t.s1); return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, half: Math.hypot(b.x - a.x, b.z - a.z) / 2 } })()
+const SITES = [
+  ...PLAN.sites.map(s => ({ id: s.id, x: s.x, z: s.z, radius: s.radius, knoll: s.knoll ?? 0, h0: 0, margin: s.knoll ? 45 : Math.max(16, s.radius * 0.35), fixed: false })),
+  // level crossings: the road comes up to the line on even ground
+  ...PLAN.crossings.map(c => ({ id: 'crossing-' + c.id, x: c.x, z: c.z, radius: 16, knoll: 0, h0: FORMATION_Y + 0.1, margin: 34, fixed: true })),
+]
+let RPL = null             // the rock passage centre line: x, z, dx, dz, len, s0
+let RV = null              // the river: per node x, z, level, rim half width, rim height, valley side slope
+let RVBOX = [0, 0, 0, 0]
+let OPEN = null            // open country strips: per strip a polyline and its parameters
+const VB = BRIDGES.map(b => { const m = trackPose('main', (b.s0 + b.s1) / 2); return { x: m.x, z: m.z } })
+let RPBOX = [0, 0, 0, 0]
+
+function buildFeatures() {
+  // rock passage polyline, a little longer than the passage
+  const rp = []
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
+  for (let s = RP.s0 - 80; s < RP.s1 + 80; s += 10) {
+    const a = trackPose('main', s), b = trackPose('main', s + 10), len = Math.hypot(b.x - a.x, b.z - a.z)
+    rp.push(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len, s)
+    x0 = Math.min(x0, a.x, b.x); x1 = Math.max(x1, a.x, b.x); z0 = Math.min(z0, a.z, b.z); z1 = Math.max(z1, a.z, b.z)
+  }
+  RPL = new Float64Array(rp)
+  RPBOX = [x0 - 360, x1 + 360, z0 - 360, z1 + 360]
+  // the river: the plan's centre line, run out to the north (rising into the mountains) and to the south
+  const P = PLAN.river.path, n = P.length
+  const lv = [10, -6, -13, PLAN.river.levelAtBridge, -20.5, -21.5, PLAN.river.levelAtViaduct, -27, -33]
+  const rim = [42, 46, 60, 70, 78, 84, 86, 72, 52], wall = [0.9, 0.9, 0.8, 0.75, 0.5, 0.45, 0.45, 0.6, 0.9], rimH = [15, 15, 16, 0, 19, 21, 0, 20, 16]
+  const nodes = []
+  const ext = (a, b, d) => { const l = Math.hypot(a[0] - b[0], a[1] - b[1]); return [a[0] + (a[0] - b[0]) / l * d, a[1] + (a[1] - b[1]) / l * d] }
+  const north = ext(P[0], P[1], 2600), south = ext(P[n - 1], P[n - 2], 4200)
+  nodes.push(north[0], north[1], 220, 40, 14, 0.9)
+  for (let i = 0; i < n; i++) nodes.push(P[i][0], P[i][1], lv[i], rim[i], rimH[i], wall[i])
+  nodes.push(south[0], south[1], -70, 46, 15, 0.9)
+  RV = new Float64Array(nodes)
+  x0 = 1e9; x1 = -1e9; z0 = 1e9; z1 = -1e9
+  for (let o = 0; o < RV.length; o += 6) { x0 = Math.min(x0, RV[o]); x1 = Math.max(x1, RV[o]); z0 = Math.min(z0, RV[o + 1]); z1 = Math.max(z1, RV[o + 1]) }
+  RVBOX = [x0 - 1500, x1 + 1500, z0 - 1500, z1 + 1500]
+  // at each bridge the top of the valley wall (2 m below the formation, a 7 m rock shelf) passes through the nearer abutment
+  for (const [bi, ni] of [[0, 4], [1, 7]]) {
+    const b = BRIDGES[bi]
+    RV[ni * 6 + 4] = FORMATION_Y - 2 - RV[ni * 6 + 2]
+    for (let it = 0; it < 5; it++) {
+      let m = 1e9
+      for (const s of [b.s0, b.s1]) { const p = trackPose('main', s), r = riverQuery(p.x, p.z); m = Math.min(m, r - RQ.rim) }
+      RV[ni * 6 + 3] += m
+    }
+  }
+  // open country strips
+  OPEN = PLAN.open.map(([s0, s1, side, depth]) => {
+    const pl = []
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
+    for (let s = s0; s < s1 - 1; s += 20) {
+      const a = trackPose('main', s), b = trackPose('main', Math.min(s1, s + 20)), len = Math.hypot(b.x - a.x, b.z - a.z)
+      pl.push(a.x, a.z, (b.x - a.x) / len, (b.z - a.z) / len, len)
+      x0 = Math.min(x0, a.x, b.x); x1 = Math.max(x1, a.x, b.x); z0 = Math.min(z0, a.z, b.z); z1 = Math.max(z1, a.z, b.z)
+    }
+    return { pl: new Float64Array(pl), side, depth, box: [x0 - depth - 60, x1 + depth + 60, z0 - depth - 60, z1 + depth + 60] }
+  })
+  // the pads: the height the land has there, kept near rail level where the pad lies close to the line
+  for (const st of SITES) {
+    if (st.fixed) continue
+    let h = natural(st.x, st.z, true)
+    for (let a = 0; a < 6; a++) h += natural(st.x + Math.cos(a * 1.0472) * st.radius * 0.5, st.z + Math.sin(a * 1.0472) * st.radius * 0.5, true)
+    h /= 7
+    const room = lineDistance(st.x, st.z) - st.radius - FORMATION_HALF
+    if (room < 0) h = FORMATION_Y + 0.3
+    else { const lim = 1 + 0.12 * room; h = Math.max(FORMATION_Y - lim, Math.min(FORMATION_Y + lim, h)) }
+    st.h0 = h + st.knoll
+  }
+}
+
+// the river: nearest point of its centre line. Fills RQ.
+const RQ = { r: 1e9, level: 0, rim: 50, rimH: 15, wall: 0.9, t: 0 }
+function riverQuery(x, z) {
+  if (x < RVBOX[0] || x > RVBOX[1] || z < RVBOX[2] || z > RVBOX[3]) return (RQ.r = 1e9)
+  // the stream wanders about the plan's line, except where it passes under the bridges
+  x += (46 * noise2(z / 240 + 5.1, 0.37) + 14 * noise2(z / 83 - 2.2, 1.9)) * sstep(110, 300, Math.min(Math.abs(z - VB[0].z), Math.abs(z - VB[1].z)))
+  let best = 1e18, bo = 0, bt = 0
+  for (let o = 0; o + 6 < RV.length; o += 6) {
+    const vx = RV[o + 6] - RV[o], vz = RV[o + 7] - RV[o + 1], px = x - RV[o], pz = z - RV[o + 1]
+    let t = (px * vx + pz * vz) / (vx * vx + vz * vz); t = t < 0 ? 0 : t > 1 ? 1 : t
+    const ex = px - vx * t, ez = pz - vz * t, d2 = ex * ex + ez * ez
+    if (d2 < best) { best = d2; bo = o; bt = t }
+  }
+  const u = bt * bt * (3 - 2 * bt)        // the cross-section eases from node to node; the level falls evenly
+  RQ.level = RV[bo + 2] + (RV[bo + 8] - RV[bo + 2]) * bt
+  RQ.rim = RV[bo + 3] + (RV[bo + 9] - RV[bo + 3]) * u
+  RQ.rimH = RV[bo + 4] + (RV[bo + 10] - RV[bo + 4]) * u
+  RQ.wall = RV[bo + 5] + (RV[bo + 11] - RV[bo + 5]) * u
+  RQ.t = bo / 6 + bt
+  return (RQ.r = Math.sqrt(best))
+}
+/** The river at a point: fills and returns out = {r: distance from its centre line, level: water level there, rim: half width of the valley floor and walls}. */
+export function riverInfo(x, z, out) { if (!S) build(); out.r = riverQuery(x, z); out.level = RQ.level; out.rim = RQ.rim; return out }
+/** The river's centre line as [x, z, level] nodes (north to south), for the water mesh. */
+export function riverNodes() { if (!S) build(); const a = []; for (let o = 0; o < RV.length; o += 6) a.push([RV[o], RV[o + 1], RV[o + 2]]); return a }
+
+// signed lateral offset from a polyline (+ = right of its direction); also sets plS (chainage) and plEnd (distance beyond its ends)
+let plS = 0, plEnd = 0
+function lateral(pl, stride, x, z) {
+  let best = 1e18, bo = 0, bt = 0
+  const last = pl.length - stride
+  for (let o = 0; o <= last; o += stride) {
+    const px = x - pl[o], pz = z - pl[o + 1]
+    let t = px * pl[o + 2] + pz * pl[o + 3]
+    t = t < 0 ? 0 : t > pl[o + 4] ? pl[o + 4] : t
+    const ex = px - pl[o + 2] * t, ez = pz - pl[o + 3] * t, d2 = ex * ex + ez * ez
+    if (d2 < best) { best = d2; bo = o; bt = t }
+  }
+  const px = x - pl[bo], pz = z - pl[bo + 1], along = px * pl[bo + 2] + pz * pl[bo + 3]
+  plS = stride > 5 ? pl[bo + 5] + bt : 0
+  plEnd = bo === 0 && along < 0 ? -along : bo === last && along > pl[bo + 4] ? along - pl[bo + 4] : 0
+  return (pl[bo + 2] * pz - pl[bo + 3] * px >= 0 ? 1 : -1) * Math.sqrt(best)
+}
+
+/** Open country (meadow, field) at a point, 0 ... 1. */
+export function openCountry(x, z) {
+  if (!S) build()
+  let m = 0
+  for (let i = 0; i < OPEN.length; i++) {
+    const a = OPEN[i], b = a.box
+    if (x < b[0] || x > b[1] || z < b[2] || z > b[3]) continue
+    const l = lateral(a.pl, 5, x, z) * a.side
+    if (l < -2 || l > a.depth + 50 || plEnd > 40) continue
+    const edge = 22 * noise2(x / 60 + i * 7.1, z / 60)                  // a ragged forest edge, not a ruled line
+    const w = (1 - sstep(a.depth - 15 + edge, a.depth + 25 + edge, l)) * (1 - sstep(0, 40, plEnd))
+    if (w > m) m = w
+  }
+  return m
+}
+
+/** Inside a building site's pad or on a crossing (plus a small margin)? 0 ... 1. */
+export function siteMask(x, z) {
+  let m = 0
+  for (let i = 0; i < SITES.length; i++) {
+    const st = SITES[i], dx = x - st.x, dz = z - st.z
+    if (dx > st.radius + 12 || dx < -st.radius - 12 || dz > st.radius + 12 || dz < -st.radius - 12) continue
+    const w = 1 - sstep(st.radius + 2, st.radius + 10, Math.sqrt(dx * dx + dz * dz))
+    if (w > m) m = w
+  }
+  return m
+}
+/** The pads as built: [{id, x, z, radius, y}] (y = the level of the pad). */
+export function sitePads() { if (!S) build(); return SITES.map(s => ({ id: s.id, x: s.x, z: s.z, radius: s.radius, y: s.h0 })) }
+
+export const pondE = (x, z) => { const a = (x - POND.x) / POND.rx, b = (z - POND.z) / POND.rz; return Math.sqrt(a * a + b * b) }
+/** Radial coordinate of the Hirschsee: the shore is where this equals LAKE.radius. */
+export const lakeR = (x, z) => { const dx = x - LAKE.x, dz = z - LAKE.z; return Math.sqrt(dx * dx + dz * dz) - 18 * noise2(x / 150 + 2.6, z / 150 - 7.3) }
+
+// ---- natural relief -----------------------------------------------------------------------------------------------------
+function natural(x, z, raw) {
+  const dF = lineDistance(x, z)
   const aH = sstep(25, 420, dF)
   // the valley floor: what makes the line run in cuttings and on embankments
   let und = 0.5 + 9 * noise2(x / 520 + 3.1, z / 520 - 1.7) + 3.2 * noise2(x / 170 + 9.2, z / 170 + 4.4)
@@ -178,7 +412,8 @@ function natural(x, z) {
   let h = und
   if (aH > 0) {
     const hl = fbm2(x / 650 + 1.3, z / 650 + 8.1, 4)
-    h += aH * (40 + 62 * hl + 11 * noise2(x / 130 + 5.5, z / 130 - 2.2) + 2.2 * noise2(x / 37, z / 37))
+    const floor = 0.18 + 0.82 * sstep(0, 260, rectDist(DEPOT_VALLEY, x, z))
+    h += aH * floor * (40 + 62 * hl + 11 * noise2(x / 130 + 5.5, z / 130 - 2.2) + 2.2 * noise2(x / 37, z / 37))
   }
   const aM = sstep(320, 3600, dF)
   if (aM > 0) {
@@ -193,43 +428,140 @@ function natural(x, z) {
     const crag = (ridged2(x / 880 + 9.1, z / 880 - 3.7, 3) - 0.45) * 150 + (ridged2(x / 210 - 1.4, z / 210 + 6.2, 2) - 0.45) * 34
     let mt = Math.pow(aM, 1.25) * (170 + 2300 * Math.pow(r, 1.7) * big + 300 * f + lift + crag * (0.35 + r))
     // the afternoon sun must reach the line: south-west of it the mountains stay under ~15 degrees as seen from the track
-    const l = sunGap(x, z)
-    if (l >= 0) { const cap = 35 + 0.24 * l; if (mt > cap * 0.6) mt += (cap * sat(mt / cap) - mt) * sunGapW }
+    const fi = (x * SUN_Z - z * SUN_X - sq0) / SQ
+    const i = fi < 0 ? 0 : fi > sqn - 1 ? sqn - 1 : Math.round(fi)
+    const l = x * SUN_X + z * SUN_Z - SUNA[i]
+    if (l > 0) {
+      const out = fi < 0 ? -fi * SQ : fi > sqn - 1 ? (fi - sqn + 1) * SQ : 0, cap = 35 + 0.24 * l
+      if (mt > cap * 0.6) mt += (cap * sat(mt / cap) - mt) * (1 - sstep(0, 2500, out))
+    }
     h += mt
   }
-  // the tunnel massif: a spur comes down to the line at x = -600, its front bows back north and south of it
-  const u = PORTAL_X + 70 - x + 70 * (noise2(z / 350 + 7.7, 0.31) - N0) - 0.25 * Math.abs(z)
-  if (u > 0) {
-    const ramp = u < 70 ? 10 * (u / 70) * (u / 70) : 10 + 460 * (1 - Math.exp(-0.52 * (u - 70) / 460))
-    // the valley-floor undulation fades out under the spur, so the portal face is where the brief wants it
-    // (the massif stands north-west of the line: to the south it falls away, or it would shade the depot in the afternoon)
-    const lat = z > 0 ? 1 - sstep(120, 650, z) : 1 - 0.6 * sstep(900, 3000, -z)
-    h += (u < 70 ? ramp : 10 + (ramp - 10) * lat) - und * sstep(0, 70, u)
+  // the turning-tunnel massif: one mountain face along x = -530 ... -570 with both portals in it, 600 m apart.
+  // High to the north-west; south of the north portal it stays low enough for the afternoon sun to reach the depot.
+  {
+    const zo = z < 0 ? -z : z > 600 ? z - 600 : 0, zp = Math.min(Math.abs(z), Math.abs(z - 600))
+    const face = -530 - 40 * sstep(60, 160, z) * (1 - sstep(440, 540, z))
+    const u = face - x + 70 * (noise2(z / 350 + 7.7, 0.31) - N0) * sstep(40, 140, zp) - 0.25 * zo
+    if (u > 0) {
+      const top = 460 - 290 * sstep(40, 330, z)
+      const ramp = u < 70 ? 15 * (u / 70) * (u / 70) : 15 + top * (1 - Math.exp(-0.52 * (u - 70) / top))
+      h += ramp - und * sstep(0, 70, u)
+    }
   }
-  // the lake basin
-  const e = lakeE(x, z)
-  if (e < 2.7) h += (-2.5 + 0.35 * (h + 2.5) - h) * (1 - sstep(1.2, 2.7, e)) * (h > -2.5 ? 1 : 0)   // gentle shores, not a crater
-  if (e < 1.7) {
-    const w = 1 - sstep(0.5, 1.4, e)
-    h += (-13.5 - h) * w
-    const lift = sstep(0.95, 1.1, e) * (1 - sstep(1.5, 1.7, e))
-    if (h < -6.2) h += (-6.2 - h) * lift
+  // the Rabenstein spur: a ridge coming down from the southern mountains across the line; the tunnel goes through it
+  {
+    const ax = Math.abs(x - RIDGE.x), dz = z - RIDGE.z
+    if (ax < RIDGE.half + 60 && dz > -340 && dz < 900) {
+      const crest = dz < 0 ? 34 * (1 - sstep(40, 330, -dz)) : 34 + 0.2 * Math.min(dz, 600)
+      const R = crest * (1 - sstep(RIDGE.half - 40, RIDGE.half + 50, ax)) * (1 - sstep(600, 900, dz))
+      h += R - und * sstep(0, 12, R)
+    }
+  }
+  // the rock passage: a ledge on a steep hillside. A rock wall on the outside of the curve, the ground falling away on
+  // the inside to a side valley 36 m below the rail.
+  if (x > RPBOX[0] && x < RPBOX[1] && z > RPBOX[2] && z < RPBOX[3]) {
+    const l = lateral(RPL, 6, x, z) * RP.wallSide, s = plS
+    const wS = sstep(RP.s0 - 60, RP.s0 + 10, s) * (1 - sstep(RP.s1 - 10, RP.s1 + 60, s)) * (1 - sstep(0, 60, plEnd))
+    if (wS > 0) {
+      let t, wL
+      if (l > 0) {
+        const W = 24 + 6 * noise2(s / 70 + 2.3, 0.7)
+        t = W * sstep(3.5, 11.5, l) + 0.5 * Math.max(0, Math.min(l, 130) - 11.5) + 0.12 * Math.max(0, l - 130)
+          + (2.2 * noise2(x / 23, z / 23) + 0.9 * noise2(x / 7, z / 7)) * sstep(7, 26, l)
+        wL = 1 - sstep(130, 300, l)
+      } else {
+        const a = -l
+        t = -36 * sat(0.9 * Math.max(0, a - 6) / 36) + (2.5 * noise2(x / 60 + 4, z / 60) + 0.8 * noise2(x / 19, z / 19)) * sstep(14, 60, a)
+        wL = 1 - sstep(190, 350, a)
+      }
+      h += (FORMATION_Y + t - h) * wS * wL
+    }
+  }
+  // the country round the truss bridge and the viaduct: the land stands a little above rail level, the river cuts it
+  for (let i = 0; i < VB.length; i++) {
+    const dx = x - VB[i].x, dz = z - VB[i].z
+    if (dx > 420 || dx < -420 || dz > 420 || dz < -420) continue
+    const p = 2.5 + 2.5 * noise2(x / 90 + 1.7, z / 90 - 6.1)
+    if (h < p) h += (p - h) * (1 - sstep(260, 420, Math.sqrt(dx * dx + dz * dz)))
+  }
+  // the Hirschsee: a shallow basin, and the open meadow that rises gently from its shore to the line
+  let lakeO = 1e9
+  if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
+    const rl = lakeR(x, z)
+    if (rl < 720) {
+      const o = rl - LAKE.radius, west = 1 - sstep(LAKE.x - 330, LAKE.x - 180, x)
+      lakeO = o
+      const p = o < 0 ? LAKE.level - 0.02 - 5 * (1 - sstep(-90, 0, o))
+        : LAKE.level + 0.22 * sstep(0, 5, o) + Math.min(o, 185) * 0.0145 + Math.max(0, o - 185) * 0.005 + (0.45 * noise2(x / 48, z / 48) + 0.15 * noise2(x / 13, z / 13)) * sstep(6, 50, o)
+      h += (p - h) * (1 - sstep(600 - 180 * west, 720 - 180 * west, rl))   // the west shore is the far shore: hills come down to it
+    }
+  }
+  // the mill pond
+  {
+    const e = pondE(x, z)
+    if (e < 2.7 && h > -2.5) h += (-2.5 + 0.35 * (h + 2.5) - h) * (1 - sstep(1.2, 2.7, e))   // gentle shores, not a crater
+    if (e < 1.7) {
+      h += (-13.5 - h) * (1 - sstep(0.5, 1.4, e))
+      if (h < -6.2) h += (-6.2 - h) * sstep(0.95, 1.1, e) * (1 - sstep(1.5, 1.7, e))
+    }
+  }
+  if (raw) return h
+  // the building sites: level pads (the chapel's on a knoll), and even ground at the level crossings
+  for (let i = 0; i < SITES.length; i++) {
+    const st = SITES[i], dx = x - st.x, dz = z - st.z, reach = st.radius + st.margin
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
+    h += (st.h0 - h) * (1 - sstep(st.radius, reach, Math.sqrt(dx * dx + dz * dz)))
+    if (lakeO < 0) h = Math.min(h, LAKE.level - 0.02 - 5 * (1 - sstep(-90, 0, lakeO)))      // (a pad on the shore ends at the water)
+  }
+  // the river Wildbach: a channel, a gravel floor, rock walls, and valley sides rising to whatever the land is
+  const r = riverQuery(x, z)
+  if (r < 1400) {
+    const zb = RQ.level
+    let rim = RQ.rim
+    {
+      const ax = x - VB[0].x, az = z - VB[0].z, bx = x - VB[1].x, bz = z - VB[1].z
+      rim += 3 * noise2(x / 55 + 9.9, z / 55 + 0.4) * sstep(110, 260, Math.sqrt(Math.min(ax * ax + az * az, bx * bx + bz * bz)))
+    }
+    const steep = 1.3 - 0.3 * sstep(4.3, 6, RQ.t)                       // 52 degrees in the gorge, 45 at the viaduct
+    const rf = Math.max(RIVER_HALF + 6, rim - (RQ.rimH - 3.3) / steep)
+    let p
+    if (r <= RIVER_HALF) p = zb - 1.3 * (1 - (r / RIVER_HALF) * (r / RIVER_HALF)) + 0.22 * noise2(x / 5, z / 5) * (1 - r / RIVER_HALF)
+    else if (r <= rf) p = zb + 3.3 * Math.pow((r - RIVER_HALF) / (rf - RIVER_HALF), 1.5) + 0.35 * noise2(x / 9, z / 9) * sstep(RIVER_HALF, RIVER_HALF + 5, r)
+    else if (r <= rim) p = zb + 3.3 + (RQ.rimH - 3.3) * (r - rf) / (rim - rf)
+    else p = zb + RQ.rimH + RQ.wall * Math.max(0, r - rim - 7)
+    if (r <= rf || p < h) h += (p - h) * (1 - sstep(1300, 2100, dF))      // (in the far mountains its valley is lost in the relief)
   }
   return h
 }
 
-
 /** Ground height (m) at a world point. Rail top is y = 0; the formation is -0.60. Pure, allocation free. */
 export function groundHeight(x, z) {
   const D = railDistance(x, z)
-  const m = D - FORMATION_HALF
+  const m = D - rHalf
   if (m <= 0) return FORMATION_Y
-  const n = natural(x, z)
+  // (a steep wall starts with a fillet of scree at its foot, not with a kink)
+  const g = m - 1, up = rUp > 0.66 && g > 0 ? 0.65 * m + (rUp - 0.65) * g * g / (g + 1.8) : rUp > 0.66 ? 0.65 * m : rUp * m, dn = rDn * m
+  const n = natural(x, z, false)
   if (D >= 60) return n
   const t = n - FORMATION_Y
-  let dev = t > 0 ? 0.65 * m * sat(t / (0.65 * m)) : -0.55 * m * sat(-t / (0.55 * m))
+  let dev = t > 0 ? up * sat(t / up) : -dn * sat(-t / dn)
   if (D > 40) dev += (t - dev) * sstep(40, 60, D)
   return FORMATION_Y + dev
+}
+
+/** 1 where the ground is rock, scree or river gravel by design (the rock passage, the river valley), else 0. */
+export function rockiness(x, z) {
+  if (!S) build()
+  let m = 0
+  const r = riverQuery(x, z)
+  if (r < RQ.rim + 14) m = 1 - sstep(RQ.rim, RQ.rim + 14, r)
+  if (x > RPBOX[0] && x < RPBOX[1] && z > RPBOX[2] && z < RPBOX[3]) {
+    const l = lateral(RPL, 6, x, z) * RP.wallSide, s = plS
+    const w = sstep(RP.s0 - 40, RP.s0 + 10, s) * (1 - sstep(RP.s1 - 10, RP.s1 + 40, s)) * (1 - sstep(0, 40, plEnd)) * (l > 0 ? 1 - sstep(20, 38, l) : 1 - sstep(38, 58, -l))
+    if (w > m) m = w
+  }
+  return m
 }
 
 /**
@@ -242,24 +574,50 @@ export function forestDensity(x, z, h, D) {
   f *= sstep(-0.66, -0.4, c)                                     // clearings
   f *= sstep(0, 22, rectDist(MEADOW, x, z))                      // the meadow opposite the depot
   f *= sstep(0, 16, rectDist(SUN_CLEARING, x, z))
-  f *= sstep(1.12, 1.75, lakeE(x, z))                            // open lake shore
+  f *= sstep(1.12, 1.75, pondE(x, z))                            // open pond shore
+  if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
+    const rl = lakeR(x, z)
+    if (rl < LAKE.radius + 14) return 0
+    if (rl < 640) { const m = 0.012 + 0.988 * sstep(525, 640, rl), east = sstep(LAKE.x - 330, LAKE.x - 180, x); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
+  }
+  const r = riverQuery(x, z)
+  if (r < RQ.rim + 14) f *= r < RQ.rim - 4 ? 0.1 * sstep(RIVER_HALF + 8, RIVER_HALF + 30, r) : sstep(RQ.rim, RQ.rim + 14, r)   // gravel floor: a few alders; bare walls
+  if (x > RPBOX[0] && x < RPBOX[1] && z > RPBOX[2] && z < RPBOX[3]) f *= 1 - rockiness(x, z)
+  if (bridgeDistance(x, z) < 15) return 0
+  f *= 1 - siteMask(x, z)
+  const o = openCountry(x, z)
+  if (o > 0) f *= 1 - 0.975 * o                                  // meadows and fields: a solitary tree here and there
   f *= 1 - sstep(520, 820 + 140 * noise2(x / 400, z / 400), h)   // the tree line
   return f
 }
 
 /** Everything the scatterers need about a spot. Fills and returns `out` = {h, D, forest, s, side}. */
 export function groundInfo(x, z, out) {
+  out.h = groundHeight(x, z)
   const D = railDistance(x, z)
   out.D = D; out.s = Q.s; out.side = Q.side
-  out.h = groundHeight(x, z)
   out.forest = forestDensity(x, z, out.h, D)
   return out
 }
 
-/** For the terrain builder: distance to anything that needs fine triangles (tracks and flats), valid anywhere. */
+/** For the terrain builder: distance to anything that needs fine triangles (open track, flats, bridges, the river near the line). */
 export function detailDistance(x, z) {
   let d = nearTrack(x, z)
-  if (d > 1e8) d = Math.max(REACH, farDist(x, z) - 4)
+  let far = lineDistance(x, z)
+  if (far >= DFMAX - 1) far = Math.max(far, rectDist(LBOX, x, z))       // beyond the grid: the distance to the line's bounding box
+  if (d > 1e8) d = Math.max(REACH, far - 12)
   for (let i = 0; i < FLATS.length; i++) { const r = rectDist(FLATS[i], x, z); if (r < d) d = r }
+  if (far < 1000) {
+    const b = bridgeDistance(x, z); if (b < d) d = b
+    const r = riverQuery(x, z)
+    if (r < 400) { const e = far < 450 ? Math.max(0, r - 62) : 40 + r; if (e < d) d = e }
+  }
   return d
+}
+/** For the terrain builder: does the stretch of line nearest to this point want 2 m quads (stations, depot, rock passage)? */
+export function fineGround(x, z) {
+  if (rectDist(FLATS[0], x, z) < 400) return true
+  if (x > RPBOX[0] + 280 && x < RPBOX[1] - 280 && z > RPBOX[2] + 280 && z < RPBOX[3] - 280) return true
+  for (let i = 0; i < PLAN.stations.length; i++) { const t = PLAN.stations[i]; if (Math.abs(x - t.x) < 190 && Math.abs(z - t.z) < 190) return true }
+  return false
 }

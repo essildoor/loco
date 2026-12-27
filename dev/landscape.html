@@ -4,7 +4,9 @@
 <script type="module">
 // Dev page for the landscape alone: own renderer, fly camera.
 //   ?cam=x,y,z&look=x,y,z      camera and what it looks at
-//   ?s=2000[&h=2.8][&rev=1]    the driver's eye on the main line at chainage s, looking along the line
+//   ?s=2000[&h=2.8][&rev=1][&turn=deg][&off=m]   the driver's eye on the main line at chainage s, looking along the line
+//                              (turn: degrees to the right of it; off: metres to the right of the centre line)
+//   ?day=0.02                  landscape.setDaylight(k), as inside a tunnel
 //   ?fov=60 &hud=0 &shadows=0 &exposure=0.5 &tm=aces|agx|neutral
 // Keys: WASD move, QE down/up, shift = fast, drag = look.  window.__info = {fps, drawCalls, triangles}; window.__bench(n).
 import * as THREE from 'three'
@@ -21,7 +23,8 @@ let yaw = 0, pitch = 0
 const setLook = (p, t) => { camera.position.set(...p); const d = new THREE.Vector3(...t).sub(camera.position).normalize(); yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(d.y) }
 if (q.has('s')) {
   const s = num('s', 700), rev = q.get('rev') === '1' ? -1 : 1, p = trackPose('main', s), h = num('h', 2.8)
-  setLook([p.x, h, p.z], [p.x + Math.cos(p.h) * 100 * rev, h - 1.5, p.z + Math.sin(p.h) * 100 * rev])
+  const a = p.h + (rev < 0 ? Math.PI : 0) + num('turn', 0) * Math.PI / 180, o = num('off', 0), px = p.x - Math.sin(p.h) * o, pz = p.z + Math.cos(p.h) * o
+  setLook([px, h, pz], [px + Math.cos(a) * 100, h - 1.5 + num('up', 0), pz + Math.sin(a) * 100])
 } else if (q.has('cam')) setLook(vec('cam'), vec('look') ?? [0, 0, 0])
 else { const l = PLACES.locoStartPose; setLook([l.x - 22, groundHeight(l.x - 22, l.z + 24) + 1.7, l.z + 24], [l.x + 4, 2.2, l.z]) }
 const info = window.__info = { fps: 0, drawCalls: 0, triangles: 0 }
@@ -33,6 +36,7 @@ const tm = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutr
 renderer.toneMapping = q.has('tm') ? tm[q.get('tm')] : land.look.toneMapping
 renderer.toneMappingExposure = num('exposure', land.look.exposure)
 scene.environmentIntensity = num('env', land.look.envIntensity)
+if (q.has('day')) land.setDaylight(num('day', 1))
 // a stand-in for the locomotive, so scale and lighting can be judged (?box=0 hides it)
 if (q.get('box') !== '0') {
   const l = PLACES.locoStartPose

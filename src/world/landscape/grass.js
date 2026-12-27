@@ -1,7 +1,7 @@
 // Grass and dry herbs of the verges, meadows and clearings near the line: tufts of crossed cards, instanced in 48 m
 // cells; only the cells around the camera are shown, and the tufts shrink to nothing 65 m away.
 import * as THREE from 'three'
-import { groundInfo, lineDistance, LAKE, FORMATION_HALF } from './height.js'
+import { groundInfo, lineDistance, rockiness, pondE, POND, FORMATION_HALF } from './height.js'
 import { hash2 } from './noise.js'
 
 const CELL = 48, LAT = 6, NL = CELL / LAT + 1, STEP = 0.8, REACH = 2, FAR = 70
@@ -77,7 +77,8 @@ export function createGrass() {
     let any = false
     for (let b = 0; b < NL; b++) for (let a = 0; a < NL; a++) {
       groundInfo(x0 + a * LAT, z0 + b * LAT, info)
-      const k = b * NL + a; lh[k] = info.h; lf[k] = info.forest; lD[k] = Math.min(64, info.D)
+      const k = b * NL + a; lh[k] = info.h; lD[k] = Math.min(64, info.D)
+      lf[k] = Math.max(info.forest, rockiness(x0 + a * LAT, z0 + b * LAT))                // no grass on rock, scree and river gravel
       if (info.forest < 0.75 && info.D > 5) any = true
     }
     if (!any) return
@@ -95,7 +96,7 @@ export function createGrass() {
       const r = hash2(gi, gj, 33)
       if (r >= p * 0.92) continue
       const h = lerp(lh)
-      if (h < LAKE.level + 0.15 && Math.hypot(x0 + fx - LAKE.x, z0 + fz - LAKE.z) < 500) continue
+      if (h < POND.level + 0.15 && pondE(x0 + fx, z0 + fz) < 1.6) continue
       const size = 0.25 + 0.75 * hash2(gi, gj, 34) * (D < FORMATION_HALF ? 0.6 : 1)
       out.push(x0 + fx, h - 0.03, z0 + fz, Math.floor(hash2(gi, gj, 35) * 1000) + Math.min(0.999, size))
       const br = 0.72 + 0.4 * hash2(gi, gj, 36), wm = hash2(gi, gj, 37)
@@ -119,7 +120,7 @@ export function createGrass() {
     /** Build the cells (a few hundred milliseconds), in slices. */
     async build(onProgress) {
       let last = performance.now()
-      const i0 = Math.floor(-760 / CELL), i1 = Math.ceil(5300 / CELL), j0 = Math.floor(-600 / CELL), j1 = Math.ceil(200 / CELL)
+      const i0 = Math.floor(-800 / CELL), i1 = Math.ceil(6100 / CELL), j0 = Math.floor(-600 / CELL), j1 = Math.ceil(950 / CELL)
       for (let ci = i0; ci <= i1; ci++) {
         for (let cj = j0; cj <= j1; cj++) buildCell(ci, cj)
         if (performance.now() - last > 40) { onProgress?.((ci - i0) / (i1 - i0)); await new Promise(r => setTimeout(r, 0)); last = performance.now() }

@@ -3,15 +3,15 @@
 // neighbour's edge, so there are no cracks and no skirts. The leaves are merged into ~512 m batches (one draw each).
 // Nothing here depends on the camera: no LOD switching at run time, no hitches at 160 km/h.
 import * as THREE from 'three'
-import { groundHeight, railDistance, forestDensity, detailDistance, PORTAL_X, LAKE } from './height.js'
+import { groundHeight, railDistance, forestDensity, detailDistance, fineGround, rockiness, openCountry, PORTALS, LAKE, POND } from './height.js'
 
 const N = 16
 const ROOT = { x0: -30720, z0: -32768, size: 65536 }
-// 2 m quads only where the player walks (depot, tunnel end, junction; the halt); 4 m along the rest of the line
-const walkable = (x0, size) => x0 < 220 || x0 + size > 4650
+// 2 m quads only where the player walks or the ground is seen close (depot, stations, the rock passage); 4 m along the rest of the line
+const walkable = (x0, z0, size) => fineGround(x0 + size / 2, z0 + size / 2)
 const LEVELS = [[38, 64], [150, 128], [400, 256], [1100, 512], [3200, 1024], [8000, 2048], [16000, 4096]]
 const targetSize = (d, fine) => { if (d < 10 && fine) return 32; for (const [lim, s] of LEVELS) if (d < lim) return s; return 8192 }
-const wants = (x0, z0, size) => size > targetSize(Math.max(0, detailDistance(x0 + size / 2, z0 + size / 2) - size * 0.7072), walkable(x0, size))
+const wants = (x0, z0, size) => size > targetSize(Math.max(0, detailDistance(x0 + size / 2, z0 + size / 2) - size * 0.7072), walkable(x0, z0, size))
 
 function collectLeaves() {
   const leaves = []
@@ -54,7 +54,8 @@ function fillLeaf(leaf, pos, nrm, mat, o) {
     const nx = -(hg[k + 1] - hg[k - 1]) / (2 * q), nz = -(hg[k + W] - hg[k - W]) / (2 * q), il = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
     nrm[o * 3] = nx * il; nrm[o * 3 + 1] = il; nrm[o * 3 + 2] = nz * il
     const D = size <= 256 ? railDistance(x, z) : 1e9
-    mat[o * 2] = Math.min(64, D); mat[o * 2 + 1] = forestDensity(x, z, h, D)
+    mat[o * 4] = Math.min(64, D); mat[o * 4 + 1] = forestDensity(x, z, h, D)
+    if (size <= 512) { mat[o * 4 + 2] = rockiness(x, z); mat[o * 4 + 3] = openCountry(x, z) }
     if (h < minY) minY = h; if (h > maxY) maxY = h
     o++
   }
@@ -126,20 +127,20 @@ function makeMaterial(tex, noiseTex) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
   m.userData.uniforms = {
     tDiff: { value: tex.diff }, tNor: { value: tex.nor }, tNoise: { value: noiseTex }, uAvg: { value: tex.avg },
-    uBore: { value: new THREE.Vector3(PORTAL_X - 0.05, 6.5, 9.2) },
-    uLake: { value: new THREE.Vector4(LAKE.x, LAKE.z, LAKE.level, 0) },
+    uPortal: { value: PORTALS.map(p => new THREE.Vector4(p.x, p.z, p.dx, p.dz)) },
+    uWater: { value: [new THREE.Vector4(LAKE.x, LAKE.z, LAKE.level, LAKE.radius + 60), new THREE.Vector4(POND.x, POND.z, POND.level, POND.rx * 1.3)] },
   }
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.uniforms)
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aM;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec2 vM;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 aM;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\nvarying vec4 vM;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWNrm = normal;\nvM = aM;')
-    sh.fragmentShader = sh.fragmentShader
+    sh.fragmentShader = ('#define NPORTAL ' + Math.max(1, PORTALS.length) + '\n' + sh.fragmentShader)
       .replace('#include <common>', `#include <common>
 precision highp sampler2DArray;
 uniform sampler2DArray tDiff; uniform sampler2DArray tNor; uniform sampler2D tNoise;
-uniform vec3 uBore; uniform vec4 uLake; uniform vec3 uAvg[6];
-varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vM;
+uniform vec4 uPortal[NPORTAL]; uniform vec4 uWater[2]; uniform vec3 uAvg[6];
+varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vM;
 vec3 gNrm; float gRough; float gFlat;
 // one ground layer: near tiling (with its normal map) up close, a coarser tiling further out
 void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNear, vec3 tint, inout vec3 col, inout vec2 nrm, inout float wsum) {
@@ -153,12 +154,15 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
   col += w * c * tint; wsum += w;
 }`)
       .replace('#include <map_fragment>', `
-  if (vWPos.x < uBore.x && abs(vWPos.z) < uBore.y && vWPos.y < uBore.z) discard;   // the tunnel bore
+  for (int i = 0; i < NPORTAL; i++) {                                   // the tunnel bores, behind the portal walls
+    vec2 q = vWPos.xz - uPortal[i].xy; float al = dot(q, uPortal[i].zw);
+    if (al > 0.05 && al < 9.0 && abs(q.x * uPortal[i].w - q.y * uPortal[i].z) < 6.5 && vWPos.y < 9.2) discard;
+  }
   {
     vec3 wp = vWPos; vec3 wn = normalize(vWNrm);
     float dist = length(vViewPosition);
     float slope = 1.0 - wn.y;
-    float D = vM.x, forest = vM.y;
+    float D = vM.x, forest = vM.y, rockM = vM.z, open = vM.w;
     vec3 nz1 = texture2D(tNoise, wp.xz / 41.0).rgb;
     vec3 nz2 = texture2D(tNoise, wp.xz / 263.0).rgb;
     vec3 nz3 = texture2D(tNoise, wp.xz / 2100.0).rgb;
@@ -168,11 +172,11 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
     gFlat = smoothstep(70.0, 320.0, dist);                             // far away a tiling texture only makes stripes
     float alt = wp.y + (nz2.r - 0.5) * 160.0;
     // weights
-    float wSteep = smoothstep(0.30, 0.44, slope + (nz1.g - 0.5) * 0.10 + (nz2.g - 0.5) * 0.08);       // rock above ~47 deg
+    float wSteep = smoothstep(0.30, 0.44, slope + rockM * 0.13 + (nz1.g - 0.5) * 0.10 + (nz2.g - 0.5) * 0.08);       // rock above ~47 deg
     float wEarth = smoothstep(0.10, 0.19, slope + (nz1.r - 0.5) * 0.09) * (1.0 - wSteep);              // bare earth on cut slopes
     float alpine = smoothstep(560.0, 860.0, alt);
-    float wScree = alpine * smoothstep(0.07, 0.2, slope + (nz1.b - 0.5) * 0.1) * (1.0 - wSteep);
-    wEarth *= 1.0 - alpine;
+    float wScree = max(alpine * smoothstep(0.07, 0.2, slope + (nz1.b - 0.5) * 0.1), smoothstep(0.25, 0.7, rockM + (nz1.b - 0.5) * 0.3)) * (1.0 - wSteep);
+    wEarth *= (1.0 - alpine) * (1.0 - rockM);
     float wGravel = (1.0 - smoothstep(3.6, 7.6, D + (nz1.r - 0.5) * 4.5)) * step(D, 63.0);
     float wBase = (1.0 - wSteep) * (1.0 - wEarth) * (1.0 - wScree);
     float lit = smoothstep(0.25, 0.75, forest + (nz1.b - 0.5) * 0.5);
@@ -182,16 +186,33 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
     float mv = 0.78 + 0.44 * nz2.b;                                    // patchiness at 100 m scale
     vec3 dry = mix(vec3(1.0), vec3(0.95, 0.86, 0.58), alpine);          // alpine grass is straw coloured in autumn
     layer(0.0, wGravel, uvN * 1.4, uvF, dxN * 1.4, dyN * 1.4, fNear, vec3(0.80, 0.78, 0.76), col, dn, ws);
-    layer(1.0, wGrass, uvN, uvF, dxN, dyN, fNear, vec3(0.95, 1.0, 0.80) * mv * dry, col, dn, ws);
+    vec3 mown = mix(vec3(0.95, 1.0, 0.80), mix(vec3(0.78, 1.04, 0.52), vec3(1.0, 0.98, 0.62), smoothstep(0.35, 0.7, nz2.r)), open);   // meadows: fresher green, straw patches
+    layer(1.0, wGrass, uvN, uvF, dxN, dyN, fNear, mown * mix(mv, 0.9 + 0.2 * nz2.b, open) * dry, col, dn, ws);
     layer(2.0, wLitter, uvN, uvF, dxN, dyN, fNear, vec3(0.86, 0.74, 0.62) * mv, col, dn, ws);
     layer(3.0, wEarth, uvN, uvF, dxN, dyN, fNear, vec3(0.92, 0.84, 0.74) * (0.85 + 0.3 * nz2.b), col, dn, ws);
-    layer(5.0, wScree, uvN * 0.6, uvF * 0.35, dxN * 0.6, dyN * 0.6, fNear, vec3(0.62, 0.60, 0.58) * mv, col, dn, ws);
+    float pebble = smoothstep(0.35, 0.65, nz1.g + (nz2.r - 0.5) * 0.6) * rockM * (1.0 - smoothstep(0.12, 0.3, slope));          // gravel bars among the cobbles
+    layer(5.0, wScree * (1.0 - pebble), uvN * mix(0.6, 1.9, rockM), uvF * mix(0.35, 2.2, rockM), dxN * mix(0.6, 1.9, rockM), dyN * mix(0.6, 1.9, rockM), fNear, mix(vec3(0.62, 0.60, 0.58), vec3(0.84, 0.82, 0.78), rockM) * mv, col, dn, ws);
+    layer(0.0, wScree * pebble, uvN * 1.2, uvF, dxN * 1.2, dyN * 1.2, fNear, vec3(0.88, 0.86, 0.82) * mv, col, dn, ws);
+    vec3 rockN = vec3(0.0);
     if (wSteep > 0.004) {                                              // rock: projected from the side it faces
       vec3 bw = wn * wn; float bx = bw.x / max(1e-4, bw.x + bw.z);
-      vec2 ua = wp.zy / 7.0, ub = wp.xy / 7.0;
-      vec3 r = textureGrad(tDiff, vec3(ua, 4.0), dFdx(ua), dFdy(ua)).rgb * bx + textureGrad(tDiff, vec3(ub, 4.0), dFdx(ub), dFdy(ub)).rgb * (1.0 - bx);
-      r *= 0.7 + 0.6 * nz1.g * nz2.b * 2.0;
-      r = mix(vec3(dot(r, vec3(0.3, 0.5, 0.2))), r, 0.5) * vec3(0.80, 0.80, 0.84);          // grey limestone, not red sandstone
+      // bedded limestone: the beds dip a few degrees and are not quite level; the texture is stretched along them
+      float yb = wp.y + wp.x * 0.07 + wp.z * 0.035 + (nz1.r - 0.5) * 1.6 + (nz2.g - 0.5) * 7.0;
+      vec2 ua = vec2(wp.z / 9.5, yb / 5.2), ub = vec2(wp.x / 9.5, yb / 5.2);
+      vec2 dax = dFdx(ua), day = dFdy(ua), dbx = dFdx(ub), dby = dFdy(ub);
+      vec3 r = textureGrad(tDiff, vec3(ua, 4.0), dax, day).rgb * bx + textureGrad(tDiff, vec3(ub, 4.0), dbx, dby).rgb * (1.0 - bx);
+      float fR = 1.0 - smoothstep(60.0, 260.0, dist);
+      float bedA = texture2D(tNoise, vec2(0.13, yb / 26.0)).r, bedB = texture2D(tNoise, vec2(0.71, yb / 6.5)).g, bedC = texture2D(tNoise, vec2(0.71, (yb + 0.10) / 6.5)).g;
+      float stain = texture2D(tNoise, vec2((wp.x + wp.z) / 14.0, wp.y / 90.0)).b, bedFar = texture2D(tNoise, vec2(0.37, yb / 520.0)).r;
+      r *= mix(1.0, mix(0.70, 1.14, smoothstep(0.3, 0.7, bedA)) * (0.84 + 0.32 * bedB), fR);              // (bands this fine would shimmer far away)
+      r *= mix(0.82, 1.12, smoothstep(0.3, 0.7, bedFar));
+      r *= mix(1.0, 0.82 + 0.18 * smoothstep(0.25, 0.6, stain), fR) * (0.8 + 0.4 * nz2.b);
+      r = mix(vec3(dot(r, vec3(0.3, 0.5, 0.2))), r, 0.5) * mix(vec3(0.80, 0.80, 0.84), vec3(0.90, 0.84, 0.74), smoothstep(0.4, 0.8, nz2.r));   // grey limestone, ochre where it weathers
+      if (fR > 0.0) {
+        vec2 na = textureGrad(tNor, vec3(ua, 4.0), dax, day).xy * 2.0 - 1.0, nb = textureGrad(tNor, vec3(ub, 4.0), dbx, dby).xy * 2.0 - 1.0;
+        rockN = (vec3(0.0, na.y, na.x) * bx + vec3(nb.x, nb.y, 0.0) * (1.0 - bx)) * 1.1 + vec3(0.0, (bedB - bedC) * 9.0, 0.0);
+        rockN *= fR * wSteep;
+      }
       col += wSteep * r; ws += wSteep;
     }
     col /= max(ws, 1e-3); dn /= max(ws, 1e-3);
@@ -209,16 +230,20 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
     // snow on the high ground, less of it on steep faces
     float snow = smoothstep(1650.0, 1900.0, alt + (nz3.g - 0.5) * 500.0 + (nz2.b - 0.5) * 200.0) * (1.0 - smoothstep(0.40, 0.58, slope + (nz1.r - 0.5) * 0.15));
     col = mix(col, vec3(0.86, 0.89, 0.93), snow);
-    // the lake bed
-    float bed = smoothstep(uLake.z + 0.25, uLake.z - 0.6, wp.y) * step(distance(wp.xz, uLake.xy), 420.0);
-    col = mix(col, vec3(0.10, 0.09, 0.06), bed * 0.75);
+    // the lake and pond beds, and the wet line along their shores
+    for (int i = 0; i < 2; i++) {
+      float inW = step(distance(wp.xz, uWater[i].xy), uWater[i].w);
+      float under = uWater[i].z - wp.y;
+      col = mix(col, vec3(0.30, 0.27, 0.19) * (0.8 + 0.4 * nz1.r), smoothstep(-0.35, 0.05, under) * inW * 0.8);                  // wet sand and silt at the water's edge
+      col = mix(col, vec3(0.07, 0.075, 0.05), smoothstep(0.3, 2.2, under) * inW * 0.8);
+    }
     diffuseColor.rgb = col;
     gRough = mix(mix(0.93, 0.82, wSteep), 0.55, snow);
     float nStr = fNear * (1.0 - wCan) * 0.9;
     // beyond the reach of the normal maps: crags from noise, so far slopes are not smooth
     float fFar = smoothstep(300.0, 1500.0, dist) * (1.0 - wCan);
     vec2 crag = (texture2D(tNoise, wp.xz / 310.0).rg - 0.5) * 0.9 + (texture2D(tNoise, wp.xz / 83.0).gb - 0.5) * 0.6;
-    vec3 nW = normalize(wn + vec3(dn.x, 0.0, dn.y) * nStr + vec3(cn2 - 0.5, 0.0, cn - 0.5) * wCan * 0.9 + vec3(crag.x, 0.0, crag.y) * fFar * (0.35 + slope));
+    vec3 nW = normalize(wn + rockN + vec3(dn.x, 0.0, dn.y) * nStr * (1.0 - wSteep) + vec3(cn2 - 0.5, 0.0, cn - 0.5) * wCan * 0.9 + vec3(crag.x, 0.0, crag.y) * fFar * (0.35 + slope));
     gNrm = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
   }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRough;')
@@ -234,8 +259,8 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
  */
 export async function createTerrain({ renderer, onProgress, noiseTex }) {
   const tex = await loadArrays(renderer)
+  const leaves = collectLeaves()                            // (this also builds the track tables: PORTALS is filled now)
   const material = makeMaterial(tex, noiseTex)
-  const leaves = collectLeaves()
   const batches = new Map()
   for (const l of leaves) {
     const g = l.size <= 512 ? 1024 : l.size <= 4096 ? 8192 : 16384
@@ -248,7 +273,7 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
   let done = 0, tris = 0, last = performance.now()
   for (const b of batches.values()) {
     const n = b.leaves.length
-    const pos = new Float32Array(n * V * 3), nrm = new Float32Array(n * V * 3), mat = new Float32Array(n * V * 2)
+    const pos = new Float32Array(n * V * 3), nrm = new Float32Array(n * V * 3), mat = new Float32Array(n * V * 4)
     const idx = new (n * V > 65535 ? Uint32Array : Uint16Array)(n * N * N * 6)
     let minY = 1e9, maxY = -1e9, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
     b.leaves.forEach((l, li) => {
@@ -264,7 +289,7 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
-    g.setAttribute('aM', new THREE.BufferAttribute(mat, 2))
+    g.setAttribute('aM', new THREE.BufferAttribute(mat, 4))
     g.setIndex(new THREE.BufferAttribute(idx, 1))
     g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, minY, z0), new THREE.Vector3(x1, maxY, z1))
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())

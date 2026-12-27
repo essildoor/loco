@@ -8,8 +8,8 @@
 // shadow-map resolution), and only from those that stand near open ground and near the camera.
 import * as THREE from 'three'
 import { createForestModel, bakeImpostor, createImpostor } from 'threejs-tree-gen'
-import { groundHeight, groundInfo, lineDistance, LAKE, SUN, FORMATION_HALF } from './height.js'
-import { noise2, hash2 } from './noise.js'
+import { groundHeight, groundInfo, lineDistance, rockiness, lakeR, pondE, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
+import { noise2, hash2, sstep } from './noise.js'
 import { AMBIENT_SKY, AMBIENT_GROUND } from './sky.js'
 
 // kind: 0 broadleaf, 1 conifer, 2 shrub, 3 rock.  r = crown radius (m) at scale 1, for the clearance from the track.
@@ -25,8 +25,8 @@ const MODELS = [
   { id: 'spruce2', kind: 1, r: 4.0, recipe: { species: 'Norway Spruce', seed: 31, height: 24 } },
   { id: 'pine', kind: 1, r: 5.0, recipe: { species: 'Scots Pine', seed: 9, height: 22 } },
   { id: 'hazel', kind: 2, r: 1.8, recipe: { species: 'Common Hazel', seed: 2, autumn: 0.3, autumnColour: '#8f7a2c' }, dim: 0.72 },
-  { id: 'boulder', kind: 3, r: 1.0, recipe: { species: 'Granite Boulder', seed: 3 }, rock: true },
-  { id: 'erratic', kind: 3, r: 1.0, recipe: { species: 'Glacial Erratic', seed: 7 }, rock: true },
+  { id: 'boulder', kind: 3, r: 1.0, recipe: { species: 'Granite Boulder', seed: 3 }, rock: true, dim: 0.62 },
+  { id: 'erratic', kind: 3, r: 1.0, recipe: { species: 'Glacial Erratic', seed: 7 }, rock: true, dim: 0.66 },
 ]
 const M = Object.fromEntries(MODELS.map((m, i) => [m.id, i]))
 const FAR_MODEL = [0, 0, 2, 2, 2, 0, 6, 7, 7, 7]   // fewer kinds far from the line: fewer draw calls
@@ -98,7 +98,7 @@ const yieldNow = () => new Promise(r => setTimeout(r, 0))
 
 export async function createForest({ renderer, onProgress }) {
   const group = new THREE.Group(); group.name = 'forest'
-  const shared = { uLodEye: { value: new THREE.Vector3(1e9, 0, 1e9) }, uLodR: { value: R2 }, uCastR: { value: CAST_R }, uAmbS: { value: AMBIENT_SKY }, uAmbG: { value: AMBIENT_GROUND } }
+  const shared = { uLodEye: { value: new THREE.Vector3(1e9, 0, 1e9) }, uLodR: { value: R2 }, uCastR: { value: CAST_R }, uAmbS: { value: AMBIENT_SKY.clone() }, uAmbG: { value: AMBIENT_GROUND.clone() } }
 
   // ---- models: three mesh levels and an impostor atlas each -------------------------------------------------------
   const models = []
@@ -131,8 +131,8 @@ export async function createForest({ renderer, onProgress }) {
   }
 
   // ---- placement -------------------------------------------------------------------------------------------------
-  const X0 = -2100, X1 = 6700, Z0 = -1900, Z1 = 1500
-  const info = { h: 0, D: 0, forest: 0, s: 0, side: 1 }
+  const X0 = -2500, X1 = 7400, Z0 = -1900, Z1 = 2250
+  const info = { h: 0, D: 0, forest: 0, s: 0, side: 1 }, river = { r: 0, level: 0, rim: 0 }
   const P = [], F = 11                        // x, y, z, yaw, sxz, sy, model, tint (r, g, b), casts a shadow
   // how deep in the forest a tree stands: the first open ground found down-sun of it tells whether its shadow matters
   const sunX = -Math.sin(SUN.azimuth * Math.PI / 180), sunZ = Math.cos(SUN.azimuth * Math.PI / 180), probe = { h: 0, D: 0, forest: 0, s: 0, side: 1 }
@@ -161,9 +161,13 @@ export async function createForest({ renderer, onProgress }) {
       if (h1 >= keep) continue
       groundInfo(x, z, info)
       if (h1 >= keep * info.forest) continue
-      if (info.h < LAKE.level + 0.6 && Math.hypot(x - LAKE.x, z - LAKE.z) < 500) continue
+      if (info.h < POND.level + 0.6 && pondE(x, z) < 1.6) continue
       // species: conifers gain with height and stand in their own groves; birch and aspen at the edges
-      const conif = noise2(x / 330 + 17.1, z / 330 - 4.2) * 0.9 + noise2(x / 90, z / 90) * 0.35 + (info.h - 120) / 450
+      // (and by stretch: dark spruce on the north-facing slopes south of the line, beech in the valley by the depot,
+      // pine and larch about the rock passage, golden birch and larch round the lake)
+      const south = sstep(470, 640, z) * (1 - sstep(4300, 4900, x)), valley = (1 - sstep(80, 320, z)) * (1 - sstep(1800, 2300, x))
+      const crag = sstep(2150, 2300, x) * (1 - sstep(2750, 2950, x)) * (1 - sstep(60, 200, z))
+      const conif = noise2(x / 330 + 17.1, z / 330 - 4.2) * 0.9 + noise2(x / 90, z / 90) * 0.35 + (info.h - 120) / 450 + 0.8 * south - 0.3 * valley + 0.35 * crag
       const grove = noise2(x / 150 - 8.8, z / 150 + 2.6) + noise2(x / 45 + 1.1, z / 45) * 0.5
       const edge = info.forest < 0.7 || info.D < 28
       const r = hash2(i, j, 4), r2 = hash2(i, j, 10)
@@ -172,9 +176,17 @@ export async function createForest({ renderer, onProgress }) {
       else if (edge && r < 0.5) m = r < 0.26 ? M.birch1 : r < 0.4 ? M.birch2 : M.aspen
       else m = grove > 0.3 ? (r < 0.55 ? M.beech1 : r < 0.9 ? M.beech2 : M.maple) : grove < -0.3 ? (r < 0.45 ? M.birch1 : r < 0.75 ? M.birch2 : M.aspen)
         : r < 0.26 ? M.beech1 : r < 0.5 ? M.beech2 : r < 0.6 ? M.maple : r < 0.8 ? M.birch1 : r < 0.9 ? M.larch : M.aspen
+      if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
+        const rl = lakeR(x, z)
+        if (rl < 700 && r2 < 1 - sstep(520, 700, rl) * 0.8) m = r < 0.36 ? M.birch1 : r < 0.62 ? M.birch2 : r < 0.86 ? M.larch : M.aspen
+      }
+      if (crag > 0.5 && m === M.spruce1 && r2 < 0.5) m = M.pine
+      let small = 1
+      riverInfo(x, z, river)
+      if (river.r < river.rim) { m = r < 0.5 ? M.birch2 : r < 0.8 ? M.aspen : M.birch1; small = 0.42 + 0.25 * r2 }   // on the gravel: young growth only
       if (dF > 450) m = FAR_MODEL[m]
       const def = MODELS[m]
-      const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1)
+      const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1) * small
       if (info.D - def.r * s < CLEAR) continue
       const sl = slopeAt(x, z)
       if (sl > 0.95) continue
@@ -184,7 +196,7 @@ export async function createForest({ renderer, onProgress }) {
   }
   const trees = P.length / F
   // 2. the understorey near the line: hazel, saplings, young spruce, thickest along the forest edge; boulders
-  const US = 3.6, UX0 = -900, UX1 = 5450, UZ0 = -760, UZ1 = 360
+  const US = 3.6, UX0 = -760, UX1 = 6130, UZ0 = -640, UZ1 = 980
   nx = Math.ceil((UX1 - UX0) / US); nz = Math.ceil((UZ1 - UZ0) / US)
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
@@ -193,18 +205,32 @@ export async function createForest({ renderer, onProgress }) {
       const x = UX0 + (i + hash2(i, j, 22)) * US, z = UZ0 + (j + hash2(i, j, 23)) * US
       if (lineDistance(x, z) > 210) continue
       groundInfo(x, z, info)
-      if (info.D < FORMATION_HALF + 0.6 || (info.h < LAKE.level + 0.4 && Math.hypot(x - LAKE.x, z - LAKE.z) < 500)) continue
+      if (info.D < FORMATION_HALF + 0.6 || (info.h < POND.level + 0.4 && pondE(x, z) < 1.6)) continue
       const r = hash2(i, j, 24)
+      // the river bed and its gravel bars: stones, the bigger ones standing in the stream
+      riverInfo(x, z, river)
+      if (river.r < river.rim + 6) {
+        const inStream = river.r < RIVER_HALF + 1
+        if (h1 < (inStream ? 0.035 : 0.06) && slopeAt(x, z) < 1.1) {
+          const big = hash2(i, j, 25)
+          put(x, z, r < 0.5 ? M.boulder : M.erratic, inStream ? 0.7 + 1.5 * big : 0.3 + 1.6 * big * big, i, j, 1, inStream ? 0.5 : 0.1 + 0.3 * big)
+        }
+        if (river.r < RIVER_HALF + 8 || h1 > 0.1) continue
+      }
       const edgeZone = info.forest > 0.03 && (info.forest < 0.93 || info.D < 30)
       const sl = slopeAt(x, z)
       // boulders: on cut slopes, in the open, and here and there in the forest
-      if (h1 < (sl > 0.25 && info.D < 60 ? 0.05 : 0.004) && info.D > FORMATION_HALF + 2.5) {
+      const scree = rockiness(x, z)
+      if (h1 < (scree > 0.3 ? 0.03 : sl > 0.25 && info.D < 60 ? 0.05 : 0.004) && sl < 1.3 && info.D > (scree > 0.3 ? 7.2 : FORMATION_HALF + 2.5)) {
         const big = hash2(i, j, 25)
-        put(x, z, r < 0.5 ? M.boulder : M.erratic, 0.35 + 1.5 * big * big, i, j, 1, 0.1 + 0.25 * big)
+        // now and then a rock the size of a hut: an outcrop
+        const s = hash2(i, j, 26) < 0.06 && info.D > 20 ? 2.4 + 2.6 * big : 0.35 + 1.5 * big * big
+        if (info.D - s * 1.2 > 6.2) put(x, z, r < 0.5 ? M.boulder : M.erratic, s, i, j, 1, 0.1 + 0.25 * big + (s > 2 ? 0.5 : 0))
         continue
       }
+      if (scree > 0.5) continue
       if (sl > 0.8) continue
-      const p = edgeZone ? 0.42 : info.forest > 0.9 ? 0.07 : 0.012 + 0.05 * info.forest
+      const p = info.forest < 0.03 ? 0.004 : edgeZone ? 0.42 : info.forest > 0.9 ? 0.07 : 0.012 + 0.05 * info.forest
       if (h1 >= p) continue
       let m, s
       if (r < 0.3) { m = M.hazel; s = 0.5 + 0.6 * hash2(i, j, 5) }
@@ -215,6 +241,16 @@ export async function createForest({ renderer, onProgress }) {
       put(x, z, m, s, i, j, edgeZone ? 1 : 0, 0.05)
     }
     if (performance.now() - last > 40) { onProgress?.(0.8 + 0.12 * j / nz, 'undergrowth'); await yieldNow(); last = performance.now() }
+  }
+  // 3. rocks on the shore of the lake
+  for (let k = 0; k < 90; k++) {
+    const a = hash2(k, 3, 61) * 6.2832
+    let r = LAKE.radius
+    for (let it = 0; it < 5; it++) r -= lakeR(LAKE.x + Math.cos(a) * r, LAKE.z + Math.sin(a) * r) - LAKE.radius
+    r += (hash2(k, 3, 62) - 0.6) * 9
+    const x = LAKE.x + Math.cos(a) * r, z = LAKE.z + Math.sin(a) * r, big = hash2(k, 3, 63)
+    groundInfo(x, z, info)
+    put(x, z, k % 2 ? M.boulder : M.erratic, 0.5 + 2.2 * big * big, k, 977, 1, 0.15 + 0.3 * big)
   }
   const count = P.length / F
 
@@ -312,6 +348,12 @@ export async function createForest({ renderer, onProgress }) {
   }
   return {
     group, stats, models,
+    /** For a view from anywhere (the reflection captures): every plant as an impostor; undone by the next update(). */
+    allImpostors(on) {
+      if (on) { eye.set(1e9, 0, 1e9); lastPos.set(1e9, 0, 0) }
+      for (const md of models) for (const lv of md.near) for (const mesh of lv.meshes) mesh.visible = !on && lv.n > 0
+    },
+    setDaylight(k) { shared.uAmbS.value.copy(AMBIENT_SKY).multiplyScalar(k); shared.uAmbG.value.copy(AMBIENT_GROUND).multiplyScalar(k) },
     update(camera, time) {
       camera.getWorldPosition(camPos); camera.getWorldDirection(fwd)
       const pe = camera.projectionMatrix.elements

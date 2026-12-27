@@ -151,7 +151,7 @@ export async function createCoaches() {
     // the lamps are constant; by day the eye (the fixed exposure) is set for sunlight, so they count for little
     const day = Math.min(1, Math.max(0, ctx?.daylight ?? 1)), lampK = 1 - 0.75 * day
     uLit.value = lit * lampK
-    levels[0] = pl > 0.004 ? 1.3 : 0; levels[1] = pr > 0.004 ? 1.3 : 0
+    levels[0] = pl > 0.004 ? 0.9 : 0; levels[1] = pr > 0.004 ? 0.9 : 0
     levels[2] = coupled === 'west' ? 1.1 : 0; levels[3] = coupled === 'east' ? 1.1 : 0
     levels[4] = lit * 2.2
     const dw = lit * 0.16 * (1 - 0.9 * day)

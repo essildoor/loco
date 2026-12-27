@@ -173,10 +173,10 @@ export function buildLamps(atlas, spec) {
   for (const sx of [1, -1]) {
     for (const ez of [1, -1]) {
       // light ring round the door button
-      const x = sx * (xAt(1.39) + 0.013), zc = ez * 12.755, N = 14
+      const x = sx * (xAt(1.39) + 0.0148), zc = ez * 12.755, N = 14
       for (let k = 0; k < N; k++) {
         const a = k / N * Math.PI * 2, b = (k + 1) / N * Math.PI * 2, P = (r, t) => [x, 1.39 + Math.sin(t) * r, zc - sx * Math.cos(t) * r]
-        quad([P(0.029, a), P(0.044, a), P(0.044, b), P(0.029, b)], [0.04, 1.0, 0.16], side(sx))
+        quad([P(0.029, a), P(0.042, a), P(0.042, b), P(0.029, b)], [0.04, 1.0, 0.16], side(sx))
       }
       // lit vestibule seen through the door window
       const zw = ez * ((D.DOOR.z0 + D.DOOR.z1) / 2 + 0.06), hw = 0.17

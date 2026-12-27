@@ -193,6 +193,7 @@ export function buildTrim(type, ends) {
       bx(g, 0.05, 0.012, 0.94, 1.30, 0.416, 12.04, K.yellow, 0.6, 0)
       // door button with its light ring, key switch plate
       g.cyl(0.046, 0.014, 'x', xAt(1.39) + 0.004, 1.39, 12.755, K.stainless, 0.3, 1, 18)
+      g.cyl(0.0425, 0.003, 'x', xAt(1.39) + 0.012, 1.39, 12.755, 0x2c3033, 0.45, 0.1, 18)   // the light ring, dark when off
       g.cyl(0.027, 0.004, 'x', xAt(1.39) + 0.012, 1.39, 12.755, 0x1a1b1c, 0.4, 0.6, 14)
       bx(g, 0.004, 0.11, 0.05, xAt(1.24) + 0.002, 1.235, 12.755, 0x4b4e52, 0.5, 0.7)
       g.cyl(0.012, 0.004, 'x', xAt(1.25) + 0.005, 1.25, 12.755, K.stainless, 0.3, 1, 10)

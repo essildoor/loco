@@ -4,7 +4,7 @@
 //   beyond  depth impostors (two triangles each) in static 2 km sectors; the impostor shader itself drops the instances
 //           that are inside the mesh radius, so the two sets are complementary without any per-instance bookkeeping
 // The switch distances scale with the height of each plant, so a shrub becomes an impostor a few metres away and a
-// tall spruce stays a mesh for 100 m. Shadows of all plants come from the impostors (cheap, and good enough at
+// tall spruce stays a mesh for 110 m. Shadows of all plants come from the impostors (cheap, and good enough at
 // shadow-map resolution), and only from those that stand near open ground and near the camera.
 // No plant may be seen to change (owner, 2026-12-27: "the trees are being swapped as I approach them"), so:
 //   - nothing is cut over: in a band inside each switch distance both representations are drawn and share the pixels
@@ -43,7 +43,7 @@ const REF_H = 22                             // a plant this tall changes its re
 // impostor | coarse mesh | full mesh. Nothing is cut over: inside each radius lies a band (W of the radius
 // wide) in which both representations are drawn and each drops a complementary share of its pixels (a screen-door
 // pattern with an offset of the plant's own), the share following the distance.
-const RI = +(DBG.ri ?? 80), R0 = +(DBG.r0 ?? 17)
+const RI = +(DBG.ri ?? 70), R0 = +(DBG.r0 ?? 15)
 const WI = +(DBG.wi ?? 0.25), W0 = 0.3
 const CAP = [60, 600]                        // instances per model per level
 // The coarse level keeps the crown as full as the atlas shows it (a sparser one reads as another tree where the two meet),
@@ -433,6 +433,9 @@ export async function createForest({ renderer, onProgress }) {
   const r2 = RI * RI, RMAX = RI * 1.6
   const I0 = RI * (1 - WI), B0 = R0 * (1 - W0), W_CALM = RI * 0.4
   let lastTan = 0, overflow = 0
+  // only the used part of an instance buffer goes to the GPU
+  const send = (a, n) => { a.updateRanges.length = 0; a.updateRanges.push(range(a, n)); a.needsUpdate = true }
+  const range = (a, n) => { const r = a.tgRange ?? (a.tgRange = { start: 0, count: 0 }); r.count = n * a.itemSize; return r }
   // one instance of plant t at level L, keeping the pixels whose pattern value is in [inner, outer)
   const add = (L, t, outer, inner, calm) => {
     const lv = models[MODEL[t]].near[L]
@@ -481,7 +484,7 @@ export async function createForest({ renderer, onProgress }) {
     }
     for (const md of models) for (const lv of md.near) {
       for (const mesh of lv.meshes) { mesh.count = lv.n; mesh.visible = lv.n > 0 }
-      if (lv.n) { lv.im.needsUpdate = true; lv.ic.needsUpdate = true; lv.fa.needsUpdate = true }
+      if (lv.n) { send(lv.im, lv.n); send(lv.ic, lv.n); send(lv.fa, lv.n) }
     }
   }
   const WIND_DIR = 35 * Math.PI / 180

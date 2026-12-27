@@ -20,6 +20,8 @@ for (;;) {
     await new Promise(r => setTimeout(r, 400))
   }
 }
+// a long evaluation keeps its lock: without this a shot over 90 s was taken for dead and a second browser started beside it
+const keep = setInterval(() => { try { const n = new Date(); fs.utimesSync(lock, n, n) } catch {} }, 20000)
 let code = 0, b
 try {
   const [w, h] = size.split('x').map(Number)
@@ -34,5 +36,5 @@ try {
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
   await p.screenshot({ path: out })
   console.log('shot', out, `${Date.now() - t0} ms`)
-} catch (e) { console.log('SHOT FAIL', String(e.message).slice(0, 600)); code = 1 } finally { await b?.close(); try { fs.rmdirSync(lock) } catch {} }
+} catch (e) { console.log('SHOT FAIL', String(e.message).slice(0, 600)); code = 1 } finally { clearInterval(keep); await b?.close(); try { fs.rmdirSync(lock) } catch {} }
 process.exit(code)

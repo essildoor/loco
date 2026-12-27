@@ -16,6 +16,7 @@ const headlessShot = Q.has('cam') || Q.has('seat') || Q.has('aboard') || Q.has('
 const bootEl = document.getElementById('boot'), bootBar = bootEl.querySelector('i'), bootMsg = document.getElementById('bootmsg')
 const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) bootMsg.textContent = msg }
 const missing = []
+const _tmp = new THREE.Vector3()
 // Optional modules: resolved at run time so a missing one is a warning, not a build error.
 const imp = p => import(/* @vite-ignore */ new URL(p, import.meta.url).href)
 async function part(label, fn) {
@@ -76,6 +77,13 @@ async function start() {
     const c = (cabMod && await part(`cab${n}.create`, () => cabMod.createCab(n))) || standInCab(n)
     if (n === 2) c.group.rotation.y = Math.PI
     locoRoot.add(c.group); cabs.push(c)
+    // Daylight that comes in through the windscreen and side windows (there is no bounce light in the renderer):
+    // a soft fill above the desk and one behind the seat, on only while the player is in or near this cab.
+    const fill = new THREE.Group(), sgn = n === 1 ? 1 : -1
+    for (const [x, y, z, k] of [[0, 3.25, 8.35, 1], [0, 3.3, 7.35, 0.55]]) {
+      const l = new THREE.PointLight(0xdfe6f0, 0, 6, 1.6); l.position.set(x * sgn, y, z * sgn); l.userData.k = k; fill.add(l)
+    }
+    locoRoot.add(fill); c.fill = fill
   }
   progress(0.8, 'equipment')
   const sysMod = await part('systems', () => imp('./loco/systems.js'))
@@ -282,6 +290,11 @@ async function start() {
     const cam = xray.active ? (xray.camera || camera) : camera
     landscape.update?.(state, dt, { camera: cam, time })
     interact.update(dt, player.cabHere())
+    const day = (landscape.sun?.intensity ?? 3) * num('cabfill', 0.55)
+    for (let i = 0; i < 2; i++) {
+      const near = player.cabHere() === i + 1 || (player.mode !== 'walk' && player.mode !== 'free' ? false : Math.abs(locoRoot.worldToLocal(_tmp.copy(camera.position)).z - (i ? -8 : 8)) < 6 && Math.abs(_tmp.x) < 5)
+      for (const l of cabs[i].fill.children) l.intensity = near ? day * l.userData.k : 0
+    }
     camera.near = player.mode === 'walk' || player.mode === 'free' ? 0.2 : 0.06
     camera.updateProjectionMatrix()
     xray.update?.(dt)

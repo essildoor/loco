@@ -89,7 +89,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     if (inCab && player.cabHere() !== inCab) return { text: `Walk through the machine room to cab ${inCab}`, distance: dist }
     if (dist > 3.2) return { text: `Go to: ${label}`, distance: dist }
     const how = obj.userData.control.kind === 'lever' ? 'aim at it, then click or turn the wheel' : obj.userData.control.kind === 'momentary' ? 'aim at it and hold the mouse button' : 'aim at it and click'
-    return { text: `${label}: ${how}${watch ? `  ·  ${watch}` : ''}`, key }
+    return { text: `${label}: ${how}`, key }
   }
 
   g.update = dt => {

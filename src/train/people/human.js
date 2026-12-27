@@ -3,7 +3,7 @@
 // Real proportions come from the spec (joint positions and girths in metres); the head is sculpted in "design units"
 // (eye line y = 0, face towards +Z) and scaled to the person's head height.
 import * as THREE from 'three'
-import { Sculpt, Rig, lin, lerp, clamp, sstep, mixc, curve, noise3, fbm, one, two, paint, tint, rnd, reach } from './sculpt.js'
+import { Sculpt, Rig, lin, lerp, clamp, sstep, mixc, curve, noise3, fbm, one, two, paint, tint, rnd, reach, cushionY } from './sculpt.js'
 import { ATLAS } from './materials.js'
 
 const DEG = Math.PI / 180
@@ -195,7 +195,7 @@ function hairShell(S, prof, spec, { nu, nv, U0 = 0, U1 = 1, strand, lift = 0, sh
       capPoint(st, ph, Math.max(0.0012, th), q)
     } else {
       const s = (l - st.capLen) / st.hang
-      q[0] = st.rel[0] - st.dx * st.tuck * s * s; q[1] = lerp(st.rel[1], st.yEnd, s); q[2] = st.rel[2] - st.dz * st.tuck * s * s
+      q[0] = st.rel[0] - st.dx * st.tuck * s * s; q[1] = lerp(st.rel[1], st.yEnd, s); q[2] = st.rel[2] - st.dz * st.tuck * s * s - (st.back || 0) * s
     }
     // locks: broad waves that open towards the ends, and a little disorder
     const grow = sstep(0.1, 0.9, v), lw = Math.sin(U * 61 + seed * 1.7 + 2.2 * Math.sin(U * 17 + seed)) * 0.6 + Math.sin(U * 139 + seed * 3.1) * 0.4
@@ -213,7 +213,7 @@ function hairShell(S, prof, spec, { nu, nv, U0 = 0, U1 = 1, strand, lift = 0, sh
 const POSES = {
   // curl of the three joints of index / middle / ring / little (degrees), spread, thumb (yaw out, pitch to the palm, bends)
   open: { curl: [[10, 14, 8], [12, 16, 10], [15, 20, 12], [20, 24, 14]], spread: 1, thumb: [40, 10, 10, 8] },
-  grip: { curl: [[42, 58, 36], [50, 62, 38], [56, 64, 40], [62, 66, 42]], spread: 0.35, thumb: [22, 44, 26, 22] },
+  grip: { curl: [[30, 46, 28], [38, 52, 30], [46, 56, 32], [54, 60, 36]], spread: 0.6, thumb: [13, 30, 34, 30], thumbLen: 0.9 },
 }
 /** matrix of a hand: origin at the wrist, Z along the fingers, Y out of the back of the hand, X towards the thumb of a right hand */
 export function handBasis(w, f, n) {
@@ -227,8 +227,8 @@ function buildHand(S, bone, M, side, pose, sc, skin, lod) {
   const fix = P => { P.u = wh[0]; P.v = wh[1]; P.s = P.x * 40; P.t = P.z * 40 }
   S.with(M, () => {
     S.tube([
-      { p: [0, 0, -0.02 * sc], rx: 0.0245 * sc, ry: 0.0175 * sc, n: 2.4 }, { p: [0, -0.001 * sc, 0.012 * sc], rx: 0.029 * sc, ry: 0.0165 * sc, n: 2.6 },
-      { p: [side * 0.001 * sc, -0.002 * sc, 0.05 * sc], rx: 0.0385 * sc, ry: 0.0145 * sc, n: 2.8 }, { p: [0, -0.002 * sc, 0.088 * sc], rx: 0.0395 * sc, ry: 0.0118 * sc, n: 2.8 },
+      { p: [0, 0, -0.02 * sc], rx: 0.0245 * sc, ry: 0.0175 * sc, n: 2.2 }, { p: [0, -0.001 * sc, 0.012 * sc], rx: 0.0285 * sc, ry: 0.0165 * sc, n: 2.25 },
+      { p: [side * 0.001 * sc, -0.002 * sc, 0.05 * sc], rx: 0.0375 * sc, ry: 0.0145 * sc, n: 2.35 }, { p: [0, -0.002 * sc, 0.088 * sc], rx: 0.039 * sc, ry: 0.012 * sc, n: 2.4 },
     ], { side: [1, 0, 0], nu: lod ? 8 : 14, nv: lod ? 4 : 8, nc: 3, capLen: 0.8, fn: (P, v, ang) => {
       fix(P)
       // the ball of the thumb
@@ -250,7 +250,7 @@ function buildHand(S, bone, M, side, pose, sc, skin, lod) {
     {
       const [yw, pt, b1, b2] = p.thumb
       let x = side * 0.026 * sc, y = -0.006 * sc, z = 0.012 * sc, yaw = yw * DEG, pit = pt * DEG
-      const st = [{ p: [x - side * 0.006 * sc, y + 0.002 * sc, z - 0.006 * sc], rx: 0.0118 * sc }], L = [0.036, 0.029, 0.024], Rr = [0.0108, 0.0094, 0.0082], bend = [0, b1, b2]
+      const tl = p.thumbLen || 1, st = [{ p: [x - side * 0.006 * sc, y + 0.002 * sc, z - 0.006 * sc], rx: 0.0118 * sc }], L = [0.036 * tl, 0.029 * tl, 0.024 * tl], Rr = [0.0108, 0.0094, 0.0082], bend = [0, b1, b2]
       for (let s = 0; s < 3; s++) {
         pit += bend[s] * DEG * 0.6; yaw -= bend[s] * DEG * 0.5
         x += side * Math.sin(yaw) * Math.cos(pit) * L[s] * sc; y -= Math.sin(pit) * L[s] * sc; z += Math.cos(yaw) * Math.cos(pit) * L[s] * sc
@@ -283,6 +283,7 @@ export function buildHuman(spec) {
   for (const [n, sg] of [['L', 1], ['R', -1]]) { R.add('eye' + n, 'head', hp(sg * f.eyeX, f.eyeY, ezOf(sg))); R.add('lid' + n, 'head', hp(sg * f.eyeX, f.eyeY, ezOf(sg))); R.add('mouth' + n, 'head', hp(sg * f.mouthW * 0.5, f.mouthY, prof.frontZ(sg * f.mouthW * 0.5, f.mouthY))) }
   R.add('jaw', 'head', hp(0, -0.02, -0.02))
   R.add('dab', 'head', hp(0.003, f.noseY + 0.004, prof.frontZ(0, f.noseY) + f.noseOut))
+  if (spec.table) R.add('table', 'root', [0, spec.table.top, spec.table.edge])
   const arms = {}, legs = {}
   for (const [n, sg] of [['L', 1], ['R', -1]]) {
     const a = spec.arm[n], Sh = V(sg * spec.shoulderX, sh[1], sh[2] + (spec.shoulderZ || 0)), W = V(...a.wrist), E = V()
@@ -312,7 +313,7 @@ export function buildHuman(spec) {
     const k = 1 + (0.035 * band + fold / 0.12) * hem
     P.x = info.cx + (P.x - info.cx) * k; P.y = info.cy + (P.y - info.cy) * k; P.z = info.cz + (P.z - info.cz) * k
     if (hem < 1) { const b = spec.bottom; if (spec.sleeve) paint(P, spec.sleeve); tint(P, b.c, 1 - hem); P.rough = lerp(b.rough, P.rough, hem); P.bump = lerp(b.bump, P.bump, hem); if (hem < 0.5) P.sel = b.sel }
-    press(P, spec.seatY)
+    press(P, spec.seatY + cushionY(P.z))
     tw(P, d)
     // breathing: the front of the chest
     const br = Math.exp(-(((d - dN * 0.66) / (dN * 0.22)) ** 2)) * sstep(-0.02, 0.06, ly) * 0.55
@@ -340,7 +341,7 @@ export function buildHuman(spec) {
     // the wrist, then the hand
     S.set({ c: c.skin, rough: 0.6, bump: 0.2, sel: 3, warm: 1, rim: 0.1, u: ATLAS.white[0], v: ATLAS.white[1] })
     const M = handBasis(arr(a.W), a.fingers, a.back), hz = V().setFromMatrixColumn(M, 2), hsz = spec.handScale
-    S.tube([{ p: q(a.W, dirF, -0.05 * hsz), rx: 0.026 * hsz, ry: 0.021 * hsz }, { p: q(a.W, hz, -0.004), rx: 0.0255 * hsz, ry: 0.019 * hsz }], { side: arr(V().setFromMatrixColumn(M, 0)), nu: spec.lod ? 6 : 12, nv: 2, cap0: 'open', cap1: 'open', fn: (P, v) => two(P, bf, bh, v) })
+    S.tube([{ p: q(a.W, dirF, -0.05 * hsz), rx: 0.0275 * hsz, ry: 0.0225 * hsz }, { p: q(a.W, hz, -0.004), rx: 0.0265 * hsz, ry: 0.0195 * hsz }], { side: arr(V().setFromMatrixColumn(M, 0)), nu: spec.lod ? 6 : 12, nv: 2, cap0: 'open', cap1: 'open', fn: (P, v) => two(P, bf, bh, v) })
     buildHand(S, bh, M, n === 'R' ? 1 : -1, a.pose, hsz, c.skin, spec.lod)
     a.M = M
   }
@@ -357,7 +358,7 @@ export function buildHuman(spec) {
       two(P, bt, bs, sstep(vk - 0.09, vk + 0.09, v))
       if (v < 0.16) { const k = 0.6 * (1 - v / 0.16); P.b2 = B.root; P.w2 = k; P.w0 *= 1 - k; P.w1 *= 1 - k }
       if (info.cap < 0) { P.b2 = B.root; P.w2 = 0.7; P.w0 *= 0.3; P.w1 *= 0.3 }
-      const on = 1 - sstep(spec.cushionZ - 0.03, spec.cushionZ + 0.04, P.z); if (on > 0) { const y = P.y; press(P, spec.seatY); P.y = lerp(y, P.y, on) }
+      const on = 1 - sstep(spec.cushionZ - 0.03, spec.cushionZ + 0.04, P.z); if (on > 0) { const y = P.y; press(P, spec.seatY + cushionY(Math.min(P.z, 0.36))); P.y = lerp(y, P.y, on) }
       P.s = (ang / (2 * Math.PI)) * Math.round(2 * Math.PI * info.row.rx / b.tile); P.t = v * (lt + ls) / b.tile
     } })
     // sock, shoe
@@ -392,7 +393,7 @@ export function buildHuman(spec) {
   S.with(HM, () => { buildHead(S, R, spec, prof); spec.hairdo(S, prof, spec, B, hairShell) })
 
   // ---- what they wear round the neck, and other extras
-  spec.extras?.(S, { sp, B, R, hp, arms, legs, neckB, headC })
+  spec.extras?.(S, { sp, B, R, hp, prof, arms, legs, neckB, headC, spec })
 
   const geo = S.geometry()
   const mesh = new THREE.SkinnedMesh(geo, spec.material)

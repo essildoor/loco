@@ -39,10 +39,10 @@ const Y0 = 0.0935, YFULL = 0.150, NU = 20, NL = 5
 /** glass with its wine in one mesh; setLevel(0..1) moves the surface of the wine */
 export function makeGlass(mat) {
   const S = new Sculpt(), clear = lin('#e9f2f1'), wine = lin('#e6d67c')
-  S.set({ c: clear, rough: 0.05, bump: 0, warm: 0, rim: 0.16, u: WH[0], v: WH[1] })
+  S.set({ c: clear, rough: 0.05, bump: 0, warm: 0, rim: 0.085, u: WH[0], v: WH[1] })
   const prof = [[0.0, 0.0001], [0.0006, 0.033], [0.003, 0.0335], [0.005, 0.02], [0.008, 0.0048], [0.03, 0.0037], [0.085, 0.0038]]
   for (let y = 0.09; y <= 0.2051; y += 0.0115) prof.push([y, bowlR(y)])
-  S.grid(NU, prof.length - 1, (u, v, P, i, j) => { const a = u * Math.PI * 2, p = prof[j]; P.x = Math.cos(a) * p[1]; P.y = p[0]; P.z = Math.sin(a) * p[1]; if (j === prof.length - 1) P.rim = 0.5 }, { closeU: true, orient: [0, 0.1, 0] })
+  S.grid(NU, prof.length - 1, (u, v, P, i, j) => { const a = u * Math.PI * 2, p = prof[j]; P.x = Math.cos(a) * p[1]; P.y = p[0]; P.z = Math.sin(a) * p[1]; if (j === prof.length - 1) P.rim = 0.4 }, { closeU: true, orient: [0, 0.1, 0] })
   const base = S.count
   S.set({ c: wine, rough: 0.08, rim: 0.62 })
   S.grid(NU, NL + 2, (u, v, P, i, j) => { const a = u * Math.PI * 2, y = j <= NL ? lerp(Y0, YFULL, j / NL) : YFULL, r = j === 0 || j === NL + 2 ? 0 : bowlR(y) - 0.0011; P.x = Math.cos(a) * r; P.y = y; P.z = Math.sin(a) * r }, { closeU: true, orient: [0, 0.12, 0] })
@@ -108,7 +108,7 @@ export function makeBar() {
   const wine = new THREE.Group(); wine.name = 'barWine'
   const CO = [-0.078, 0, -0.07]          // the cooler
   {
-    const S = new Sculpt(), steel = lin('#c9ccd0')
+    const S = new Sculpt(), steel = lin('#aeb3b8')
     S.set({ c: steel, rough: 0.24, bump: 0.25, sel: 2, warm: 1, rim: 0, u: WH[0], v: WH[1] })       // warm = metalness for a prop
     const pr = [[0.0, 0.0001], [0.0, 0.066], [0.004, 0.069], [0.1, 0.0725], [0.19, 0.076], [0.196, 0.0795], [0.2, 0.077], [0.194, 0.0735], [0.1, 0.07], [0.03, 0.067], [0.026, 0.0001]]
     S.grid(28, pr.length - 1, (u, v, P, i, j) => { const a = u * Math.PI * 2, p = pr[j]; P.x = CO[0] + Math.cos(a) * p[1]; P.y = p[0]; P.z = CO[2] + Math.sin(a) * p[1]; P.s = u * 3; P.t = p[0] * 60; if (j > 6) P.rough = 0.4 }, { closeU: true, orient: [CO[0], 0.1, CO[2]] })
@@ -173,9 +173,9 @@ export function makeBar() {
     const tubs = [['#f3e6ba', '#e6d091'], ['#eda3ac', '#d67d8b'], ['#6c4630', '#4f3020']]
     tubs.forEach((tc, i) => {
       const x0 = -X + 0.022 + i * 0.094, x1 = x0 + 0.086, c0 = lin(tc[0]), c1 = lin(tc[1])
-      box(x0 - 0.003, x1 + 0.003, 0.036, 0.094, Z0 + 0.02, Z1 - 0.02, lin('#d7dadd'), 0.35, 0.85)
+      box(x0 - 0.003, x1 + 0.003, 0.036, 0.072, Z0 + 0.02, Z1 - 0.02, lin('#d7dadd'), 0.35, 0.85)
       S.set({ c: c0, rough: 0.5, bump: 0.6, sel: 3, warm: 0, rim: 0 })
-      S.grid(10, 12, (u, v, P) => { P.x = lerp(x0, x1, u); P.z = lerp(Z0 + 0.023, Z1 - 0.023, v); const n = fbm(P.x * 40 + i * 7, P.z * 40, i, 3), dig = Math.exp(-(((u - 0.6) / 0.3) ** 2) - (((v - 0.7) / 0.22) ** 2)); P.y = 0.086 + 0.018 * (n - 0.5) - 0.022 * dig; tint(P, c1, clamp(1.4 * n - 0.3 + dig * 0.4)); P.s = u * 2; P.t = v * 2 }, { orient: [(x0 + x1) / 2, -1, -0.06] })
+      S.grid(10, 12, (u, v, P) => { P.x = lerp(x0, x1, u); P.z = lerp(Z0 + 0.023, Z1 - 0.023, v); const n = fbm(P.x * 40 + i * 7, P.z * 40, i, 3), dig = Math.exp(-(((u - 0.6) / 0.3) ** 2) - (((v - 0.7) / 0.22) ** 2)); P.y = 0.092 + 0.018 * (n - 0.5) - 0.02 * dig; tint(P, c1, clamp(1.4 * n - 0.3 + dig * 0.4)); P.s = u * 2; P.t = v * 2 }, { orient: [(x0 + x1) / 2, -1, -0.06] })
     })
     // the rack of cones
     const RK = [0.118, 0, 0.112]
@@ -188,11 +188,11 @@ export function makeBar() {
     const m = new THREE.Mesh(S.geometry(), solid); m.castShadow = m.receiveShadow = true; ice.add(m)
     // the lid: two panes of glass on the slope, the front one slides up under the back one
     const L = new Sculpt()
-    L.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.22, u: WH[0], v: WH[1] })
+    L.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.12, u: WH[0], v: WH[1] })
     L.grid(1, 1, (u, v, P) => { P.x = lerp(-X + 0.008, X - 0.008, u); const t = lerp(0.5, 1, v); P.z = lerp(Z0 + 0.006, Z1 - 0.006, t); P.y = lerp(HB, HF, t) - 0.012 }, { orient: [0, -1, -0.06] })
     lid.add(new THREE.Mesh(L.geometry(), glassMat)); lid.children[0].renderOrder = 4
     const L2 = new Sculpt()
-    L2.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.22, u: WH[0], v: WH[1] })
+    L2.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.12, u: WH[0], v: WH[1] })
     L2.grid(1, 1, (u, v, P) => { P.x = lerp(-X + 0.008, X - 0.008, u); const t = lerp(0, 0.52, v); P.z = lerp(Z0 + 0.006, Z1 - 0.006, t); P.y = lerp(HB, HF, t) - 0.008 }, { orient: [0, -1, -0.06] })
     ice.add(new THREE.Mesh(L2.geometry(), glassMat)); ice.children[ice.children.length - 1].renderOrder = 4
     lid.userData.slide = new THREE.Vector3(0, (HB - HF) * 0.46, -(Z1 - Z0) * 0.46)

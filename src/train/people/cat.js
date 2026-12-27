@@ -5,7 +5,7 @@
 // left flank 0.75; v from the tail to the neck), head 0.625..1 x 0..0.375 (a fisheye of the face, see headProj),
 // tail and legs below it, then the iris, plain patches and the name tag.
 import * as THREE from 'three'
-import { Sculpt, Rig, lin, lerp, clamp, sstep, mixc, noise3, fbm, one, two, paint, tint, rnd } from './sculpt.js'
+import { Sculpt, Rig, lin, lerp, clamp, sstep, mixc, noise3, fbm, one, two, paint, tint, rnd, cushionY } from './sculpt.js'
 import { figureMaterial, canvas, canvasTexture } from './materials.js'
 
 const DEG = Math.PI / 180
@@ -89,34 +89,34 @@ function tabbyCoat(look, name) {
   const ell = (cx, cy, rx, ry, rot, w, a0 = 0, a1 = 6.2832) => { for (const ox of [-B, 0, B]) { m.beginPath(); m.ellipse(cx + ox, cy, rx, ry, rot, a0, a1); if (w) { m.lineWidth = w; m.stroke() } else m.fill() } }
   const V = v => (1 - v) * B
   // three lines down the spine, from the tail to the shoulders
-  { const pts = [], l = [], r = []; for (let v = 0; v <= 0.69; v += 0.03) { const y = V(v), wob = 3 * Math.sin(v * 21), off = lerp(21, 31, sstep(0, 0.6, v)); pts.push([320 + wob, y]); l.push([320 - off + wob, y]); r.push([320 + off + wob, y]) } smooth(pts, 12); smooth(l, 13); smooth(r, 13) }
+  { const pts = [], l = [], r = []; for (let v = 0; v <= 0.69; v += 0.03) { const y = V(v), wob = 3 * Math.sin(v * 21), off = lerp(29, 40, sstep(0, 0.6, v)); pts.push([320 + wob, y]); l.push([320 - off + wob, y]); r.push([320 + off + wob, y]) } smooth(pts, 16); smooth(l, 19); smooth(r, 19) }
   // the butterfly over the shoulders, and the lines that run on up the neck
-  smooth([[320, V(0.69)], [320, V(0.80)], [320, V(1.0)]], 14)
+  smooth([[320, V(0.69)], [320, V(0.80)], [320, V(1.0)]], 18)
   for (const s of [1, -1]) {
-    ell(320 + s * 64, V(0.815), 45, 33, -s * 0.35, 14); ell(320 + s * 64, V(0.815), 10, 8, 0, 0)        // upper wing with its spot
-    ell(320 + s * 54, V(0.715), 33, 21, s * 0.3, 12)                                                    // lower wing
-    smooth([[320 + s * 26, V(0.9)], [320 + s * 30, V(0.95)], [320 + s * 30, V(1.0)]], 11)
-    smooth([[320 + s * 100, V(0.93)], [320 + s * 80, V(0.97)], [320 + s * 70, V(1.0)]], 11)
+    ell(320 + s * 72, V(0.815), 50, 36, -s * 0.35, 21); ell(320 + s * 72, V(0.815), 13, 10, 0, 0)        // upper wing with its spot
+    ell(320 + s * 62, V(0.712), 36, 21, s * 0.3, 17)                                                    // lower wing
+    smooth([[320 + s * 30, V(0.9)], [320 + s * 34, V(0.95)], [320 + s * 34, V(1.0)]], 15)
+    smooth([[320 + s * 104, V(0.93)], [320 + s * 86, V(0.97)], [320 + s * 76, V(1.0)]], 15)
     // the bullseye on the flank: a blotch, a ring round it, and the broad swirl outside
     const fx = 320 + s * 160, fy = V(0.36)
-    ell(fx, fy, 30, 23, 0, 0)
-    ell(fx, fy, 70, 56, 0, 20)
+    ell(fx, fy, 37, 28, 0, 0)
+    ell(fx, fy, 84, 64, 0, 27)
     for (const ox of [0]) {
       m.lineWidth = 22; m.beginPath()
       // from the shoulder down, under the ring, up over the hip and back towards the spine lines
-      const a = [[fx - s * 62, V(0.62)], [fx + s * 20, V(0.60)], [fx + s * 96, V(0.50)], [fx + s * 118, V(0.36)], [fx + s * 100, V(0.21)], [fx + s * 20, V(0.13)], [fx - s * 70, V(0.14)], [fx - s * 108, V(0.20)]]
-      smooth(a, 22)
+      const a = [[fx - s * 70, V(0.635)], [fx + s * 24, V(0.625)], [fx + s * 112, V(0.52)], [fx + s * 138, V(0.36)], [fx + s * 116, V(0.19)], [fx + s * 24, V(0.105)], [fx - s * 76, V(0.115)], [fx - s * 112, V(0.19)]]
+      smooth(a, 30)
     }
     // bars on the shoulder and the foreleg side
-    smooth([[320 + s * 108, V(0.71)], [320 + s * 150, V(0.68)], [320 + s * 215, V(0.71)], [320 + s * 262, V(0.78)]], 16)
-    smooth([[320 + s * 118, V(0.80)], [320 + s * 170, V(0.80)], [320 + s * 235, V(0.85)]], 14)
+    smooth([[320 + s * 118, V(0.725)], [320 + s * 160, V(0.70)], [320 + s * 225, V(0.73)], [320 + s * 270, V(0.79)]], 23)
+    smooth([[320 + s * 140, V(0.815)], [320 + s * 190, V(0.82)], [320 + s * 245, V(0.86)]], 19)
     // bars over the hip and thigh
-    smooth([[320 + s * 60, V(0.045)], [320 + s * 130, V(0.03)], [320 + s * 215, V(0.06)], [320 + s * 275, V(0.11)]], 17)
+    smooth([[320 + s * 70, V(0.03)], [320 + s * 140, V(0.02)], [320 + s * 225, V(0.04)], [320 + s * 285, V(0.09)]], 24)
     // buttons on the belly
-    for (let i = 0; i < 6; i++) { ell(320 + s * (285 + (i % 2) * 22), V(0.2 + i * 0.105), 11, 8, 0, 0) }
+    for (let i = 0; i < 6; i++) { ell(320 + s * (288 + (i % 2) * 20), V(0.2 + i * 0.105), 13, 9, 0, 0) }
     // necklaces round the front of the neck and the chest
-    smooth([[320 + s * 128, V(0.90)], [320 + s * 200, V(0.885)], [320 + s * 270, V(0.905)], [320 + s * 330, V(0.90)]], 13)
-    smooth([[320 + s * 190, V(0.60)], [320 + s * 250, V(0.63)], [320 + s * 330, V(0.62)]], 12)
+    smooth([[320 + s * 128, V(0.90)], [320 + s * 200, V(0.885)], [320 + s * 270, V(0.905)], [320 + s * 330, V(0.90)]], 18)
+    smooth([[320 + s * 215, V(0.61)], [320 + s * 265, V(0.64)], [320 + s * 330, V(0.63)]], 17)
   }
   m.restore()
   // -- head (384 x 384 at 640, 0)
@@ -130,16 +130,16 @@ function tabbyCoat(look, name) {
   m.save(); m.beginPath(); m.rect(640, 0, 384, 384); m.clip(); m.filter = 'blur(1.6px)'
   for (const s of [1, -1]) {
     // the M: a leg above each eye, the V between them, and the lines running back over the skull to the neck
-    hl([[s * 0.30, 0.36, 0.88], [s * 0.29, 0.56, 0.78], [s * 0.26, 0.76, 0.6], [s * 0.25, 0.95, 0.15], [s * 0.24, 0.85, -0.45], [s * 0.2, 0.5, -0.85]], 7.5)
-    hl([[s * 0.26, 0.76, 0.6], [s * 0.13, 0.62, 0.77], [0, 0.47, 0.88]], 6.5)
-    hl([[s * 0.085, 0.70, 0.7], [s * 0.09, 0.93, 0.3], [s * 0.085, 0.95, -0.25], [s * 0.07, 0.6, -0.8]], 6.5)
-    hl([[s * 0.47, 0.50, 0.72], [s * 0.5, 0.74, 0.44], [s * 0.5, 0.8, 0.1]], 6)
+    hl([[s * 0.30, 0.36, 0.88], [s * 0.29, 0.56, 0.78], [s * 0.26, 0.76, 0.6], [s * 0.25, 0.95, 0.15], [s * 0.24, 0.85, -0.45], [s * 0.2, 0.5, -0.85]], 10.5)
+    hl([[s * 0.26, 0.76, 0.6], [s * 0.13, 0.62, 0.77], [0, 0.47, 0.88]], 9)
+    hl([[s * 0.085, 0.70, 0.7], [s * 0.09, 0.93, 0.3], [s * 0.085, 0.95, -0.25], [s * 0.07, 0.6, -0.8]], 9)
+    hl([[s * 0.47, 0.50, 0.72], [s * 0.5, 0.74, 0.44], [s * 0.5, 0.8, 0.1]], 8)
     // from the corner of the eye across the cheek, and a second one below it
-    hl([[s * 0.67, 0.16, 0.72], [s * 0.86, 0.06, 0.48], [s * 0.97, -0.08, 0.1], [s * 0.9, -0.25, -0.3]], 7)
-    hl([[s * 0.62, -0.12, 0.77], [s * 0.84, -0.3, 0.44], [s * 0.86, -0.5, 0.05], [s * 0.7, -0.62, -0.3]], 6.5)
+    hl([[s * 0.67, 0.16, 0.72], [s * 0.86, 0.06, 0.48], [s * 0.97, -0.08, 0.1], [s * 0.9, -0.25, -0.3]], 10)
+    hl([[s * 0.62, -0.12, 0.77], [s * 0.84, -0.3, 0.44], [s * 0.86, -0.5, 0.05], [s * 0.7, -0.62, -0.3]], 9)
     hl([[s * 0.5, -0.68, 0.5], [s * 0.66, -0.7, 0.2]], 5)
     // liner round the eye
-    for (let a = 0; a < 6.3; a += 0.3) { const p0 = [s * 0.49 + 0.2 * Math.cos(a), 0.16 + 0.17 * Math.sin(a), 0.86], p1 = [s * 0.49 + 0.2 * Math.cos(a + 0.3), 0.16 + 0.17 * Math.sin(a + 0.3), 0.86]; hl([p0, p1], 4.5) }
+    for (let a = 0; a < 6.3; a += 0.3) { const p0 = [s * 0.49 + 0.2 * Math.cos(a), 0.16 + 0.17 * Math.sin(a), 0.86], p1 = [s * 0.49 + 0.2 * Math.cos(a + 0.3), 0.16 + 0.17 * Math.sin(a + 0.3), 0.86]; hl([p0, p1], 5.5) }
     // whisker spots
     for (let r = 0; r < 3; r++) for (let i = 0; i < 4; i++) { const p = H(s * (0.16 + i * 0.075), -0.30 - r * 0.075 - i * 0.012, 0.93); m.beginPath(); m.arc(p[0], p[1], 1.7, 0, 7); m.fill() }
   }
@@ -171,7 +171,7 @@ function tabbyCoat(look, name) {
     const tick = noise3(x * 1.1, y * 0.16, 1) * 0.6 + noise3(x * 0.33, y * 0.07, 2) * 0.4, warm = noise3(x * 0.02, y * 0.02, 5)
     let r = lerp(G[0], P[0], pl), gg = lerp(G[1], P[1], pl), b = lerp(G[2], P[2], pl)
     if (pl > 0.8) { const t = (pl - 0.8) * 5 * 0.55; r = lerp(r, W[0], t); gg = lerp(gg, W[1], t); b = lerp(b, W[2], t) }
-    const tk = 0.72 + 0.56 * tick; r *= tk * (0.95 + 0.12 * warm); gg *= tk; b *= tk * (1.02 - 0.1 * warm)
+    const tk = 0.64 + 0.72 * tick; r *= tk * (0.95 + 0.12 * warm); gg *= tk; b *= tk * (1.02 - 0.1 * warm)
     // markings: ragged at the edge as hairs are
     const mm = sstep(0.36, 0.64, mk[k] / 255 + (noise3(x * 0.8, y * 0.14, 7) - 0.5) * 0.34)
     const dk = mm * (0.93 - 0.3 * pl)
@@ -196,9 +196,9 @@ const press = (P, y0, soft = 0.012) => { const a = y0 + soft; if (P.y < a) P.y =
 
 const POSE = {
   sit: {
-    body: [{ p: [0, 0.060, -0.080], rx: 0.070, ry: 0.060 }, { p: [0, 0.092, -0.052], rx: 0.084, ry: 0.078 }, { p: [0, 0.140, -0.018], rx: 0.076, ry: 0.074 }, { p: [0, 0.190, 0.018], rx: 0.064, ry: 0.066 },
-      { p: [0, 0.232, 0.040], rx: 0.052, ry: 0.054 }, { p: [0, 0.268, 0.054], rx: 0.041, ry: 0.043 }, { p: [0, 0.296, 0.064], rx: 0.036, ry: 0.036 }],
-    head: [0, 0.322, 0.084], headPitch: 6, neckV: 0.8,
+    body: [{ p: [0, 0.060, -0.084], rx: 0.074, ry: 0.062 }, { p: [0, 0.094, -0.056], rx: 0.09, ry: 0.082 }, { p: [0, 0.140, -0.022], rx: 0.083, ry: 0.08 }, { p: [0, 0.186, 0.012], rx: 0.071, ry: 0.073 },
+      { p: [0, 0.224, 0.036], rx: 0.059, ry: 0.061 }, { p: [0, 0.254, 0.052], rx: 0.049, ry: 0.05 }, { p: [0, 0.278, 0.062], rx: 0.042, ry: 0.042 }],
+    head: [0, 0.298, 0.08], headPitch: 6, neckV: 0.8,
     tail: [[0, 0.03, -0.13], [-0.06, 0.024, -0.137], [-0.113, 0.022, -0.085], [-0.126, 0.022, 0.0], [-0.108, 0.022, 0.072], [-0.062, 0.022, 0.118], [-0.008, 0.022, 0.134]],
     bumps: [],
   },
@@ -219,7 +219,7 @@ export function buildCat(spec) {
   // ---- bones
   const bd = pose.body, nb = bd.length
   R.add('root', null, bd[1].p); R.add('breath', 'root', bd[2].p); R.add('chest', 'root', bd[nb - 3].p); R.add('neck', 'chest', bd[nb - 2].p); R.add('head', 'neck', hp(0, -0.012, -0.018))
-  const eyeC = sg => hp(sg * 0.0205, 0.0055, 0.0238)
+  const eyeC = sg => hp(sg * 0.0205, 0.0055, 0.0232)
   for (const [n, sg] of [['L', 1], ['R', -1]]) { R.add('ear' + n, 'head', hp(sg * 0.027, 0.03, -0.004)); R.add('eye' + n, 'head', eyeC(sg)); R.add('lid' + n, 'head', eyeC(sg)) }
   const tl = pose.tail; R.add('tail1', 'root', tl[0]); R.add('tail2', 'tail1', tl[2]); R.add('tail3', 'tail2', tl[4]); R.add('tail4', 'tail3', tl[5])
   const B = R.ix
@@ -252,7 +252,7 @@ export function buildCat(spec) {
   if (spec.pose === 'sit') {
     S.set({ ...fur, bone: B.chest })
     for (const sg of [1, -1]) {
-      S.tube([{ p: [sg * 0.03, 0.2, 0.05], rx: 0.024 }, { p: [sg * 0.031, 0.13, 0.066], rx: 0.02 }, { p: [sg * 0.033, 0.05, 0.08], rx: 0.0165 }, { p: [sg * 0.033, 0.016, 0.083], rx: 0.0165 }], { side: [1, 0, 0], nu: spec.lod ? 8 : 12, nv: spec.lod ? 5 : 10, nc: 3, fn: (P, v, ang) => { legUV(P, 1 - v, ang); press(P, 0.002, 0.006) } })
+      S.tube([{ p: [sg * 0.032, 0.2, 0.048], rx: 0.027 }, { p: [sg * 0.033, 0.13, 0.066], rx: 0.0225 }, { p: [sg * 0.034, 0.05, 0.08], rx: 0.018 }, { p: [sg * 0.034, 0.016, 0.083], rx: 0.0175 }], { side: [1, 0, 0], nu: spec.lod ? 8 : 12, nv: spec.lod ? 5 : 10, nc: 3, fn: (P, v, ang) => { legUV(P, 1 - v, ang); press(P, 0.002, 0.006) } })
       S.ball([sg * 0.034, 0.014, 0.096], [0.021, 0.0145, 0.027], { nu: spec.lod ? 8 : 12, nv: spec.lod ? 5 : 8, fn: (P, dx, dy, dz) => { pawUV(P); P.y += 0.0025 * Math.cos(dx * 7) * sstep(0.2, 0.9, dz); press(P, 0.002, 0.006) } })
       // haunch and hind foot
       S.set({ ...fur, bone: B.root })
@@ -303,7 +303,7 @@ export function buildCat(spec) {
     // ears: thin cupped shells, darker outside, pale inside
     for (const sg of [1, -1]) {
       S.set({ ...fur, bone: sg > 0 ? B.earL : B.earR, rim: spec.rim * 0.6 })
-      const e0 = [sg * 0.027, 0.026, -0.004], tip = [sg * 0.041, 0.083, -0.012]
+      const e0 = [sg * 0.027, 0.026, -0.004], tip = [sg * 0.04, 0.074, -0.012]
       S.grid(spec.lod ? 6 : 10, spec.lod ? 4 : 8, (u, v, P) => {
         // u across the ear (back edge .. front edge), v from the base to the tip, both faces in one sheet folded at the edges
         const w = lerp(0.021, 0.0012, v ** 1.25), t = u * 2 - 1, cup = (1 - t * t) * lerp(0.009, 0.001, v)
@@ -321,7 +321,7 @@ export function buildCat(spec) {
     }
     // eyes and lids
     for (const sg of [1, -1]) {
-      const ec = [sg * 0.0205, 0.0055, 0.0238], r = 0.0108, eb = sg > 0 ? B.eyeL : B.eyeR, lb = sg > 0 ? B.lidL : B.lidR
+      const ec = [sg * 0.0205, 0.0055, 0.0232], r = 0.0118, eb = sg > 0 ? B.eyeL : B.eyeR, lb = sg > 0 ? B.lidL : B.lidR
       S.set({ c: [1, 1, 1], rough: 0.06, bump: 0, warm: 0, rim: 0, bone: eb })
       S.with(new THREE.Matrix4().makeTranslation(ec[0], ec[1], ec[2]).multiply(new THREE.Matrix4().makeRotationY(sg * 13 * DEG)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)), () => {
         S.ball([0, 0, 0], [r, r, r], { nu: spec.lod ? 8 : 14, nv: spec.lod ? 4 : 7, v1: 0.55, fn: (P, dx, dy, dz) => { let ix = dx, iy = -dz; if (dy < 0.05) { const l = Math.hypot(ix, iy) || 1; ix /= l; iy /= l } const q = A.iris(ix, iy); P.u = q[0]; P.v = q[1] } })
@@ -363,10 +363,11 @@ export function buildCat(spec) {
     // the tag hangs at the front (the belly side of the ring), facing forward
     const f = [r0.c[0] + r0.Y.x * (nr + 0.002), r0.c[1] + r0.Y.y * (nr + 0.002) - 0.012, r0.c[2] + r0.Y.z * (nr + 0.002) + 0.003]
     S.set({ c: [1, 1, 1], rough: 0.28, bump: 0, warm: 0, rim: 0, bone: B.neck })
+    spec.tag0 = S.count
     S.ball(f, [0.0105, 0.0105, 0.0016], { nu: 16, nv: 8, fn: (P, dx, dy, dz) => { const a = dz > 0 ? A.tag(0.5 + dx * 0.5, 0.5 + dy * 0.5) : A.brass; P.u = a[0]; P.v = a[1] } })
     S.set({ c: [1, 1, 1], rough: 0.3, u: A.brass[0], v: A.brass[1] })
     S.tube([{ p: [f[0], f[1] + 0.0095, f[2]], rx: 0.0011 }, { p: [f[0], f[1] + 0.0135, f[2] - 0.001], rx: 0.0011 }], { side: [1, 0, 0], nu: 5, nv: 1, nc: 1 })
-    spec.tagAt = f
+    spec.tagAt = f; spec.tag1 = S.count
   }
   spec.extras?.(S, { B, R, A })
 
@@ -376,18 +377,26 @@ export function buildCat(spec) {
   const group = new THREE.Group(); group.name = spec.name; group.add(body)
   group.updateMatrixWorld(true); mesh.bind(R.skeleton())
   mesh.castShadow = true; mesh.receiveShadow = true
-  return { group, body, mesh, rig: R, spec, pose, triangles: S.triangles, hp }
+  // a cat turned over for a window on the other side (group.scale.x = -1) would wear its name in mirror writing
+  let flipped = false
+  const mirrorTag = on => {
+    if (on === flipped) return
+    flipped = on; const uv = geo.attributes.uv
+    for (let i = spec.tag0; i < spec.tag1; i++) { const u = uv.getX(i); if (uv.getY(i) < 0.125 && u > 0.628 && u < 0.747) uv.setX(i, 1.375 - u) }
+    uv.needsUpdate = true
+  }
+  return { group, body, mesh, rig: R, spec, pose, triangles: S.triangles, hp, mirrorTag }
 }
 const arrOf = v => [v.x, v.y, v.z]
 
 export function makeTabby(lod = false) {
-  const look = { ground: '#9c7a50', pale: '#d2b68c', white: '#efe3cc', dark: '#19120d', earIn: '#d9a9a0', collar: '#1f8f8a', iris: ['#c9b55a', '#a9ad55', '#7f9648', '#3f4f26'], pupil: 0.2 }
+  const look = { ground: '#8d7253', pale: '#cbb28c', white: '#efe6d2', dark: '#17110c', earIn: '#d8b9ac', collar: '#1f8f8a', iris: ['#c9b55a', '#a9ad55', '#7f9648', '#3f4f26'], pupil: 0.2 }
   const spec = { name: 'catTabby', pose: 'sit', coat: 'tabby', scale: 0.92, look, lod, rough: 0.62, rim: 0.45, jowl: 0.003, lidUp: 40, lidLow: 30, seed: 5, tailK: 0.95 }
   spec.material = figureMaterial('figure', { map: tabbyCoat(look, 'CAT'), side: THREE.DoubleSide })
   return buildCat(spec)
 }
 export function makeBlack(lod = false, extras) {
-  const look = { fur: '#17161a', furLight: '#2a2624', ground: '#ffffff', pale: '#ffffff', dark: '#ffffff', earIn: '#6b5553', collar: '#b3261e', iris: ['#d6cf48', '#bcc23a', '#8f9c2a', '#4d5a18'], pupil: 0.17 }
+  const look = { fur: '#17161a', furLight: '#2a2624', ground: '#ffffff', pale: '#ffffff', dark: '#ffffff', earIn: '#55403f', collar: '#b3261e', iris: ['#d6cf48', '#bcc23a', '#8f9c2a', '#4d5a18'], pupil: 0.17 }
   const spec = { name: 'catBlack', pose: 'loaf', coat: 'black', scale: 1.1, look, lod, rough: 0.4, rim: 0.3, jowl: 0.008, lidUp: 38, lidLow: 28, seed: 9, tailK: 1.1, extras, whisker: [0.05, 0.05, 0.055] }
   spec.material = figureMaterial('figure', { map: blackCoat(look, 'CAT'), side: THREE.DoubleSide })
   return buildCat(spec)
@@ -399,9 +408,9 @@ export function blanket(S, bone) {
   S.set({ c: c0, rough: 0.95, bump: 0.9, sel: 0, warm: 0, rim: 0.7, bone, u: A.white[0], v: A.white[1] })
   S.grid(30, 34, (u, v, P) => {
     const x = lerp(-0.192, 0.192, u), z = lerp(0.015, 0.50, v)
-    const over = Math.max(0, z - 0.405), edge = Math.min(u, 1 - u, v) * 12
-    P.x = x * (1 + 0.02 * Math.sin(z * 31)); P.z = z - over * over * 1.6
-    P.y = 0.0055 + 0.0055 * fbm(x * 11 + 3, z * 11, 0.7, 2) + 0.004 * Math.sin(x * 38 + z * 9) * sstep(0.1, 0.3, z) - over * over * 9 - over * 0.25 - 0.004 * Math.max(0, 1 - edge)
+    const over = Math.max(0, z - 0.43), edge = Math.min(u, 1 - u, v) * 12
+    P.x = x * (1 + 0.02 * Math.sin(z * 31)); P.z = z - over * 0.45
+    P.y = cushionY(z) + 0.006 + 0.005 * fbm(x * 11 + 3, z * 11, 0.7, 2) + 0.0035 * Math.sin(x * 38 + z * 9) * sstep(0.1, 0.3, z) - over * 0.5 - 0.004 * Math.max(0, 1 - edge)
     // broad stripes and a thin rust line, woven in
     const sx = ((x + 0.2) / 0.096) % 1, st = sstep(0.0, 0.06, sx) * sstep(0.42, 0.36, sx), ln = sstep(0.68, 0.7, sx) * sstep(0.76, 0.74, sx)
     tint(P, c1, st * 0.8); tint(P, c2, ln * 0.85)

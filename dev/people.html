@@ -2,13 +2,15 @@
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#111}#i{position:fixed;left:8px;top:6px;color:#fff;font:12px monospace;text-shadow:0 0 3px #000;pointer-events:none;white-space:pre}</style>
 <div id="i"></div>
 <script type="module">
-// Dev page of the family and the bar things. A mock bay in a coach-like frame with the floor at y = 0: the window wall
-// at x = +1.30, window seats at x = 1.04, aisle seats at x = 0.57, row A at z = -0.31 facing +Z, row B at z = +1.51
-// facing -Z, the table between them (x 0.40 .. 1.27, z 0.35 .. 0.85, top 0.716), a counter for the bar things at z = -3.
-// Seat anchor = seat frame (0, 0.445, 0.07) (seat frame: origin on the floor at the foot of the backrest).
+// Dev page of the family and the bar things. A mock of the first-class facing bay of src/train/coaches/layout.js, in a
+// coach-like frame with the floor at y = 0: the window wall at x = +1.30, window seats at x = 0.95, aisle seats at
+// x = 0.39, row A at z = -0.5 facing +Z, row B at z = +1.7 facing -Z (2.2 m apart), the table between them (x 0.12 ..
+// 1.27, z 0.35 .. 0.85, top 0.716), a counter for the bar things at z = -3. Seats: the coaches' profile, 1.07 x deep.
+// Seat anchor = seat frame (0, 0.445, 0.075) (SEATREF; seat frame: origin on the floor at the foot of the backrest).
 // URL params:
 //   cam=x,y,z  look=x,y,z  fov=62   view=aisle|seat|mum|boy|cats|bar|hand (presets)
 //   give=wine,ice   carry=wine,ice   stroke=black,tabby   t=<seconds to advance>   near=0 (the player is not in the coach)
+//   sheet=mumF;boyF;tabby;pov (several named views or x,y,z|x,y,z|fov in one picture)   player=x,y,z|x,y,z (where the player stands and looks)
 //   clay=1 (plain grey)   sun=0   day=0..1   lit=0|1   speed=km/h   mirror=1 (the bay on the other side)   ao=0   hud
 import '/src/render/canvas2d.js'
 import * as THREE from 'three'
@@ -24,17 +26,26 @@ import { figureMaterial, dress, LIGHT } from '/src/train/people/materials.js'
 const q = new URLSearchParams(location.search)
 const num = (k, d) => q.has(k) ? +q.get(k) : d, vec = (k, d) => (q.get(k) || d).split(',').map(Number), list = k => (q.get(k) || '').split(',').filter(Boolean)
 const VIEWS = {
-  aisle: ['-0.15,1.62,0.6', '1.0,1.0,0.6'], seat: ['1.04,1.18,1.36', '1.04,1.12,-0.2'], seatB: ['1.04,1.18,-0.16', '1.04,0.98,1.4'],
-  mum: ['0.35,1.25,0.75', '1.04,1.16,0.1'], boy: ['0.35,1.1,0.55', '1.04,0.95,1.2'], cats: ['-0.1,1.3,0.6', '0.57,0.6,0.6'],
-  bar: ['-0.5,1.5,-2.4', '0.2,1.1,-3.0'], top: ['0.8,3.2,0.6', '0.8,0.5,0.61'], side: ['-2.2,1.0,0.6', '0.8,0.9,0.6'],
+  aisle: ['-0.25,1.62,0.6', '0.9,1.0,0.6'], seat: ['0.95,1.18,1.5', '0.95,1.12,-0.2'], seatB: ['0.95,1.18,-0.3', '0.95,0.98,1.45'],
+  mum: ['0.26,1.25,0.71', '0.95,1.16,0.06'], boy: ['0.26,1.1,0.74', '0.95,0.95,1.39'], cats: ['-0.3,1.3,0.6', '0.39,0.6,0.6'],
+  bar: ['-0.42,1.62,-3.0', '0.37,1.12,-3.0'], top: ['0.7,3.4,0.6', '0.7,0.5,0.61'], side: ['-2.4,1.0,0.6', '0.7,0.9,0.6'],
+  mumF: ['0.95,1.18,0.91', '0.95,1.165,0.06', 26], mumQ: ['0.41,1.25,0.81', '0.95,1.16,0.06', 30], mumS: ['0.21,1.2,0.06', '0.95,1.16,0.06', 30], mumB: ['0.36,1.2,0.71', '0.95,0.95,0.16', 50],
+  boyF: ['0.95,0.98,0.79', '0.95,0.945,1.39', 28], boyQ: ['0.43,1.05,0.69', '0.95,0.94,1.39', 30], boyB: ['0.31,1.05,0.74', '0.95,0.75,1.34', 50], boyS: ['0.21,0.95,1.39', '0.95,0.94,1.39', 30],
+  tabby: ['-0.18,0.95,1.14', '0.39,0.62,1.49', 30], tabbyF: ['0.57,0.75,0.94', '0.39,0.66,1.49', 30], tabbyB: ['0.07,1.25,1.94', '0.39,0.6,1.49', 30], tabbyT: ['0.32,1.5,1.39', '0.39,0.6,1.49', 30],
+  black: ['-0.18,0.95,0.06', '0.39,0.55,-0.27', 30], blackF: ['-0.13,0.72,0.23', '0.39,0.58,-0.24', 26], blackT: ['0.27,1.4,-0.09', '0.39,0.5,-0.27', 34],
+  barC: ['-0.25,1.45,-2.85', '0.37,1.15,-3.0', 40], wineC: ['-0.1,1.3,-2.55', '0.37,1.17,-2.7', 30], iceC: ['-0.1,1.35,-3.15', '0.37,1.12,-3.3', 34],
+  hands: ['0.46,1.05,0.75', '0.93,0.75,0.42', 30], handsB: ['1.2,1.0,0.2', '0.88,0.76,0.42', 30], handsT: ['0.85,1.3,0.3', '0.85,0.74,0.42', 30], table: ['0.95,1.25,1.25', '0.95,0.72,0.62', 40], pov: null,
 }
 const view = VIEWS[q.get('view') || 'aisle']
 const r = new THREE.WebGLRenderer({ antialias: true }); r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement)
 r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.6; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap
-const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 62), innerWidth / innerHeight, 0.06, 500)
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', view[2] ?? 62), innerWidth / innerHeight, 0.06, 500)
 cam.position.set(...vec('cam', view[0])); const look = new THREE.Vector3(...vec('look', view[1]))
 const ctl = new OrbitControls(cam, r.domElement); ctl.target.copy(look); ctl.update()
 s.add(cam)
+// the player: where the family thinks the camera is (default: the view itself)
+const playerCam = q.has('player') ? new THREE.PerspectiveCamera(62, 16 / 9, 0.06, 500) : cam
+if (playerCam !== cam) { const p = (q.get('player') || '').split('|'); playerCam.position.set(...p[0].split(',').map(Number)); playerCam.lookAt(...(p[1] || '1.0,1.0,0.6').split(',').map(Number)); s.add(playerCam); playerCam.updateMatrixWorld() }
 
 const day = num('day', 1), lit = num('lit', 1), mirror = num('mirror', 0) ? -1 : 1
 const sky = new Sky(); sky.scale.setScalar(400)
@@ -68,20 +79,22 @@ const ext = (pts, w, col, rough) => {
   const m = new THREE.Mesh(dress(g, lin(col), rough), mockMat); m.castShadow = m.receiveShadow = true; return m
 }
 const anchors = {}
+const SC = 1.07, deep = pts => pts.map(p => [p[0] * SC, p[1]])
 function seat(x, z, f, name) {
   const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = f > 0 ? 0 : Math.PI; room.add(g)
-  g.add(ext(CUSH, 0.395, 0x27322f, 0.95), ext(BACK, 0.385, 0x27322f, 0.95))
-  box(0.23, 0.2, 0.012, 0, 1.09, 0.03, 0xc9c7b8, 0.9, g).rotation.x = -0.13
-  for (const sx of [1, -1]) box(0.042, 0.05, 0.34, sx * 0.205, 0.645, 0.245, 0x151617, 0.55, g)
+  g.add(ext(deep(CUSH), 0.47, 0x141516, 0.9), ext(deep(BACK), 0.46, 0x141516, 0.9))
+  box(0.3, 0.2, 0.012, 0, 1.09, 0.035, 0xb81d1a, 0.8, g).rotation.x = -0.13               // the red headrest cover
+  for (const sx of [1, -1]) box(0.042, 0.05, 0.36, sx * 0.25, 0.645, 0.26, 0x1a1b1d, 0.55, g)
   box(0.07, 0.25, 0.26, 0, 0.125, 0.22, 0x8f9498, 0.45, g)
-  const a = new THREE.Group(); a.position.set(0, 0.445, 0.07); g.add(a); anchors[name] = a
+  const a = new THREE.Group(); a.position.set(0, num('anchorY', 0.445), 0.07 * SC); g.add(a); anchors[name] = a
 }
-seat(1.04, -0.31, 1, 'mum'); seat(0.57, -0.31, 1, 'catBlack'); seat(1.04, 1.51, -1, 'boy'); seat(0.57, 1.51, -1, 'catTabby')
-box(0.87, 0.032, 0.5, 0.835, 0.70, 0.6, 0xb9b4a6, 0.5)                                    // table
-box(0.056, 0.68, 0.056, 0.52, 0.34, 0.6, 0x9a9da0, 0.4)
+seat(0.95, -0.5, 1, 'mum'); seat(0.39, -0.5, 1, 'catBlack'); seat(0.95, 1.7, -1, 'boy'); seat(0.39, 1.7, -1, 'catTabby')
+box(1.15, 0.032, 0.5, 0.695, 0.70, 0.6, 0xb9b4a6, 0.5)                                    // table
+box(0.056, 0.68, 0.056, 0.3, 0.34, 0.6, 0x9a9da0, 0.4)
+{ const a = new THREE.Object3D(); a.name = 'familyTable'; a.position.set(0.695, 0.716, 0.6); a.rotation.y = Math.PI / 2; room.add(a) }
 box(4.2, 0.02, 9, -0.75, -0.01, -0.5, 0x4a4d52, 0.7)                                      // floor
 box(0.06, 0.85, 9, 1.33, 0.425, -0.5, 0xc8c8c2, 0.6); box(0.06, 0.6, 9, 1.33, 2.05, -0.5, 0xc8c8c2, 0.6)   // wall under and over the windows
-for (const z of [-4.9, -1.35, 2.55, 3.9]) box(0.06, 0.9, z < -4 || z > 3 ? 0.4 : 0.5, 1.33, 1.3, z, 0xc8c8c2, 0.6)
+for (const z of [-4.9, -1.55, 2.75, 3.9]) box(0.06, 0.9, z < -4 || z > 3 ? 0.4 : 0.5, 1.33, 1.3, z, 0xc8c8c2, 0.6)
 box(0.10, 0.02, 9, 1.27, 0.86, -0.5, 0xb9b9b3, 0.5)                                       // the ledge under the window
 box(4.2, 0.05, 9, -0.75, 2.36, -0.5, 0xd8d8d2, 0.7)                                       // ceiling
 box(0.06, 2.35, 9, -2.85, 1.17, -0.5, 0xc8c8c2, 0.6)
@@ -96,7 +109,7 @@ for (const [n, z] of [['barWine', -2.7], ['barIceCream', -3.3]]) { const a = new
 const people = await createPeople()
 for (const k in anchors) if (people[k]) anchors[k].add(people[k])
 people.onEvent = (type, data) => { (window.__events ||= []).push([type, data]) }
-window.__people = people
+window.__people = people; window.__dev = { r, s, cam }
 
 if (num('clay', 0)) {
   const clay = new THREE.MeshStandardMaterial({ color: 0xb9b2a8, roughness: 0.85, side: THREE.DoubleSide })
@@ -121,17 +134,34 @@ comp.addPass(new OutputPass())
 addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); comp.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix() })
 
 const state = { t: 0, speedKmh: num('speed', 0), auxConverterOn: !!lit, rake: { coupled: 'east', speed: num('speed', 0) / 3.6 } }
-const ctx = { camera: cam, daylight: day, inCoach: num('near', 1) ? 0 : -1 }
-// fast-forward
+const ctx = { camera: playerCam, daylight: day, inCoach: num('near', 1) ? 0 : -1 }
+// fast-forward (op=family:wine,family:mum : operate these first)
+for (const id of list('op')) people.operate(id, 1)
 { let t = num('t', 0); cam.updateMatrixWorld(); s.updateMatrixWorld(true); while (t > 0) { const dt = Math.min(1 / 30, t); state.t += dt; people.update(state, dt, ctx); t -= dt } }
 
+// a contact sheet: several views in one picture (sheet=mumF;boyF;tabby or x,y,z|x,y,z|fov), drawn without the post chain
+const sheet = q.get('sheet') ? q.get('sheet').split(';').map(v => v === 'pov' ? 'pov' : VIEWS[v] ? VIEWS[v] : v.split('|')) : null
+const cam2 = new THREE.PerspectiveCamera(40, 1, 0.06, 500)
+function drawSheet() {
+  const cols = num('cols', Math.ceil(Math.sqrt(sheet.length))), rows = Math.ceil(sheet.length / cols), w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows)
+  r.setScissorTest(true)
+  sheet.forEach((v, i) => {
+    const x = (i % cols) * w, y = innerHeight - (Math.floor(i / cols) + 1) * h
+    r.setViewport(x, y, w, h); r.setScissor(x, y, w, h)
+    let c = cam2
+    if (v === 'pov') { c = playerCam; c.aspect = w / h; c.updateProjectionMatrix() }
+    else { cam2.position.set(...v[0].split(',').map(Number)); cam2.lookAt(...v[1].split(',').map(Number)); cam2.fov = +(v[2] || 50); cam2.aspect = w / h; cam2.updateProjectionMatrix(); cam2.updateMatrixWorld() }
+    r.render(s, c)
+  })
+  r.setScissorTest(false)
+}
 let n = 0, last = performance.now(), t0 = last
 const mine = o => { for (let p = o; p; p = p.parent) for (const k of ['mum', 'boy', 'catBlack', 'catTabby', 'barWine', 'barIceCream']) if (p === people[k]) return true; return o.userData.people === true }
 function loop() {
   const now = performance.now(), dt = num('freeze', 0) ? 0 : Math.min(0.05, (now - last) / 1000); last = now; state.t += dt
   ctl.update(); cam.updateMatrixWorld()
   people.update(state, dt, ctx)
-  comp.render()
+  if (sheet) drawSheet(); else comp.render()
   if (++n === 12) {
     let meshes = 0, tris = 0, tex = new Set()
     s.traverse(o => { if (o.isMesh && mine(o)) { let v = true; for (let p = o; p; p = p.parent) if (!p.visible) v = false; if (!v || !o.material.visible) return; meshes++; const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; for (const k of ['map', 'bumpMap', 'normalMap', 'alphaMap']) if (o.material[k]) tex.add(o.material[k]) } })

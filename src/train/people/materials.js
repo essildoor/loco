@@ -90,10 +90,10 @@ export function figureMaterial(kind = 'figure', opt = {}) {
         : /* glsl */`
           totalEmissiveRadiance += diffuseColor.rgb * L * ( 1.0 - metalnessFactor )${alpha ? '' : ' + diffuseColor.rgb * vMat.w'};
           ${alpha ? `float gfr = pow( 1.0 - abs( dot( normal, normalize( vViewPosition ) ) ), 2.2 );
-          diffuseColor.a = mix( diffuseColor.a, min( 1.0, diffuseColor.a * 3.0 + 0.3 ), gfr * step( diffuseColor.a, 0.95 ) );
-          totalEmissiveRadiance += gfr * L * 0.5 * step( diffuseColor.a, 0.95 );` : ''}`}
+          diffuseColor.a = mix( diffuseColor.a, min( 1.0, diffuseColor.a * 2.5 + 0.2 ), gfr * step( diffuseColor.a, 0.95 ) );
+          totalEmissiveRadiance += gfr * L * 0.22 * step( diffuseColor.a, 0.95 );` : ''}`}
         }`)
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= ' + (kind === 'prop' ? 'mix(uAmb, 0.7, metalnessFactor)' : 'uAmb') + ';')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= ' + (kind === 'prop' ? 'mix(uAmb, 0.42, metalnessFactor)' : 'uAmb') + ';')
     if (alpha) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vMat.w; ')
   }
   m.customProgramCacheKey = () => 'people-' + kind + (alpha ? '-a' : '')
@@ -182,6 +182,7 @@ export function personAtlas(spec) {
     g.putImageData(img, x0, y0)
   }
   if (spec.print) spec.print(g, 264, 120, 240, 128)
+  if (spec.paintExtra) spec.paintExtra(g, 0, 384, 256, 128)
   return canvasTexture(c)
 }
 

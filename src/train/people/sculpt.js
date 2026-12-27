@@ -9,6 +9,9 @@ export const lerp = (a, b, t) => a + (b - a) * t
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
 export const gauss = (d2, r) => Math.exp(-d2 / (r * r))
+/** the seat cushion under a SEAT-ANCHOR (y of its top at z in front of the backrest; src/train/coaches/seat.js CUSH with the
+ * anchor at SEATREF): 1 cm under the anchor at the back, 1 cm over it near the front, then it rolls off */
+export const cushionY = z => -0.01 + 0.02 * sstep(0.0, 0.36, z) - 0.07 * sstep(0.40, 0.48, z)
 export const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
 const h3 = (x, y, z) => { let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296 }

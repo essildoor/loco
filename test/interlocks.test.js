@@ -241,7 +241,7 @@ test('overspeed: a warning above the limit + 10 km/h', () => {
   const s = sim.state
   const rec = recorder(sim)
   sim.set('throttle', 0.5, 1)
-  assert.equal(s.speedLimit, 25)
+  assert.equal(s.speedLimit, 20)
   runUntil(sim, () => s.speedKmh > 36, 60)
   const m = rec.first('message', (p) => p.code === 'OVERSPEED')
   assert.ok(m)

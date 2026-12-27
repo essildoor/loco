@@ -120,7 +120,7 @@ export const TURNOUT = { toeS: JUNCTION_S + 12, heelS: JUNCTION_S - 47, radius: 
 
 /** Line speed limits, km/h, as [fromS, toS, limit] per edge. Boards stand at each change. */
 export const SPEED_LIMITS = {
-  spur: [[0, 150, 25], [150, SPUR_LENGTH, 40]],
+  spur: [[0, 150, 20], [150, SPUR_LENGTH, 40]],
   main: [[0, JUNCTION_S + 60, 40], [JUNCTION_S + 60, MAIN_LENGTH - 700, 120], [MAIN_LENGTH - 700, MAIN_LENGTH - 300, 60], [MAIN_LENGTH - 300, MAIN_LENGTH, 30]],
 }
 // The tight curve gets its own restriction.

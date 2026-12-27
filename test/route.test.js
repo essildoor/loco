@@ -27,7 +27,7 @@ test('starts on the spur at the depot, cab 1 facing east', () => {
   const s = sim.state
   assert.deepEqual(s.pos, PLACES.locoStart)
   assert.equal(s.points, 'main')
-  assert.equal(s.speedLimit, 25)
+  assert.equal(s.speedLimit, 20)
   assert.equal(s.pointsLocked, false)
   assert.equal(s.speed, 0)
 })

@@ -23,7 +23,7 @@ for (;;) {
 let code = 0, b
 try {
   const [w, h] = size.split('x').map(Number)
-  b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--autoplay-policy=no-user-gesture-required', '--mute-audio'] })
+  b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...(process.env.SHOT_ARGS ? process.env.SHOT_ARGS.split(' ') : [])] })
   const p = await b.newPage({ viewport: { width: w, height: h } })
   p.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log(m.type().toUpperCase(), m.text().slice(0, 400)) })
   p.on('pageerror', e => { console.log('PAGEERROR', e.message.slice(0, 600)); code = 1 })

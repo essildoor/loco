@@ -1,5 +1,6 @@
 // Loco: the main program. Assembles the world, the locomotive, the player and the on-screen layer, and runs the frame.
 // Every module is optional at load (a stand-in is used and a warning printed), so the page always comes up.
+import './render/canvas2d.js'
 import * as THREE from 'three'
 import { poseAt, advance, PLACES, RAKE, BRIDGES, CROSSINGS, MAIN_LENGTH, tunnelDepth, nearestTrack, trackPose } from './sim/track.js'
 import { createPost } from './render/post.js'
@@ -41,8 +42,8 @@ canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault()
   console.warn(`[loco] graphics context lost at stage "${bootStage}"`)
   window.__contextLost = bootStage
-  const k = 'loco.ctxlost', now = Date.now(), seen = (JSON.parse(sessionStorage.getItem(k) || '[]')).filter(t => now - t < 60000)
-  if (seen.length < 2 && !Q.has('noreload')) { sessionStorage.setItem(k, JSON.stringify([...seen, now])); bootEl.style.display = 'flex'; bootEl.style.opacity = 1; bootMsg.textContent = 'graphics restarted: loading again'; setTimeout(() => location.reload(), 800) }
+  // three.js restores itself when the browser hands the context back; reloading here made Chrome block the page
+  bootMsg.textContent = 'graphics restarted'
 })
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.07, 60000)

@@ -185,6 +185,9 @@ export function buildTrim(type, ends) {
         g.quadTo([xAt(a) - 0.004, a, z], [xAt(b) - 0.004, b, z], [xAt(b) - 0.13, b, z], [xAt(a) - 0.13, a, z], [0, 0, n], dark, 0.6, 0.2)
       }
       g.quadTo([xAt(3.1) - 0.004, 3.1, Dr.z0], [xAt(3.1) - 0.004, 3.1, Dr.z1], [xAt(3.1) - 0.13, 3.1, Dr.z1], [xAt(3.1) - 0.13, 3.1, Dr.z0], [0, -1, 0], dark, 0.6, 0.2)
+      // the dark frame the leaf closes into
+      const fr = { c: 0x17181a, r: 0.75, m: 0 }
+      rectSkin(g, Dr.z0 - 0.032, Dr.z0, 0.63, 3.10, fr, 0.0015); rectSkin(g, Dr.z1, Dr.z1 + 0.032, 0.63, 3.10, fr, 0.0015); rectSkin(g, Dr.z0 - 0.032, Dr.z1 + 0.032, 3.10, 3.132, fr, 0.0015)
       bx(g, 0.022, 0.04, 1.50, xAt(3.125) + 0.008, 3.125, 12.16, K.endGrey, 0.6, 0.3)
       bx(g, 0.24, 0.10, 0.94, 1.17, 0.36, 12.04, 0x1d1e20, 0.7, 0.3)
       bx(g, 0.05, 0.012, 0.94, 1.30, 0.416, 12.04, K.yellow, 0.6, 0)

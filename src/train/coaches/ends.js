@@ -18,13 +18,16 @@ export function endInner(g, collar) {
   // short coupler (half of it)
   g.cyl(0.07, 0.24, 'z', 0, 1.02, B + 0.10, K.steelDark, 0.5, 0.8, 12); g.cyl(0.11, 0.07, 'z', 0, 1.02, D.HB - 0.035, 0x2b2c2e, 0.5, 0.8, 14)
   if (collar) {
-    const zc = B + 0.235, look = { c: K.endGrey, r: 0.72, m: 0.1 }
-    const pts = [...SIDE_Y.map(y => ({ x: xAt(y) - 0.016, y })), ...[0.12, 0.25, 0.38, 0.5, 0.75, 1.1, CANT_L].map(s => { const p = cantAt(s); return { x: Math.max(0, p.x - p.nx * 0.016), y: p.y - p.ny * 0.016 } })]
-    for (const sx of [1, -1]) { g.push(sx > 0 ? ID : MIRX); skin(g, pts, null, [B, zc], () => look); g.pop() }
+    // the outer bellows: folds standing upright all round the section, just inside the body skin
+    const zc = B + 0.235, col = 0x101112, ins = 0.03, nf = 5, fw = (zc - B) / nf
+    const pts = [...SIDE_Y.map(y => ({ x: xAt(y) - ins, y, nx: 1, ny: 0 })), ...[0.12, 0.25, 0.38, 0.5, 0.75, 1.1, CANT_L].map(s => { const p = cantAt(s); return { x: Math.max(0, p.x - p.nx * ins), y: p.y - p.ny * ins, nx: p.nx, ny: p.ny } })]
+    const st = [[B, 0]]
+    for (let k = 0; k < nf; k++) st.push([B + (k + 0.5) * fw, 0.024], [B + (k + 1) * fw, 0])
+    for (const sx of [1, -1]) gridSurface(g, st.map(([z, off]) => pts.map(q => [sx * (q.x + q.nx * off), q.y + q.ny * off, z])), [sx, 0, 0], col, 0.9, 0)
     const ring = [...pts.map(p => [p.x, p.y, zc]), ...pts.slice(0, -1).reverse().map(p => [-p.x, p.y, zc])]
     for (let k = 0; k < ring.length - 1; k++) g.quadTo([0, 2.4, zc], ring[k], ring[k + 1], ring[k + 1], [0, 0, 1], 0x17181a, 0.8, 0.1)
     g.quadTo([-pts[0].x, 0.88, zc], [pts[0].x, 0.88, zc], [0, 2.4, zc], [0, 2.4, zc], [0, 0, 1], 0x17181a, 0.8, 0.1)
-    g.quadTo([-pts[0].x, 0.88, B], [pts[0].x, 0.88, B], [pts[0].x, 0.88, zc], [-pts[0].x, 0.88, zc], [0, -1, 0], K.endGrey, 0.72, 0.1)
+    g.quadTo([-pts[0].x, 0.88, B], [pts[0].x, 0.88, B], [pts[0].x, 0.88, zc], [-pts[0].x, 0.88, zc], [0, -1, 0], col, 0.9, 0)
     for (const s of [1, -1]) {
       for (const y of [2.72, 2.10]) bx(g, 0.10, 0.16, 0.05, s * 1.29, y, zc + 0.02, 0x121314, 0.6, 0.3)
       bx(g, 0.05, 0.42, 0.05, s * 1.345, 0.93 + 0.25, B + 0.12, K.stainless, 0.35, 1)

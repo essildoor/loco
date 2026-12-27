@@ -104,7 +104,7 @@ function loop() {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; state.t += dt
   if (loco) { state.wheelAngle += state.rake.speed / 0.625 * dt; loco.update(state, dt, { wireHeight: 5.5 }) }
   cam.updateMatrixWorld()
-  rake.update(state, dt, { camera: cam, daylight: 1 })
+  rake.update(state, dt, { camera: cam, daylight: night ? 0 : dusk ? 0.2 : 1 })
   ctl.update(); comp.render()
   if (++n === 20) {
     // draw calls and triangles of the rake alone: one plain render without shadows, everything else hidden

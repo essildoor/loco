@@ -148,11 +148,14 @@ export async function createCoaches() {
     // train line fed: interior lighting and displays come up over half a second
     const fed = coupled && state?.auxConverterOn ? 1 : 0
     lit = first ? fed : lit + Math.min(Math.max(fed - lit, -dt * 2), dt * 2)
-    uLit.value = lit
+    // the lamps are constant; by day the eye (the fixed exposure) is set for sunlight, so they count for little
+    const day = Math.min(1, Math.max(0, ctx?.daylight ?? 1)), lampK = 1 - 0.75 * day
+    uLit.value = lit * lampK
     levels[0] = pl > 0.004 ? 1.3 : 0; levels[1] = pr > 0.004 ? 1.3 : 0
     levels[2] = coupled === 'west' ? 1.1 : 0; levels[3] = coupled === 'east' ? 1.1 : 0
     levels[4] = lit * 2.2
-    levels[5] = lit * 0.16 * (1 - smooth(0, 0.12, pl)); levels[6] = lit * 0.16 * (1 - smooth(0, 0.12, pr))
+    const dw = lit * 0.16 * (1 - 0.9 * day)
+    levels[5] = dw * (1 - smooth(0, 0.12, pl)); levels[6] = dw * (1 - smooth(0, 0.12, pr))
     for (let k = 0; k < outer.length; k++) {
       const o = outer[k], here = coupled === o.which, tail = coupled && !here
       o.cp[0].visible = o.pp[0].visible = !here; o.cp[1].visible = o.pp[1].visible = here

@@ -16,22 +16,37 @@ export function uicNumber(d) {
   return `${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 6)}-${d.slice(6, 8)} ${d.slice(8, 11)}-${(10 - sum % 10) % 10}`
 }
 
-/** the word "railjet" as heavy slanted strokes; X = x-height in px. -> { cv, base (y of the baseline) } */
-function wordMask(X) {
+// the operator's squared slanted lettering as strokes: [advance, ...polylines]; x in units of `wide` x-heights, y in x-heights
+const DOT = [[0.1, 1.2], [0.1, 1.4]]
+const GLYPH = {
+  r: [0.66, [[0.1, 0], [0.1, 0.9], [0.52, 0.9]]],
+  a: [0.90, [[0.08, 0.9], [0.65, 0.9], [0.65, 0]], [[0.65, 0.5], [0.1, 0.5], [0.1, 0.1], [0.65, 0.1]]],
+  i: [0.30, [[0.1, 0], [0.1, 1]], DOT], l: [0.30, [[0.1, 0], [0.1, 1.4]]], j: [0.30, [[0.1, 1], [0.1, -0.3], [-0.14, -0.3]], DOT],
+  e: [0.90, [[0.67, 0.1], [0.1, 0.1], [0.1, 0.9], [0.65, 0.9], [0.65, 0.5], [0.1, 0.5]]],
+  t: [0.62, [[0.1, 1.4], [0.1, 0.1], [0.46, 0.1]], [[0.1, 0.9], [0.48, 0.9]]],
+  c: [0.82, [[0.6, 0.9], [0.1, 0.9], [0.1, 0.1], [0.6, 0.1]]],
+  o: [0.90, [[0.1, 0.5], [0.1, 0.9], [0.65, 0.9], [0.65, 0.1], [0.1, 0.1], [0.1, 0.5]]],
+  n: [0.90, [[0.1, 0], [0.1, 0.9], [0.65, 0.9], [0.65, 0]]],
+  m: [1.32, [[0.1, 0], [0.1, 0.9], [1.07, 0.9], [1.07, 0]], [[0.585, 0.9], [0.585, 0]]],
+  y: [0.90, [[0.1, 1], [0.1, 0.1], [0.65, 0.1]], [[0.65, 1], [0.65, -0.3], [0.16, -0.3]]],
+  f: [0.60, [[0.1, 0], [0.1, 1.3], [0.5, 1.3]], [[0.1, 0.9], [0.46, 0.9]]],
+  s: [0.86, [[0.62, 0.9], [0.1, 0.9], [0.1, 0.5], [0.62, 0.5], [0.62, 0.1], [0.08, 0.1]]],
+  b: [0.90, [[0.1, 1.4], [0.1, 0.1], [0.65, 0.1], [0.65, 0.9], [0.1, 0.9]]],
+}
+/** a word in that lettering; X = x-height in px, wide = how far the letters are stretched. -> { cv, base (y of the baseline) } */
+function wordMask(X, word = 'railjet', wide = 2, col = W) {
   const cv = document.createElement('canvas'), c = cv.getContext('2d'), sk = 0.2
-  cv.width = Math.ceil(8.6 * X); cv.height = Math.ceil(2.1 * X)
+  let adv = 0; for (const ch of word) adv += GLYPH[ch][0]
+  cv.width = Math.ceil((adv * wide + 0.9) * X); cv.height = Math.ceil(2.1 * X)
   const base = 1.55 * X
-  c.setTransform(2 * X, 0, sk * X, -X, 0.3 * X, base)
-  c.lineWidth = 0.2; c.lineJoin = 'round'; c.lineCap = 'butt'; c.strokeStyle = W
-  const dot = [[0.1, 1.2], [0.1, 1.4]]
-  const letters = [
-    [0, [[0.1, 0], [0.1, 0.9], [0.52, 0.9]]],
-    [0.66, [[0.08, 0.9], [0.65, 0.9], [0.65, 0]], [[0.65, 0.5], [0.1, 0.5], [0.1, 0.1], [0.65, 0.1]]],
-    [1.56, [[0.1, 0], [0.1, 1]], dot], [1.86, [[0.1, 0], [0.1, 1.4]]], [2.16, [[0.1, 1], [0.1, -0.3], [-0.14, -0.3]], dot],
-    [2.46, [[0.67, 0.1], [0.1, 0.1], [0.1, 0.9], [0.65, 0.9], [0.65, 0.5], [0.1, 0.5]]],
-    [3.36, [[0.1, 1.4], [0.1, 0.1], [0.46, 0.1]], [[0.1, 0.9], [0.48, 0.9]]],
-  ]
-  for (const [x, ...paths] of letters) for (const p of paths) { c.beginPath(); p.forEach((q, k) => k ? c.lineTo(x + q[0], q[1]) : c.moveTo(x + q[0], q[1])); c.stroke() }
+  c.setTransform(wide * X, 0, sk * X, -X, 0.3 * X, base)
+  c.lineWidth = 0.2; c.lineJoin = 'round'; c.lineCap = 'butt'; c.strokeStyle = col
+  let x = 0
+  for (const ch of word) {
+    const [a, ...paths] = GLYPH[ch]
+    for (const p of paths) { c.beginPath(); p.forEach((q, k) => k ? c.lineTo(x + q[0], q[1]) : c.moveTo(x + q[0], q[1])); c.stroke() }
+    x += a
+  }
   return { cv, base }
 }
 
@@ -52,9 +67,9 @@ export function makeAtlas(specs, route) {
     text('ÖBB', 6, 88, 80, RED, 'left', '900'); const x = 6 + c.measureText('ÖBB').width + 14, m = wordMask(41)
     c.drawImage(m.cv, x, 88 - m.base)
   })
-  item('economy', 0, 560, 440, 120, () => text('economy', 6, 88, 96, RED, 'left', 'italic 900', RJ))
-  item('first', 450, 560, 300, 120, () => text('first', 6, 88, 96, RED, 'left', 'italic 900', RJ))
-  item('bistro', 760, 560, 330, 120, () => text('bistro', 6, 88, 96, RED, 'left', 'italic 900', RJ))
+  // class words: the same lettering, less stretched; the item is the word's own box (105 px = 2.1 x-heights)
+  let wx = 0
+  for (const w of ['economy', 'first', 'bistro']) { const m = wordMask(50, w, 1.5, RED); item(w, wx, 560, m.cv.width, m.cv.height, () => c.drawImage(m.cv, 0, 0)); wx += m.cv.width + 12 }
   specs.forEach((sp, k) => item('uic' + k, 0, 690 + k * 62, 1000, 58, () => text(`A-ÖBB ${uicNumber(sp.serial)}   ${TYPES[sp.type].code}`, 4, 44, 44, W, 'left', '500')))
   item('tech', 0, 1010, 2000, 100, (w, h) => {
     c.strokeStyle = W; c.lineWidth = 3
@@ -122,19 +137,20 @@ export function buildDecals(atlas, spec) {
     }
     return w
   }
-  const wordH = 0.28, wordW = wordH * atlas.items[T.word].w / atlas.items[T.word].h
+  // class word: x-height 0.13 m, baseline 1.51 m; it starts (or ends) under the outer edge of the end window
+  const wordH = 0.273, wordY = 1.575, wordW = wordH * atlas.items[T.word].w / atlas.items[T.word].h
+  const zEnd = { 1: T.wz, [-1]: T.wz - (T.n - 1) * D.WIN.pitch - D.WIN.w }
   for (const sx of [1, -1]) {
     put('obb', sx, (D.DISP.z0 + D.DISP.z1) / 2 - sx * 0.1, 3.03, 0.17)
     put('logo', sx, 4.5, 1.459, 1.156)
     put('uic' + spec.index, sx, 4.5 - sx * 0.95, 0.945, 0.082)
     put('tech', sx, 4.5 - sx * 2.75, 0.945, 0.10)
     for (const ez of [1, -1]) {
-      // the class word starts near the door and runs towards the middle of the coach
-      put(T.word, sx, ez * (10.47 - wordW / 2), 1.545, wordH)
+      put(T.word, sx, zEnd[ez] - ez * (wordW / 2 - 0.055), wordY, wordH)
       put('hv', sx, ez * 12.755, 1.10, 0.10)
       for (const z of [9.08, 7.95]) put('lift', sx, ez * z, 0.915, 0.035)
     }
-    if (spec.type === 'AR') { put('bistro', sx, -6.2, 1.545, wordH); put('wheel', sx, -10.97, 1.50, 0.20) }
+    if (spec.type === 'AR') { put('bistro', sx, -6.2, wordY, wordH); put('wheel', sx, -10.97, 1.50, 0.20) }
     if (spec.picto) put(spec.picto, sx, -10.4, 1.50, 0.20)
   }
   return g

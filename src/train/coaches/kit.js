@@ -186,7 +186,7 @@ export const bx = (g, sx, sy, sz, x, y, z, col, rough = 0.6, metal = 0, o) => g.
  */
 export function makeInterior() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
-  const u = m.userData.u = { uLit: { value: 0 }, uAmb: { value: 0.16 } }
+  const u = m.userData.u = { uLit: { value: 0 }, uAmb: { value: 0.2 } }
   m.onBeforeCompile = sh => {
     sh.uniforms.uLit = u.uLit; sh.uniforms.uAmb = u.uAmb
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;\nvarying vec3 vLn;')
@@ -207,12 +207,12 @@ export function makeInterior() {
 }
 /** tinted bonded glazing: like the locomotive's, darker, with the sky reflection held down; one pass */
 export function makeCoachGlass() {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0x060a09, roughness: 0.03, metalness: 0, ior: 1.52, transparent: true, opacity: 0.72, premultipliedAlpha: true, side: THREE.DoubleSide, depthWrite: false })
+  const m = new THREE.MeshPhysicalMaterial({ color: 0x060a09, roughness: 0.03, metalness: 0, ior: 1.52, transparent: true, opacity: 0.74, premultipliedAlpha: true, side: THREE.DoubleSide, depthWrite: false })
   m.forceSinglePass = true
   m.onBeforeCompile = sh => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <premultiplied_alpha_fragment>', '')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.7;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.55;')
       .replace('#include <opaque_fragment>', `float lfres = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0);\ndiffuseColor.a = mix(diffuseColor.a, 0.9, lfres);\n#include <opaque_fragment>`)
   }
   m.customProgramCacheKey = () => 'coach-glass'

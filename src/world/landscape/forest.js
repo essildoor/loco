@@ -49,6 +49,7 @@ const CAP = [60, 600]                        // instances per model per level
 // The coarse level keeps the crown as full as the atlas shows it (a sparser one reads as another tree where the two meet),
 // and the atlas is cut a little harder than the library's 0.39 for the same reason.
 const COARSE = +(DBG.lv ?? 0.12), CUTOFF = +(DBG.cut ?? 0.55)
+const COARSE_LARCH = +(DBG.lvl ?? 0.18)       // (a larch's short shoots thin out faster than leaves do)
 // Every plant takes the sun's shadow map out to SH0 and none of it beyond SH1 (the map ends about there); beyond, the
 // sun reaches the lower part of a crown less, as it does in a stand (FAR_SHADE of the height on the crown's ball).
 const SH0 = +(DBG.sh0 ?? 80), SH1 = +(DBG.sh1 ?? 130)
@@ -91,7 +92,7 @@ float tgScreen(vec2 fc, float seed){ return fract(52.9829189 * fract(dot(floor(f
 float tgSeed(vec2 p){ vec2 q = fract(p * vec2(.1031, .11369)); q += dot(q, q.yx + 19.19); return fract((q.x + q.y) * q.x); }
 `
 
-function patchImpostor(mesh, shared, height, rock) {
+function patchImpostor(mesh, shared, height, rock, through) {
   const m = mesh.material, dm = mesh.customDepthMaterial
   m.uniforms.cutoff.value = CUTOFF
   Object.assign(m.uniforms, shared, { uTreeH: { value: height / REF_H }, uAOH: { value: rock ? -1 : height * 0.5 } })
@@ -121,7 +122,7 @@ vec3 tgTrans = vec3(0.); float tgLeaf = 0., tgShd = 1.;${DISSOLVE}${LIGHT}`)
     .replace(/sh=getShadow(\(directionalShadowMap\[i\][^;]*);/, 'sh=tgFar;if(vTg.z>0.)sh=mix(tgFar,tgShadow$1,vTg.z);tgShd=sh;')
     .replace(/float nl=max\(0\.,dot\(n,direction\)\);\s*light\+=[^;]*;/, `float nl=max(0.,dot(n,direction));
  light+=color*nl;
- tgTrans+=color*(.42*max(0.,-dot(n,direction))+.024*pow(max(0.,-dot(V,direction)),4.));`)
+ tgTrans+=color*${through.toFixed(3)}*(.42*max(0.,-dot(n,direction))+.024*pow(max(0.,-dot(V,direction)),4.));`)
     .replace('s.a=mix(.88,.62,leaves);', 'tgLeaf+=leaves*w;s.a=mix(.88,.62,leaves);')
     .replace('vec3 light=ambientLightColor,spec=vec3(0);', `vec3 tgP=point+ray*(depthSum/coverage);
  n=normalize(mix(n,normalize(rotation*tgP),${BALL.toFixed(3)}*tgLeaf/coverage));
@@ -204,7 +205,7 @@ export async function createForest({ renderer, onProgress }) {
   // ---- models: two mesh levels and an impostor atlas each -- -------------------------------------------------------
   const models = []
   for (const [i, def] of MODELS.entries()) {
-    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [COARSE] })
+    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [def.id === 'larch' ? COARSE_LARCH : COARSE] })
     const height = tree.bounds.max.y
     if (!def.rock) tree.updateWind(0, 0.4)
     const atlas = bakeImpostor(renderer, tree, { system: 'depth', grid: 5, tile: def.kind >= 2 ? 96 : 192, leafMask: !def.rock, backlight: def.rock ? 0 : 0.5, depthMode: 'plane', parallax: 'none' })
@@ -416,7 +417,7 @@ export async function createForest({ renderer, onProgress }) {
     const mesh = createImpostor(md.atlas, { matrices: mats, castShadow: true, receiveShadow: !DBG.impNoShadow, adaptive: !DBG.impFast, fast: !!DBG.impFast })
     mesh.geometry.setAttribute('aCast', new THREE.InstancedBufferAttribute(cast, 1))
     for (let i = 0; i < n; i++) mesh.setColorAt(i, col.fromArray(TINT, b.ids[i] * 3))
-    patchImpostor(mesh, shared, md.height, !!md.def.rock)
+    patchImpostor(mesh, shared, md.height, !!md.def.rock, md.def.rock ? 0 : md.tree.recipe.transmission ?? 1)
     if (md.wind) md.tree.bindImpostorWind(mesh)
     mesh.computeBoundingBox(); mesh.computeBoundingSphere()
     mesh.matrixAutoUpdate = false

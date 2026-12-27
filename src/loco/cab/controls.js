@@ -152,9 +152,10 @@ export function dialPic(cx, key, marks, rMm = 21, sizeMm = 72) {
  */
 export function rotary(cx, frame, o) {
   const f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux', kind = o.kind ?? 'knob'
-  const rr = kind === 'battery' ? 34 : kind === 'key' ? 15 : 20
+  // the scale of a knob stands well clear of it, or the knob hides the far marks from a seated eye
+  const rr = kind === 'battery' ? 34 : kind === 'key' ? 15 : 29, tr = kind === 'knob' ? 20 : rr
   if (o.marks) cx.batch.add('aux/labels', decal(dialPic(cx, o.key, o.marks, rr, rr * 2 + 46), 0, 0), f)
-  if (o.de) twoLine(cx, f, o.de, o.en, 0, -(rr + 19) / 1000 - 0.004, 4.6)
+  if (o.de) twoLine(cx, f, o.de, o.en, 0, -(tr + 19) / 1000 - 0.004, 4.6)
   const g = ctlGroup(cx, tag, f, o.control, kind === 'battery' ? [0.11, 0.11, 0.06] : [0.05, 0.05, 0.045])
   const rot = new THREE.Group(); g.add(rot)
   if (kind === 'battery') {

@@ -17,7 +17,10 @@ npm run dev        # then open http://127.0.0.1:5180 in Chrome
 `npm run build && npm run preview` serves the built version on http://127.0.0.1:5181.
 
 Options in the address: `?q=med` or `?q=low` if it does not run smoothly (default `high`), `?nohints` to start without
-the tutorial hints. The picture is locked to 60 frames a second (`?fps=120` or `?fps=0` for no cap).
+the tutorial hints. The picture is locked to 60 frames a second: a frame is drawn on every refresh of a 60 Hz screen, every second one at
+120 Hz (and at 144 Hz, 72 a second, since 60 does not divide 144 evenly), and the drawing resolution drops a little
+by itself where the scene is too heavy to hold that, and comes back when it can (`?scale=1` fixes it at full
+resolution, `?fps=<n>` sets a plain cap, `?fps=0` none).
 
 ## Play
 

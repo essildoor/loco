@@ -4,6 +4,7 @@ import './render/canvas2d.js'
 import * as THREE from 'three'
 import { poseAt, advance, PLACES, RAKE, BRIDGES, CROSSINGS, MAIN_LENGTH, tunnelDepth, nearestTrack, trackPose } from './sim/track.js'
 import { createPost } from './render/post.js'
+import { createGovernor } from './render/governor.js'
 import { createPlayer } from './view/player.js'
 import { createInteract } from './view/interact.js'
 import { createGuide } from './view/guide.js'
@@ -38,6 +39,14 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 0.6
 
 let bootStage = 'start'
+// The screen's refresh interval, measured while loading: the shortest spacing between animation frames that keeps
+// turning up (loading makes many of them late, never early).
+const refreshProbe = (() => {
+  const d = []; let last = 0, on = true
+  const tick = t => { if (!on) return; if (last && t - last > 3) d.push(t - last); last = t; requestAnimationFrame(tick) }
+  requestAnimationFrame(tick)
+  return { stop() { on = false }, ms() { if (d.length < 20) return 1000 / 60; d.sort((a, b) => a - b); const m = d[Math.floor(d.length * 0.1)]; return m > 3.5 && m < 21 ? m : 1000 / 60 } }
+})()
 canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault()
   console.warn(`[loco] graphics context lost at stage "${bootStage}"`)
@@ -274,7 +283,7 @@ async function start() {
   })
   canvas.addEventListener('click', () => { if (started && !xray.active) player.lock() })
   window.addEventListener('resize', () => {
-    renderer.setSize(innerWidth, innerHeight); post.setSize(innerWidth, innerHeight, pixelRatio)
+    renderer.setSize(innerWidth, innerHeight); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale)
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix()
     if (xray.camera && xray.camera !== camera && xray.camera.isPerspectiveCamera) { xray.camera.aspect = camera.aspect; xray.camera.updateProjectionMatrix() }
     xray.resize?.(innerWidth, innerHeight)
@@ -329,15 +338,26 @@ async function start() {
   let time = 0, frames = 0, fpsT = 0, fps = 0, lastCalls = 0, lastTris = 0, cpuMs = 0
   let daylight = 1
   let procDone = 0
+  // resolution follows the GPU so that the frame rate holds (`?scale=<0.5 ... 1>` fixes it instead)
+  const governor = createGovernor({
+    min: 0.6, max: 1, start: +(localStorage.getItem('loco.scale') || 1),
+    apply: k => { renderer.setPixelRatio(pixelRatio * k); post.setSize(innerWidth, innerHeight, pixelRatio * k); localStorage.setItem('loco.scale', k) },
+  })
+  window.__loco.governor = governor
+  if (governor.scale !== 1) { renderer.setPixelRatio(pixelRatio * governor.scale); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale) }
+  if (Q.has('scale')) { governor.enabled = false; governor.scale = num('scale'); renderer.setPixelRatio(pixelRatio * governor.scale); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale) }
   const sunBase = landscape.sun?.intensity ?? 3, envBase = scene.environmentIntensity ?? 1
   const audioCtx = { inside: null, distance: 0, side: 1, speedOfListener: 0, tunnel: 0, bridge: null, crossing: 0 }
   const bridgeKind = Object.fromEntries(BRIDGES.map(b => [b.id, b.kind]))
   const crossingPts = CROSSINGS.map(c => ({ s: c.s, ...trackPose('main', c.s) }))
   const loopGap = (a, b) => { const d = Math.abs(a - b) % MAIN_LENGTH; return Math.min(d, MAIN_LENGTH - d) }
   const paused = Q.has('pause')
-  // Owner, 2026-12-27: locked to 60 frames a second (a 120 Hz screen would otherwise draw twice as often for nothing
-  // and swing between rates under load). `?fps=<n>` sets another cap, `?fps=0` removes it.
-  const frameMs = num('fps', 60) > 0 ? 1000 / num('fps', 60) : 0
+  // Owner, 2026-12-27: locked to 60 frames a second. A frame is drawn on every n-th refresh of the screen, n chosen so
+  // that the pace is the even one nearest 60 (60 Hz: every refresh; 120 Hz: every second, 60; 144 Hz: every second, 72,
+  // because 60 does not divide 144 and would stutter; 240 Hz: every fourth). `?fps=<n>` sets a plain cap, `?fps=0` none.
+  refreshProbe.stop()
+  const refreshMs = refreshProbe.ms()
+  const frameMs = Q.has('fps') ? (num('fps') > 0 ? 1000 / num('fps') : 0) : refreshMs * Math.max(1, Math.round(1000 / 60 / refreshMs))
   let due = 0
   function frame() {
     requestAnimationFrame(frame)
@@ -390,9 +410,10 @@ async function start() {
     post.setCamera(cam)
     const ri = renderer.info.render; lastCalls = ri.calls; lastTris = ri.triangles; renderer.info.reset()
     post.render(dt)
+    governor.frame(dt, frameMs || refreshMs)
     cpuMs += (performance.now() - now - cpuMs) * 0.1
     frames++; fpsT += dt
-    if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { fps: Math.round(fps), calls: lastCalls, tris: lastTris, ms: Math.round(cpuMs * 10) / 10, missing } }
+    if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { scale: +governor.scale.toFixed(2), pace: +frameMs.toFixed(2), fps: Math.round(fps), calls: lastCalls, tris: lastTris, ms: Math.round(cpuMs * 10) / 10, missing } }
   }
 
   progress(1, 'ready')

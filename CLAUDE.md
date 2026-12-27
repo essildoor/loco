@@ -221,4 +221,11 @@ The coordinator keeps this section current.
   the river, lake, sites and open country for landscape, railway and scenery.
 - **Every dev page and the main page import `src/render/canvas2d.js` first** (it keeps 2D canvases in main memory):
   without it Chrome loses the WebGL context during loading about every second time.
+- **Frame rate (owner: locked to 60; his screen is 2560 x 1440).** Budgets must be checked at that size
+  (`--size 2560x1440`), not at the default shot size: the frame is fill-bound and cost goes with the pixel count.
+  `src/render/post.js` draws only the scene multisampled and runs ambient occlusion at half resolution;
+  `src/render/governor.js` scales the drawing buffer (0.6 ... 1) when frames run late; `window.__info` has `scale`
+  and `pace`. Measured 2026-12-27 at 2560 x 1440: depot and lake 60 fps at full scale, the densest forest (s 12,500)
+  60 fps at scale 0.85; a lap averages 16.7 ms. The costliest things left: the sun's 4096 shadow map (about 5 ms
+  in forest), ambient occlusion (3 - 7 ms), bloom (1 - 3 ms).
 - Not yet done by anybody: listening to the sound; playing in a real (non-headless) browser at Retina size.

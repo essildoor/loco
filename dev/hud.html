@@ -1,0 +1,183 @@
+<!doctype html><meta charset="utf-8"><title>hud dev</title>
+<!-- The HUD alone over a stand-in backdrop.  ?view=start|walk|seated|checklist|guide|complete|status|systems|help|toasts|all
+     &bg=scene|grey|bright|dark  &real=0 (force the fake sim and procedures)  &collapsed=1  &done=<n> (fake: steps done)
+     &proc=<name>  &inhibit=<reason>  &live=1 (step the real sim each frame; keys below drive the fake state) -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #6f7377 }
+  #bg { position: fixed; inset: 0 }
+  #bg.scene { background:
+      linear-gradient(180deg, rgba(0,0,0,0) 0 58%, rgba(40,34,28,.0) 58%),
+      radial-gradient(120% 60% at 30% 108%, #3d3a36 0 45%, rgba(0,0,0,0) 46%),
+      linear-gradient(180deg, #a9bccb 0%, #d5d3c6 34%, #8c8f8a 41%, #9a5a22 47%, #b8791f 52%, #6a4a23 60%, #5c5448 72%, #4a4640 100%) }
+  #bg.grey { background: #7b7f83 }
+  #bg.bright { background: #dfe3e6 }
+  #bg.dark { background: #15181b }
+</style>
+<div id="bg"></div>
+<script type="module">
+import { createHud } from '/src/ui/hud.js'
+
+const q = new URLSearchParams(location.search)
+const view = q.get('view') || 'walk'
+document.getElementById('bg').className = q.get('bg') || 'scene'
+
+// ---- a fake sim shaped as the contract says ----------------------------------------------------------------------
+function fakeState() {
+  return {
+    t: 0, batteryOn: false, busVoltage: 0, batteryCharge: 0.92, displaysUp: 0, activeCab: 0, reverser: 0, direction: 0,
+    panto: [{ cmd: 0, h: 0, contact: false }, { cmd: 0, h: 0, contact: false }], pantoAir: 0, auxCompressorOn: false,
+    lineVoltage: 15.2, primaryVoltage: 0, mcbClosed: false, mcbTrip: null, transformerOn: false, auxConverterOn: false,
+    batteryCharging: false, compressorOn: false, mainRes: 3.1, brakePipe: 0, brakeCyl: 0, parkingBrakeApplied: true,
+    tractionReady: false, tractionInhibit: null, te: 0, teMax: 0, power: 0, lineCurrent: 0, brakeForce: 0,
+    speed: 0, speedKmh: 0, accel: 0, odometer: 0, pos: { edge: 'spur', s: 60 }, points: 'main', pointsLocked: false,
+    speedLimit: 25, wheelAngle: 0, wheelSlip: 0, sanding: false, temps: { transformerOil: 12, converter: 12, motors: 12 },
+    fans: { cooling: 0, motorBlowers: 0 }, sifa: { isolated: false, timer: 0, stage: 0 }, emergency: false,
+    emergencyReason: null, lights: { head: 0, cab: 0, desk: 0 }, wiper: 0, horn: { high: false, low: false }, messages: [],
+  }
+}
+function fakeSim() {
+  const subs = {}
+  return {
+    fake: true, state: fakeState(),
+    controls: { battery: 0, deskKey: 0, reverser: 0, panto: 0, mcb: 0, throttle: 0, trainBrake: 1, locoBrake: 0, parkingBrake: 1, headlights: 0 },
+    on(type, fn) { (subs[type] ||= []).push(fn) },
+    emit(type, data) { for (const f of subs[type] || []) f(data) },
+    step() {}, set() { return { ok: true } }, press() {}, release() {},
+  }
+}
+const FAKE_PROCEDURES = {
+  startup: { title: 'Start-up from cold', steps: [
+    { id: 'battery', title: 'Battery main switch: on', detail: 'On the rear wall of cab 1. The 110 V battery now feeds the control circuits.', control: 'battery', where: 'cab1RearWall', done: s => s.batteryOn },
+    { id: 'key', title: "Driver's key: in and turned", detail: 'Switches this desk on. Only one cab can be active.', control: 'deskKey', done: s => s.activeCab > 0 },
+    { id: 'displays', title: 'Wait for the displays', detail: 'The desk computers boot in about 20 seconds.', done: s => s.displaysUp >= 1 },
+    { id: 'parking', title: 'Parking brake: check applied', detail: 'The spring brake holds the locomotive while there is no air.', control: 'parkingBrake', done: s => s.parkingBrakeApplied || s.speedKmh > 0 },
+    { id: 'panto', title: 'Pantograph: up', detail: 'The auxiliary compressor first pumps air for the pantograph. Then the arm rises to the contact wire.', control: 'panto', where: 'desk', watch: s => 'Pantograph air ' + s.pantoAir.toFixed(1) + ' / 5.0 bar', done: s => s.panto.some(p => p.contact) },
+    { id: 'line', title: 'Line voltage: check 15 kV', detail: 'The voltmeter on the desk must show about 15 kV before the breaker may be closed.', done: s => s.primaryVoltage > 12 },
+    { id: 'mcb', title: 'Main circuit breaker: on', detail: 'The vacuum breaker on the roof connects the transformer to the line. Fans and converters start.', control: 'mcb', done: s => s.mcbClosed },
+    { id: 'air', title: 'Wait for the main reservoir: 8.5 bar', detail: 'The main compressor fills the reservoirs. It stops by itself at 10 bar.', watch: s => 'Main reservoir ' + s.mainRes.toFixed(1) + ' / 8.5 bar', done: s => s.mainRes >= 8.5 },
+    { id: 'pipe', title: "Driver's brake valve: release, pipe 5.0 bar", detail: 'Move the brake valve to the running position and watch the brake pipe rise to 5.0 bar.', control: 'trainBrake', done: s => s.brakePipe >= 4.9 },
+    { id: 'lights', title: 'Headlights: signal lights', detail: 'Three white lights ahead, two red behind.', control: 'headlights', done: s => s.lights.head >= 1 },
+    { id: 'reverser', title: 'Direction switch: V (forward)', detail: 'The locomotive is now ready to move.', control: 'reverser', done: s => s.reverser === 1 },
+  ] },
+  depart: { title: 'Departure', steps: [
+    { id: 'parkoff', title: 'Parking brake: release', detail: 'Hold the locomotive with the direct brake first.', done: s => !s.parkingBrakeApplied },
+    { id: 'horn', title: 'Sound the horn', detail: 'A short high tone before moving off in the depot.', done: s => s.speedKmh > 0.5 || s.horn.high },
+    { id: 'power', title: 'Power lever: a little forward', detail: 'Release the direct brake as the effort builds up.', done: s => s.speedKmh > 1 },
+  ] },
+  stop: { title: 'Stopping', steps: [
+    { id: 'off', title: 'Power lever: 0', detail: 'Then pull it back for the electric brake.', done: (s, c) => c.throttle <= 0 },
+    { id: 'stand', title: 'Brake to a stand', detail: 'Finish with the direct brake below 10 km/h.', done: s => s.speedKmh < 0.1 },
+  ] },
+  changeEnds: { title: 'Changing ends', steps: [{ id: 'key', title: "Driver's key: out", detail: 'Then walk through the machine room to the other cab.', done: s => s.activeCab === 0 }] },
+  shutdown: { title: 'Shutting down', steps: [{ id: 'mcb', title: 'Main circuit breaker: off', detail: '', done: s => !s.mcbClosed }, { id: 'panto', title: 'Pantograph: down', detail: '', done: s => !s.panto.some(p => p.cmd) }, { id: 'bat', title: 'Battery main switch: off', detail: '', done: s => !s.batteryOn }] },
+}
+
+// ---- the real modules if they exist, else the fakes ----------------------------------------------------------------
+let sim = null, procedures = null, used = { sim: 'fake', procedures: 'fake' }
+// (a variable path, so Vite does not try to resolve a file that may not be there yet; a missing module is served as
+// the index page, so check the content type before importing)
+async function tryImport(path) {
+  const r = await fetch(path, { method: 'HEAD' })
+  if (!r.ok || !/javascript/.test(r.headers.get('content-type') || '')) return null
+  return import(/* @vite-ignore */ path)
+}
+if (q.get('real') !== '0') {
+  const dir = '/src/sim/'
+  try { const m = await tryImport(dir + 'loco.js'); if (m?.LocoSim) { sim = new m.LocoSim(); used.sim = 'real' } } catch (e) { console.info('hud dev: fake sim (' + String(e.message).slice(0, 120) + ')') }
+  try { const m = await tryImport(dir + 'procedures.js'); if (m?.PROCEDURES) { procedures = m; used.procedures = 'real' } } catch (e) { console.info('hud dev: fake procedures (' + String(e.message).slice(0, 120) + ')') }
+}
+if (!sim) sim = fakeSim()
+if (!procedures) procedures = { PROCEDURES: FAKE_PROCEDURES }
+
+const SYSTEMS = [
+  { id: 'hv', name: 'High voltage' }, { id: 'traction', name: 'Traction' }, { id: 'air', name: 'Compressed air and brakes' },
+  { id: 'cooling', name: 'Cooling' }, { id: 'aux', name: 'Auxiliaries and battery' }, { id: 'mech', name: 'Running gear' },
+]
+const log = []
+const hud = createHud({ sim, procedures, systems: SYSTEMS, onSystemView: id => { log.push('system:' + id); ui.mode = id ? 'xray' : 'walk' }, onAction: n => log.push(n) })
+document.body.append(hud.dom)
+hud.setKeys([
+  { key: 'W A S D', what: 'Walk', group: 'Moving about' }, { key: 'Mouse', what: 'Look around', group: 'Moving about' },
+  { key: 'Shift', what: 'Walk faster', group: 'Moving about' }, { key: 'E', what: 'Climb in, sit down, stand up', group: 'Moving about' },
+  { key: 'Click', what: 'Operate the control you aim at', group: 'Controls' }, { key: 'Shift + click', what: 'Move it the other way', group: 'Controls' },
+  { key: 'Wheel', what: 'Move a lever in small steps', group: 'Controls' },
+  { key: '↑ ↓', what: 'Power lever: more / less', group: 'Driving (seated)' }, { key: '← →', what: "Driver's brake valve: apply / release", group: 'Driving (seated)' },
+  { key: 'Space', what: 'Sifa pedal', group: 'Driving (seated)' }, { key: 'G', what: 'Horn, high tone', group: 'Driving (seated)' },
+  { key: 'B', what: 'Horn, low tone', group: 'Driving (seated)' }, { key: 'X', what: 'Sander', group: 'Driving (seated)' },
+  { key: 'M', what: 'Sound on / off', group: 'Other' },
+])
+
+// ---- put the state where the view wants it -------------------------------------------------------------------------
+const ui = { mode: 'walk', target: null, prompt: null, guide: null }
+function fakeProgress(n) { // the fake start-up, n steps done
+  const s = sim.state
+  if (n >= 1) { s.batteryOn = true; s.busVoltage = 108 }
+  if (n >= 2) s.activeCab = 1
+  if (n >= 3) s.displaysUp = 1
+  if (n >= 5) { s.panto[1] = { cmd: 1, h: 1, contact: true }; s.pantoAir = 6.2 }
+  if (n >= 6) s.primaryVoltage = 15.2
+  if (n >= 7) { s.mcbClosed = true; s.transformerOn = true; s.compressorOn = true }
+  if (n >= 8) s.mainRes = 9.4
+  if (n >= 9) s.brakePipe = 5.0
+  if (n >= 10) s.lights.head = 1
+  if (n >= 11) s.reverser = 1
+  s.tractionInhibit = n >= 11 ? 'parkingBrake' : n >= 7 ? 'reverser' : 'mcb'
+}
+// The real sim: do what the real procedure asks, step by step, until n steps of it are done (or it needs a lever).
+function realProgress(n, name = 'startup') {
+  const P = procedures.procedureProgress
+  if (!P) { let t = 0, i = 0; while (t < 30 * n) { while (i < START.length && START[i][0] <= t) { try { sim.set(START[i][1], START[i][2], 1) } catch {} i++ } sim.step(0.05); t += 0.05 } return }
+  for (let t = 0; t < 900; t += 0.05) {
+    const pr = P(name, sim.state, sim.controls)
+    if (pr.complete || pr.index >= n) break
+    const st = pr.step
+    if (st.control && st.value !== undefined && sim.controls[st.control] !== st.value) { try { sim.set(st.control, st.value, 1) } catch {} }
+    sim.step(0.05)
+  }
+}
+const START = [[0, 'battery', 1], [1, 'deskKey', 1], [30, 'panto', 1], [75, 'mcb', 1], [200, 'headlights', 1]]
+function progress(n) { if (sim.fake) fakeProgress(n); else realProgress(n) }
+const msg = (level, code, text) => sim.fake ? sim.emit('message', { level, code, text }) : hud.toast(text, level)
+
+const T = {
+  start() { hud.showStart(() => { log.push('started'); T.walk() }) },
+  walk() { ui.mode = 'walk'; ui.target = { label: 'Points lever', hint: 'click: set the points for the depot / the main line' }; ui.prompt = 'E: climb into the cab' },
+  seated() { progress(6); ui.mode = 'seated'; ui.target = { label: 'Main circuit breaker', hint: 'click: on / shift-click: off' } },
+  checklist() { progress(+(q.get('done') ?? 4)); ui.mode = 'seated'; ui.target = { label: 'Pantograph', hint: 'click: up / shift-click: down' } },
+  guide() {
+    progress(4); ui.mode = 'walk'
+    if (sim.fake) sim.state.pantoAir = 3.4
+    ui.guide = { text: q.get('gtext') || 'Walk to the driver\'s desk in cab 1', key: q.get('gkey') ?? 'E', distance: +(q.get('gdist') ?? 23) }
+  },
+  complete() { progress(11); ui.mode = 'seated' },
+  status() {
+    progress(11); ui.mode = 'walk'
+    if (sim.fake) Object.assign(sim.state, { speedKmh: 87, speed: 24.2, speedLimit: 120, te: 142, brakeCyl: 0, parkingBrakeApplied: false, tractionInhibit: q.get('inhibit') || null })
+    else { hud.update(sim.state, 0, ui); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', key: 'i' })) }
+    hud.setChecklist('depart')
+  },
+  systems() { progress(7); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab' })); window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3' })) },
+  help() { progress(4); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', code: 'F1' })) },
+  toasts() {
+    progress(7); ui.mode = 'walk'
+    msg('info', 'PANTO_UP', 'Pantograph 2 is up, line voltage 15.2 kV')
+    msg('warn', 'MR_LOW', 'Main reservoir pressure low: 4.8 bar. Traction locked until 6.0 bar')
+    msg('fault', 'MCB_TRIP', 'Main circuit breaker tripped: no line voltage')
+  },
+  all() { T.toasts(); T.walk(); if (sim.fake) Object.assign(sim.state, { speedKmh: 34, speedLimit: 40, te: -60 }); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab' })) },
+}
+if (q.get('proc')) hud.setChecklist(q.get('proc'))
+;(T[view] || T.walk)()
+if (q.get('collapsed') === '1') hud.setCollapsed(true)
+
+let last = performance.now()
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now
+  if (!sim.fake && q.get('live') === '1') sim.step(dt)
+  hud.update(sim.state, dt, ui)
+  requestAnimationFrame(frame)
+}
+hud.update(sim.state, 0, ui); hud.update(sim.state, 0.2, ui)
+requestAnimationFrame(frame)
+Object.assign(window, { __hud: hud, __sim: sim, __ui: ui, __log: log, __used: used, __ready: true })
+</script>

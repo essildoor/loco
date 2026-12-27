@@ -63,7 +63,7 @@ const via = (F, list) => list.map(([u, v]) => F.p(u, v))
     road('lake', 'lane', 4.2, 'boathouse', via(F, [[xu, -XING_APPROACH], [xu, -22], [xu + 1, -34], [xu + (bu - xu) * 0.3, -30 + (bv + 30) * 0.42], [xu + (bu - xu) * 0.7, bv * 0.8], [eu, ev]]), { endAtCrossing: 'start' })
   }
   // lanes of the village
-  road('kirchgasse', 'lane', 4.4, 'hirschbach', via(F, [[0, 36.6], [1, 60], [4, 84], [6, 104], [4, 128], [-3, 158], [-16, 188], [-28, 212]]))
+  road('kirchgasse', 'lane', 4.4, 'hirschbach', via(F, [[0, 36.6], [1, 60], [4, 84], [6, 104], [4, 128], [-3, 158], [-14, 184]]))
   road('oberdorfW', 'lane', 3.8, 'hirschbach', via(F, [[-100, 37.6], [-104, 58], [-98, 82], [-78, 97], [-45, 99], [-12, 100], [4, 103]]))
   road('oberdorfE', 'lane', 3.8, 'hirschbach', via(F, [[8, 104.5], [28, 102], [50, 101], [82, 92], [102, 72], [109, 52], [111, 37.6]]))
   road('bahnhof', 'lane', 5.0, 'hirschbach', via(F, [[0, 31.4], [0, 16.5]]))
@@ -78,6 +78,19 @@ if (SAWMILL) {
 }
 if (CHAPEL) road('chapelPath', 'path', 1.5, 'chapel', via(CHAPEL, [[-52, 16], [-46, 40], [-34, 72], [-18, 104], [-6, 122], [0, 127]]))
 if (FORSTHAUS) road('forstTrack', 'track', 3.0, 'forsthaus', via(FORSTHAUS, [[3, 54], [-8, 38], [-36, 29], [-84, 27], [-124, 31], [-150, 42]]))
+
+/**
+ * Paved or gravelled ground beside the roads (the village square, the station forecourt, the farm and sawmill yards):
+ * rectangles [u0, u1, v0, v1] in a site frame. roadDistance() counts them as road.
+ */
+export const AREAS = [
+  { id: 'square', site: 'hirschbach', F: VILLAGE, rect: [-9, 24, 91, 117.5] },
+  { id: 'forecourt', site: 'hirschbach', F: VILLAGE, rect: [-22, 22, 15.2, 31.3] },
+  LINDENHOF && { id: 'lindenhofYard', site: 'lindenhof', F: LINDENHOF, rect: [-12, 26, 72, 97] },
+  SONNHOF && { id: 'sonnhofYard', site: 'sonnhof', F: SONNHOF, rect: [-8, 20, 78, 96] },
+  SAWMILL && { id: 'sawmillYard', site: 'saegewerk', F: SAWMILL, rect: [-26, 30, 48, 100] },
+].filter(Boolean)
+export const area = (id) => AREAS.find(a => a.id === id)
 
 // ---- sampling ---------------------------------------------------------------------------------------------------
 /** A road as points every ~step metres along a Catmull-Rom curve through its control points: [{x, z, tx, tz, d}]. */
@@ -118,12 +131,23 @@ function buildGrid() {
     }
   }
 }
-/** Distance (m) from a world point to the edge of the nearest road (negative on the road); 30 = none within reach. */
+/**
+ * Distance (m) from a world point to the edge of the nearest road, lane, track, path or paved yard (negative on it);
+ * 30 = none within reach. Pure and allocation free: meant for the terrain builder too (no grass tufts below ~0.6,
+ * no shrubs below ~1.5, no tree trunks below ~3.5).
+ */
 export function roadDistance(x, z) {
   if (!_grid) buildGrid()
-  const l = _grid.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL))
-  if (!l) return 30
   let best = 30
+  for (let i = 0; i < AREAS.length; i++) {
+    const a = AREAS[i], F = a.F, r = a.rect, dx = x - F.x, dz = z - F.z
+    if (dx > 400 || dx < -400 || dz > 400 || dz < -400) continue
+    const q = F.inv(x, z), du = Math.max(r[0] - q[0], q[0] - r[1]), dv = Math.max(r[2] - q[1], q[1] - r[3])
+    const d = du > 0 && dv > 0 ? Math.hypot(du, dv) : Math.max(du, dv)
+    if (d < best) best = d
+  }
+  const l = _grid.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL))
+  if (!l) return best
   for (let i = 0; i < l.length; i++) {
     const s = l[i], dx = s[2] - s[0], dz = s[3] - s[1], q = dx * dx + dz * dz
     let t = q > 0 ? ((x - s[0]) * dx + (z - s[1]) * dz) / q : 0; t = t < 0 ? 0 : t > 1 ? 1 : t

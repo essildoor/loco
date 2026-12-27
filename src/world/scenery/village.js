@@ -125,15 +125,15 @@ export function buildVillage(S, plan) {
     }
   }
   // the valley road: houses on the village side; a few low buildings between road and railway
-  along('valley', { from: 245, to: 610, sides: [1], gap: [3, 8] })
-  along('valley', { from: 250, to: 600, sides: [-1], kinds: ['garage', 'shed', 'cottage', 'stadel'], gap: [14, 40], setback: [2.5, 4], skip: 0.25 })
-  along('kirchgasse', { from: 14, gap: [3, 9] })
-  along('oberdorfW', { from: 12, gap: [3, 10] })
-  along('oberdorfE', { from: 14, gap: [3, 10] })
+  along('valley', { from: 245, to: 610, sides: [1], gap: [5, 13], max: 10 })
+  along('valley', { from: 250, to: 600, sides: [-1], kinds: ['garage', 'shed', 'stadel'], gap: [20, 60], setback: [2.5, 4], skip: 0.3, max: 3 })
+  along('kirchgasse', { from: 14, gap: [5, 14], max: 4 })
+  along('oberdorfW', { from: 12, gap: [5, 15], max: 3 })
+  along('oberdorfE', { from: 14, gap: [5, 15], max: 3 })
 
   // outbuildings behind some houses
   for (const h of houses.slice()) {
-    if (!['tyrol', 'plaster', 'walser', 'modern'].includes(h.P.kind) || !rnd.chance(0.42)) continue
+    if (!['tyrol', 'plaster', 'walser', 'modern'].includes(h.P.kind) || !rnd.chance(0.5)) continue
     const P = archetype(rnd, rnd.pick(['garage', 'shed', 'shed', 'stadel']))
     const r = h.rect, sideways = rnd.pick([-1, 1]), back = rnd.range(-0.2, 0.9)
     // beside or behind the house, set back from the road
@@ -149,11 +149,12 @@ export function buildVillage(S, plan) {
     S.place(h.x, h.z, h.heading, h.P.w, h.P.d, h.P.plinth ?? 0.35, (drop) => house(b, S, { ...h.P, drop }))
   }
   S.houses = houses
+  const kinds = {}; for (const h of houses) kinds[h.P.kind] = (kinds[h.P.kind] || 0) + 1
 
   buildChurch(S, F)
   buildInn(S, F)
   buildStation(S, F, HALT)
   props.villageProps(S, F, { samples, houses, taken, okRect, corners })
   void rgb; void mul; void tint
-  return { houses: houses.length }
+  return { buildings: houses.length, kinds }
 }

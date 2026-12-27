@@ -8,6 +8,8 @@
 //   ?s=5900[&h=2.8][&rev=1][&yaw=30]           the driver's eye on the main line at chainage s (yaw: degrees to the left)
 //   ?uv=u,v,eye&to=u,v,y       a point in the village frame (u along the line, v towards the village), eye height above ground
 //   ?land=0                    a quick stand-in terrain patch (no forest), fast to load
+//   ?rail=1                    load the railway as well (track, platforms, level crossings)
+//   ?demo=cow,car,...          single models in a row on a flat floor (see `things` below); &dist &az &el &gap &turn
 //   ?daylight=0.2 ?fov=60 ?hud=0 ?shadows=0
 // Keys: WASD move, QE down/up, shift = fast, drag = look.  window.__info = { fps, drawCalls, triangles, scenery: {...} }
 import * as THREE from 'three'
@@ -68,6 +70,10 @@ if (q.get('land') !== '0') {
   water.position.set(PLAN.lake.x, PLAN.lake.level, PLAN.lake.z); scene.add(water)
 }
 info.landMs = Math.round(performance.now() - t0)
+let railway = null
+if (q.get('rail') === '1') {   // the railway too (track, platforms, crossings), to see how the scenery meets it
+  try { const m = await import('/src/world/railway.js'); railway = await m.createRailway({ scene, renderer }); if (railway.group && !railway.group.parent) scene.add(railway.group) } catch (e) { console.warn('railway not loaded: ' + e.message) }
+}
 const t1 = performance.now()
 const scenery = await createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => { hud.textContent = `scenery ${l} ${(f * 100) | 0}%` } })
 info.buildMs = Math.round(performance.now() - t1); info.scenery = scenery.stats
@@ -109,6 +115,7 @@ function step(dt) {
   if (landscape) landscape.update(state, dt, ctx)
   else { sun.target.position.copy(camera.position).addScaledVector(fwd, 60); sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 400); sun.target.updateMatrixWorld() }
   scenery.update(state, dt, ctx)
+  railway?.update?.(state, dt, ctx)
   renderer.info.reset()
   renderer.render(scene, camera)
 }

@@ -5,7 +5,7 @@ import { tint, decalUV } from './materials.js'
 import { bench } from './landmarks.js'
 import { car } from './vehicles.js'
 import { RESERVED } from './village.js'
-import { VILLAGE_XING_U } from './layout.js'
+import { VILLAGE_XING_U, area } from './layout.js'
 
 const STEEL = 0x6f7577, DARK = 0x1f2123
 
@@ -187,8 +187,7 @@ export function villageProps(S, F, { samples, houses, taken, okRect, corners }) 
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
 
   // ---- the square: cobbles, the fountain, benches -----------------------------------------------------------
-  const sq = RESERVED.square
-  drapedArea(S, 'cobbleG', F, sq, tint('cobble', 0x8a8479), 0.16, 3)
+  drapedArea(S, 'cobbleG', F, area('square').rect, tint('cobble', 0x8a8479), 0.16, 3)
   put(15, 99.5, F.head(1, 0.1), () => fountain(b, S), 0.16)
   put(-5.5, 96, F.face(1, 0.4), () => bench(b, 0, 0.16, 0, 1.9)); put(20, 110, F.face(-1, -0.6), () => bench(b, 0, 0.16, 0, 1.9))
 
@@ -203,9 +202,19 @@ export function villageProps(S, F, { samples, houses, taken, okRect, corners }) 
   }
   for (let k = 0; k < 8; k++) { if (rnd.chance(0.25)) continue; put(64.5 + (k % 2) * 2.6, 121 + Math.floor(k / 2) * 3.4, F.face(-1, 0), () => grave(b, rnd)) }
 
+  // ---- trees: limes by the church gate, on the square and at the inn; apple trees in some gardens ---------------------
+  for (const [u, v, k] of [[21.5, 108, 0.9], [-2, 113.5, 1.0], [-27, 104, 0.85], [72, 118, 0.95]]) { const w = F.p(u, v); S.tree('lime', w[0], w[1], k, u * 0.7) }
+  for (const h of houses) {
+    if (h.out || !rnd.chance(0.5)) continue
+    const r = h.rect, side = rnd.pick([-1, 1]), q = { u: r.u + r.tu * side * (r.hu + 4.5) + h.nu * (r.hv * rnd.range(-0.3, 1.2)), v: r.v + r.tv * side * (r.hu + 4.5) + h.nv * (r.hv * rnd.range(-0.3, 1.2)), tu: 1, tv: 0, hu: 2.2, hv: 2.2 }
+    if (!okRect(q)) continue
+    taken.push({ ...q, hu: 1, hv: 1 })
+    const w = F.p(q.u, q.v); S.tree('apple', w[0], w[1], rnd.range(0.8, 1.15), rnd() * 6.3)
+  }
+
   // ---- the station forecourt: asphalt, parked cars, bus stop --------------------------------------------------
   const fc = RESERVED.station
-  drapedArea(S, 'asphalt', F, [-22, 22, 15.2, 31.3], tint('asphalt', 0x55575a, 0.95), 0.1, 4, (u, v) => Math.abs(u) < 2.4 && v > 16.4)
+  drapedArea(S, 'asphalt', F, area('forecourt').rect, tint('asphalt', 0x55575a, 0.95), 0.1, 4, (u, v) => Math.abs(u) < 2.4 && v > 16.4)
   void fc
   const carCols = [0x9da1a3, 0x2b2e33, 0xe4e4e0, 0x1f3550, 0x7a1f1c, 0x4a4d50, 0x16181a, 0x2f4a3a, 0xb9b4a6]
   const park = (u, v, hd, kind) => put(u, v, hd, () => car(b, S, { kind: kind ?? rnd.pick(['hatch', 'hatch', 'estate', 'van']), col: rnd.pick(carCols) }), 0.1)

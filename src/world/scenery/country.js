@@ -9,7 +9,7 @@ import { drapedArea, fence, stoneWall, hikingPost, roadSign } from './props.js'
 import { car, tractor, trailer, timberTruck } from './vehicles.js'
 import { herd } from './animals.js'
 import { bale, baleStack, dungHeap, beehives, waysideCross, logStack, timberStack, feedingRack, boat } from './farmprops.js'
-import { ROADS, LINDENHOF, SONNHOF, SAWMILL, CHAPEL, FORSTHAUS, LAKE, XING_Y } from './layout.js'
+import { ROADS, LINDENHOF, SONNHOF, SAWMILL, CHAPEL, FORSTHAUS, LAKE, XING_Y, area } from './layout.js'
 import { buildRoad } from './roads.js'
 
 const D2R = Math.PI / 180
@@ -34,7 +34,7 @@ export function buildLindenhof(S) {
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   const stand = (u, v, hd, P) => { const w = F.p(u, v); S.place(w[0], w[1], hd, P.w, P.d, P.plinth ?? 0.35, (drop) => house(b, S, { ...P, drop })) }
   roadsOf(S, 'lindenhof')
-  drapedArea(S, 'gravel', F, [-12, 26, 72, 97], tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('lindenhofYard').rect, tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
   // farmhouse, gable to the valley
   stand(-24, 92, F.face(0, -1), { ...archetype(rnd, 'tyrol'), w: 11.5, d: 14, plaster: 0xf1eee4, timber: 0x3b2a1e, shutters: 0x2f4a36, balcony: 2, roofCol: 0x7c4d3a, roofKey: 'roof', smoke: true, woodpile: 'left', flowers: true })
   // the barn: stone below, timber above, the big door to the yard
@@ -48,6 +48,8 @@ export function buildLindenhof(S) {
   put(20, 119.5, F.head(1, 0), () => baleStack(b, S, 6, 2))
   put(-44, 104, F.face(0.4, -1), () => beehives(b, 6))
   put(9, 70, F.face(-0.3, -1), () => waysideCross(b))
+  { const w = F.p(-6, 108); S.tree('lime', w[0], w[1], 1.05, 1.2) }             // the lime the farm is named after
+  for (const [u, v] of [[-42, 84], [-48, 94]]) { const w = F.p(u, v); S.tree('apple', w[0], w[1], rnd.range(0.9, 1.1), rnd() * 6.3) }
   put(-12, 99, F.head(1, 0), () => woodpile(b, 0, 0, 0, 4.5, 1.6, 0.9, 1, true))
   // pasture towards the line, with the herd; a paddock by the shed
   const pa = [-86, -8, 17, 66]
@@ -67,7 +69,7 @@ export function buildSonnhof(S) {
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   const stand = (u, v, hd, P) => { const w = F.p(u, v); S.place(w[0], w[1], hd, P.w, P.d, P.plinth ?? 0.35, (drop) => house(b, S, { ...P, drop })) }
   roadsOf(S, 'sonnhof')
-  drapedArea(S, 'gravel', F, [-8, 20, 78, 96], tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('sonnhofYard').rect, tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
   stand(-14, 101, F.face(0, -1), { ...archetype(rnd, 'walser'), w: 10.5, d: 12.5, storeys: 2, sh: 2.7, knee: 0.7, pitch: 26, oe: 1.2, og: 1.4, ground: 'plaster', plaster: 0xf3f1ec, timber: 0x2c221b, shutters: 0x6b2a22,
     balcony: 2, roofKey: 'shingle', roofCol: 0x6a6258, smoke: true, woodpile: 'right', flowers: true, chimneys: 2 })
   stand(18, 108, F.head(0, 1), { ...archetype(rnd, 'stadel'), w: 10, d: 16, storeys: 2, sh: 2.8, knee: 0.6, doors: ['left'], doorW: 3.2, doorH: 2.5, timber: 0x3b2a1e, roofCol: 0x5a544c })
@@ -84,8 +86,7 @@ export function buildSonnhof(S) {
   // the hay meadow: bales, a fence along the track's far side
   for (let k = 0; k < 14; k++) put(rnd.range(-170, 130), rnd.range(135, 235), rnd() * 6.3, () => bale(b, rnd.chance(0.25)))
   for (let k = 0; k < 5; k++) put(rnd.range(-120, -30), rnd.range(30, 62), rnd() * 6.3, () => bale(b, false))
-  S.orchard = []
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { if ((i * 4 + j) % 7 === 3) continue; const w = F.p(-58 + i * 8.5 + rnd.range(-1, 1), 82 + j * 9 + rnd.range(-1, 1)); S.orchard.push([w[0], S.gh(w[0], w[1]), w[1], rnd() * 6.3, rnd.range(0.85, 1.15)]) }
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { if ((i * 4 + j) % 7 === 3) continue; const w = F.p(-58 + i * 8.5 + rnd.range(-1, 1), 82 + j * 9 + rnd.range(-1, 1)); S.tree('apple', w[0], w[1], rnd.range(0.85, 1.15), rnd() * 6.3) }
   fence(S, rect(F, -64, -24, 76, 116), { type: 'rail', gaps: [[52, 55]] })
 }
 
@@ -94,7 +95,7 @@ export function buildSawmill(S) {
   const F = SAWMILL, { b, rnd } = S
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   roadsOf(S, 'saegewerk')
-  drapedArea(S, 'gravel', F, [-26, 30, 48, 100], tint('gravel', 0x8f8778), 0.06, 4.5, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('sawmillYard').rect, tint('gravel', 0x8f8778), 0.06, 4.5, null, tint('gravel', 0x62663c))
   // the open saw shed: posts, roof, a log on the carriage in front of the frame saw
   { const w = F.p(20, 78), W = 9, L = 22, H = 4.2
     S.place(w[0], w[1], F.head(0, 1), W, L, 0.12, () => {

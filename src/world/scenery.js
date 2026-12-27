@@ -14,6 +14,7 @@ import { buildVillage } from './scenery/village.js'
 import { buildLindenhof, buildSonnhof, buildSawmill, buildChapel, buildForsthaus, buildBoathouse } from './scenery/country.js'
 import { makeVane } from './scenery/landmarks.js'
 import { buildLineside, powerLine } from './scenery/lineside.js'
+import { plantTrees } from './scenery/trees.js'
 
 export { roadDistance, ROADS, CLEARINGS } from './scenery/layout.js'
 
@@ -44,6 +45,7 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
     stats.sites[S.id] = { ...(info || {}), ...(S.info || {}), triangles: S.triangles }; stats.triangles += S.triangles
     for (const c of S.colliders) colliders.push(c)
     for (const f of S.floors) floors.push(f)
+    for (const kind of Object.keys(S.trees ?? {})) for (const m of plantTrees(kind, S.trees[kind], S.x, S.z)) S.detail.add(m)
     if (S.vane) { const v = makeVane(M.gloss); v.position.set(S.vane[0] - S.x, S.vane[1], S.vane[2] - S.z); S.detail.add(v); vanes.push(v) }
     sites.push(S)
   }

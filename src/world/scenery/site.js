@@ -7,6 +7,7 @@ export class Site {
     this.id = id; this.x = x; this.z = z; this.radius = radius; this.gh = gh
     this.b = new Batch(x, z); this.lod = new Batch(x, z)
     this.colliders = []; this.floors = []; this.smoke = []; this.wires = []
+    this.trees = {}              // kind -> [[x, y, z, yaw, scale]]: planted trees (see trees.js)
     this.rnd = rng(seed)
     this.reach = radius          // grows with what is built (roads lead out of the pad)
   }
@@ -33,6 +34,14 @@ export class Site {
   put(wx, wz, h, fn, dy = 0) {
     this.touch(wx, wz, 2)
     return this.b.at(wx, this.gh(wx, wz) + dy, wz, h, () => fn())
+  }
+  /** Plant a tree (kind: 'apple' | 'lime') at world (wx, wz); a slim collider for its trunk. */
+  tree(kind, wx, wz, scale = 1, yaw = 0) {
+    const y = this.gh(wx, wz);
+    (this.trees[kind] ||= []).push([wx, y, wz, yaw, scale])
+    const r = kind === 'lime' ? 0.45 : 0.2
+    this.colliders.push({ min: [wx - r, y - 1, wz - r], max: [wx + r, y + 3, wz + r] })
+    this.touch(wx, wz, kind === 'lime' ? 8 : 3)
   }
   touch(wx, wz, r = 0) { const d = Math.hypot(wx - this.x, wz - this.z) + r; if (d > this.reach) this.reach = d }
 

@@ -52,7 +52,7 @@ export function createXray(ctx) {
     const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.14, 0.26), ghostOther, 56)
     for (let i = 0; i < 56; i++) sleepers.setMatrixAt(i, m4.makeTranslation(0, -0.25, (i - 27.5) * 0.6))
     g.add(sleepers)
-    const key = new THREE.DirectionalLight(0xffffff, 2.6), fill = new THREE.HemisphereLight(0xdfe9f5, 0x59616b, 1.6)
+    const key = new THREE.DirectionalLight(0xffffff, 4.2), fill = new THREE.HemisphereLight(0xe6eef8, 0x7a828c, 3.4)
     key.target.position.set(0, 1.8, 0); g.add(key, key.target, fill)
     g.traverse(o => o.layers.set(LAYER))
     rig.add(g)

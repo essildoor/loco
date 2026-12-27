@@ -113,7 +113,7 @@ export function createUi({ systems, onSystem, onLeave, onPick, insets }) {
     rows.forEach((r, k) => {
       const top = k < 2, sub = k % 2
       const y = top ? Math.max(inset.top + sub * rowH, box.y0 - 46 - (1 - sub) * rowH) : Math.min(H - inset.bottom - (1 - sub) * rowH - 36, box.y1 + 30 + sub * rowH)
-      const left = top && y < mainBox.bottom + 8 ? mainBox.right + 12 : 12, gap = 10
+      const left = y < mainBox.bottom + 8 ? mainBox.right + 12 : 12, gap = 10
       const right = cardBox && y < cardBox.bottom + 8 ? cardBox.left - 12 : W - 12
       let x = left
       for (const i of r) { const p = labels[i]; p.tx = Math.max(x, anchors[i].sx - p.w / 2); x = p.tx + p.w + gap; p.ty = y }

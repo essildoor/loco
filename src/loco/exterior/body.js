@@ -10,8 +10,11 @@ export const B = {
   XW: 1.05, WELL_Y: 3.55, WELL_Z: 5.8, TRAY_Y: 3.66, TRAY_Z: 7.30,        // roof well, pantograph trays
   CAB_Z: 6.90, T: 0.04,                                                   // cab / machine room joint, wall thickness
   WS_Y0: 2.27, WS_Y1: 3.36, WIN_Y0: 2.35, WIN_Y1: 3.20, WIN_Z0: 7.75, WIN_Z1: 8.55,
-  DOOR_Z0: 6.98, DOOR_Z1: 7.62, DOOR_Y0: 1.50, DOOR_Y1: 3.40, SILL_Y: 1.42, MASK_Y: 2.20, BEAM_Y: 1.38,
-  GRILLE_Y0: 2.88, GRILLE_Y1: 3.36, GRILLE_ZC: [0.8, 2.4, 4.0, 5.6], GRILLE_HALF: 0.625,
+  DOOR_Z0: 6.98, DOOR_Z1: 7.62, DOOR_Y0: 1.50, DOOR_Y1: 3.40, SILL_Y: 1.50, BEAM_Y: 1.38,
+  // machine-room section above the side wall (from photographs of the real machine): a flat cant rail leaning in
+  // from the top of the wall to the roof edge, carrying the air intake grilles; panel joints and grille bays along z
+  CANT: { x0: 1.505, y0: 3.45, x1: 1.265, y1: 3.80, xt: 1.20, g0: 0.14, g1: 0.86 },
+  CANT_JOINTS: [0, 1.23, 2.47, 3.70, 5.10, 6.50], CANT_GRILLES: [[3.74, 5.06], [5.14, 6.46]],
 }
 const { W, T } = B
 
@@ -101,14 +104,14 @@ const neg = a => [-a[0], -a[1], -a[2]]
  * emit a lofted grid: P[i][j] points, N[i][j] outward normals; kind(i,j): 0 skin, 1 through opening, 2 recess
  * (outer skin open, inner skin kept and black), 3 cut away. Winding assumes cross(dRow, dCol) = outward.
  */
-function emitLoft(P, N, kind, color, paint, inner) {
+function emitLoft(P, N, kind, color, paint, inner, rough) {
   const nR = P.length, nC = P[0].length
   const Q = P.map((row, i) => row.map((p, j) => [p[0] - N[i][j][0] * T, p[1] - N[i][j][1] * T, p[2] - N[i][j][2] * T]))
   const K = []
   for (let i = 0; i < nR - 1; i++) { K.push([]); for (let j = 0; j < nC - 1; j++) K[i].push(kind(i, j)) }
   for (let i = 0; i < nR - 1; i++) for (let j = 0; j < nC - 1; j++) {
     const k = K[i][j]
-    if (k === 0) paint.quadN(P[i][j], P[i + 1][j], P[i + 1][j + 1], P[i][j + 1], N[i][j], N[i + 1][j], N[i + 1][j + 1], N[i][j + 1], color(i, j), 1, 0)
+    if (k === 0) paint.quadN(P[i][j], P[i + 1][j], P[i + 1][j + 1], P[i][j + 1], N[i][j], N[i + 1][j], N[i + 1][j + 1], N[i][j + 1], color(i, j), rough ? rough(i, j) : 1, 0)
     if (k === 0 || k === 2)
       inner.quadN(Q[i][j], Q[i][j + 1], Q[i + 1][j + 1], Q[i + 1][j], neg(N[i][j]), neg(N[i][j + 1]), neg(N[i + 1][j + 1]), neg(N[i + 1][j]), k === 2 ? C.black : C.inner, 0.9, 0)
     if (k !== 0) {
@@ -185,30 +188,37 @@ function pane(glass, trim, ev, nrm, { nu = 6, nv = 6, wu, wv, b = 0.055, r = 0.0
   for (const mu of mullions) strip([[mu - 0.022 / wu, bv * 0.5, mu + 0.022 / wu, bv * 0.5], [mu - 0.022 / wu, 1 - bv * 0.5, mu + 0.022 / wu, 1 - bv * 0.5]], false)
 }
 
-/** louvred ventilation grille in a recess of the side wall. s: side (+1 left), z0..z1 */
-function grille(trim, s, z0, z1) {
-  const y0 = B.GRILLE_Y0, y1 = B.GRILLE_Y1, pitch = 0.0365, n = Math.floor((y1 - y0 - 0.008) / pitch)
-  const xo = s * (W - 0.004), xi = s * (W - 0.034)
+// ---- machine-room cross-section above the side wall: the inclined cant rail with the air intakes ----------------
+const CANT = B.CANT
+const cantLen = Math.hypot(CANT.x0 - CANT.x1, CANT.y1 - CANT.y0)
+const cantN = [(CANT.y1 - CANT.y0) / cantLen, (CANT.x0 - CANT.x1) / cantLen, 0], cantV = [-(CANT.x0 - CANT.x1) / cantLen, (CANT.y1 - CANT.y0) / cantLen, 0]
+const cantAt = t => [lerp(CANT.x0, CANT.x1, t), lerp(CANT.y0, CANT.y1, t)]
+/** half width of the machine-room section at height y */
+export function midHalfAt(y) {
+  if (y <= CANT.y0) return W
+  if (y <= CANT.y1) return lerp(CANT.x0, CANT.x1, (y - CANT.y0) / (CANT.y1 - CANT.y0))
+  return lerp(CANT.x1, CANT.xt, Math.min(1, (y - CANT.y1) / (B.YT - CANT.y1)))
+}
+/** louvred intake grille lying in the cant rail. s: side (+1 left), z0..z1 */
+function cantGrille(trim, s, z0, z1) {
+  const [px, py] = cantAt(CANT.g0), h = (CANT.g1 - CANT.g0) * cantLen, pitch = 0.0215, n = Math.floor((h - 0.006) / pitch)
+  const P = (v, d, z) => [s * (px + cantV[0] * v - cantN[0] * d), py + cantV[1] * v - cantN[1] * d, z]
+  const nn = [s * cantN[0], cantN[1], 0]
   for (let k = 0; k < n; k++) {
-    const ya = y0 + 0.006 + k * pitch
-    trim.quadTo([xo, ya, z0], [xo, ya, z1], [xi, ya + 0.031, z1], [xi, ya + 0.031, z0], [s, 0.4, 0], 0x6c7074, 0.42, 0.75)
-    trim.quadTo([xo, ya, z0], [xo, ya, z1], [xo, ya - 0.006, z1], [xo, ya - 0.006, z0], [s, 0, 0], 0x7a7e82, 0.4, 0.75)
+    const v = 0.005 + k * pitch
+    trim.quadTo(P(v, 0.003, z0), P(v, 0.003, z1), P(v + 0.017, 0.03, z1), P(v + 0.017, 0.03, z0), [nn[0], nn[1] + 0.4, 0], 0x0d0e0f, 0.42, 0.6)
+    trim.quadTo(P(v, 0.003, z0), P(v, 0.003, z1), P(v - 0.004, 0.003, z1), P(v - 0.004, 0.003, z0), nn, 0x17181a, 0.4, 0.6)
   }
-  for (const f of [1 / 3, 2 / 3]) trim.box(0.012, y1 - y0, 0.016, s * (W - 0.005), (y0 + y1) / 2, lerp(z0, z1, f), 0x5a5e62, 0.45, 0.7, { r: 0.002 })
-  // frame
-  const fx = s * (W + 0.001), fc = 0x4b4f53
-  trim.box(0.008, 0.022, z1 - z0 + 0.044, fx, y0 - 0.011, (z0 + z1) / 2, fc, 0.45, 0.6, { r: 0.002 })
-  trim.box(0.008, 0.022, z1 - z0 + 0.044, fx, y1 + 0.011, (z0 + z1) / 2, fc, 0.45, 0.6, { r: 0.002 })
-  trim.box(0.008, y1 - y0, 0.022, fx, (y0 + y1) / 2, z0 - 0.011, fc, 0.45, 0.6, { r: 0.002 })
-  trim.box(0.008, y1 - y0, 0.022, fx, (y0 + y1) / 2, z1 + 0.011, fc, 0.45, 0.6, { r: 0.002 })
+  // frame and two mullions: flat bars lying in the cant plane, just proud of it
+  const bar = (v0, v1, za, zb) => trim.quadTo(P(v0, -0.002, za), P(v0, -0.002, zb), P(v1, -0.002, zb), P(v1, -0.002, za), nn, 0x1d1e20, 0.5, 0.5)
+  bar(-0.02, 0, z0 - 0.02, z1 + 0.02); bar(h, h + 0.02, z0 - 0.02, z1 + 0.02); bar(0, h, z0 - 0.02, z0); bar(0, h, z1, z1 + 0.02)
+  for (const f of [1 / 3, 2 / 3]) { const z = lerp(z0, z1, f); bar(0, h, z - 0.007, z + 0.007) }
 }
 
 export function buildBody() {
   const paint = new Geo(), inner = new Geo(), glass = new Geo(), trim = new Geo()
   const rows = buildRows(), nR = rows.length
-  const rowIdx = y => rows.findIndex(r => r.th === 0 && Math.abs(r.y - y) < 1e-6)
   const ymid = i => (rows[i].y + rows[i + 1].y) / 2
-  const isRoof = i => rows[i + 1].th > 0.95                      // upper part of the shoulder is roof-coloured
   const up = [0, 1, 0]
 
   // ---- cab ends ------------------------------------------------------------------------------------------------
@@ -224,21 +234,23 @@ export function buildBody() {
     if (j >= J.front && y < B.BEAM_Y) return 3
     return 0
   }
+  // livery: red body, anthracite frame band (and buffer beam fairing) up to the floor line, silver-grey cab roof
+  // above the top of the wall, a gloss black panel carrying the glass on up to the roof with the top lamp in it
+  const visor = (i, j) => j >= J.front && ymid(i) > B.WS_Y1 && rows[i + 1].th < 1.12
   const color = (i, j) => {
-    if (isRoof(i)) return C.roof
-    const y = ymid(i)
-    if (j >= J.facet && y < B.MASK_Y) return C.graphite
-    if (y < B.SILL_Y) return C.sill
-    return C.red
+    if (visor(i, j)) return C.black
+    if (rows[i + 1].th > 0) return C.roof
+    return ymid(i) < B.SILL_Y ? C.sill : C.red
   }
-  const top = P[nR - 1]
+  const rough = (i, j) => visor(i, j) ? 0.4 : 1
+  const top = P[nR - 1], fz = [0, 0, 1]
   for (const end of [0, Math.PI]) {
     const R = mat4(0, 0, 0, 0, end, 0)
     for (const g of [paint, inner, glass, trim]) g.push(R)
     for (const mir of [1, -1]) {
       const M = mat4(0, 0, 0, 0, 0, 0, mir, 1, 1)
       paint.push(M); inner.push(M); glass.push(M); trim.push(M)
-      emitLoft(P, N, kind, color, paint, inner)
+      emitLoft(P, N, kind, color, paint, inner, rough)
       // step pocket under the door
       const px = W - 0.17
       inner.quadTo([px, 1.14, 7.05], [px, 1.14, 7.55], [px, 1.36, 7.55], [px, 1.36, 7.05], [1, 0, 0], C.sill, 0.8, 0)
@@ -246,12 +258,25 @@ export function buildBody() {
       inner.quadTo([px, 1.36, 7.05], [W, 1.36, 7.05], [W, 1.36, 7.55], [px, 1.36, 7.55], [0, -1, 0], C.sill, 0.8, 0)
       inner.quadTo([px, 1.14, 7.05], [W, 1.14, 7.05], [W, 1.36, 7.05], [px, 1.36, 7.05], [0, 0, 1], C.sill, 0.8, 0)
       inner.quadTo([px, 1.14, 7.55], [W, 1.14, 7.55], [W, 1.36, 7.55], [px, 1.36, 7.55], [0, 0, -1], C.sill, 0.8, 0)
-      // side window: fixed pane with a central mullion (sliding half), raked front edge
+      // side window: fixed pane with a central mullion (sliding half), raked front edge.
+      // DIFFERS FROM THE PROTOTYPE: the real machine has no window ahead of the door (only the door's own window);
+      // kept because the cab linings are built round this opening.
       pane(glass, trim, (u, v) => { const y = lerp(B.WIN_Y0, B.WIN_Y1, v); return [W, y, lerp(B.WIN_Z0, winFrontAt(y), u)] }, [1, 0, 0],
         { nu: 2, nv: 2, wu: 0.6, wv: 0.85, b: 0.045, r: 0.07, mullions: [0.5] })
       // roof skirt top beside the pantograph tray
       paint.quadTo([B.XW, B.YT, B.CAB_Z], [B.XS, B.YT, B.CAB_Z], [B.XS, B.YT, B.TRAY_Z], [B.XW, B.YT, B.TRAY_Z], up, C.roof, 1, 0)
       paint.quadTo([B.XW, B.TRAY_Y, B.CAB_Z], [B.XW, B.YT, B.CAB_Z], [B.XW, B.YT, B.TRAY_Z], [B.XW, B.TRAY_Y, B.TRAY_Z], [-1, 0, 0], C.roof, 1, 0)
+      // end cheek where the fuller cab roof stands proud of the machine room's cant rail
+      for (let i = 0; i < nR - 1; i++) {
+        const a = rows[i], b = rows[i + 1]; if (b.th === 0) continue
+        const xa = midHalfAt(a.y), xb = midHalfAt(b.y)
+        paint.quadTo([a.w, a.y, B.CAB_Z], [xa, a.y, B.CAB_Z], [xb, b.y, B.CAB_Z], [b.w, b.y, B.CAB_Z], [0, 0, a.w + b.w > xa + xb ? -1 : 1], C.roof, 1, 0)
+      }
+      // black slots in the front panel, four each side between the lamp cluster and the centre
+      for (const y of [1.66, 1.76, 1.86, 1.96]) for (let k = 0; k < 6; k++) {
+        const x0 = lerp(0.42, 0.985, k / 6), x1 = lerp(0.42, 0.985, (k + 1) / 6), e = 0.0015, hh = 0.019
+        trim.quadN([x0, y - hh, frontAt(x0, y - hh) + e], [x1, y - hh, frontAt(x1, y - hh) + e], [x1, y + hh, frontAt(x1, y + hh) + e], [x0, y + hh, frontAt(x0, y + hh) + e], fz, fz, fz, fz, 0x050506, 0.7, 0)
+      }
       paint.pop(); inner.pop(); glass.pop(); trim.pop()
     }
     // cab roof cap ahead of the tray, tray floor and its front riser
@@ -271,27 +296,34 @@ export function buildBody() {
     for (const g of [paint, inner, glass, trim]) g.pop()
   }
 
-  // ---- machine room section ------------------------------------------------------------------------------------
+  // ---- machine room section: smooth side wall, cant rail with the intake grilles, roof edge -------------------
+  const mrows = rows.filter(r => r.th === 0).map(r => ({ y: r.y, w: W, n: [1, 0, 0], cant: -1 }))
+  for (const t of [0.006, CANT.g0, CANT.g1, 1]) { const [x, y] = cantAt(t); mrows.push({ y, w: x, n: cantN, cant: t }) }
+  for (const t of [0.4, 0.75, 1]) {                      // small radius from the cant onto the roof edge
+    const u = 1 - t, cx = 1.224, cy = B.YT
+    const dx = 2 * u * (cx - CANT.x1) + 2 * t * (CANT.xt - cx), dy = 2 * u * (cy - CANT.y1) + 2 * t * (B.YT - cy)
+    mrows.push({ y: u * u * CANT.y1 + 2 * u * t * cy + t * t * B.YT, w: u * u * CANT.x1 + 2 * u * t * cx + t * t * CANT.xt, n: norm([dy, -dx, 0]), cant: 2 })
+  }
+  const nM = mrows.length, ymidM = i => (mrows[i].y + mrows[i + 1].y) / 2
   const zs = new Set([-B.CAB_Z, B.CAB_Z])
   const grilles = []
-  for (const zc of B.GRILLE_ZC) for (const sg of [1, -1]) { const z0 = sg * zc - B.GRILLE_HALF, z1 = sg * zc + B.GRILLE_HALF; zs.add(z0); zs.add(z1); grilles.push([z0, z1]) }
+  for (const g of B.CANT_GRILLES) for (const sg of [1, -1]) { const z0 = Math.min(sg * g[0], sg * g[1]), z1 = Math.max(sg * g[0], sg * g[1]); zs.add(z0); zs.add(z1); grilles.push([z0, z1]) }
   const zc = [...zs].sort((a, b) => a - b)
-  const Pm = rows.map(r => zc.map(z => [r.w, r.y, z]))
-  const Nm = rows.map(r => { const n = r.th > 0 ? norm([B.SH * Math.cos(r.th), B.SW * Math.sin(r.th), 0]) : [1, 0, 0]; return zc.map(() => n) })
+  const Pm = mrows.map(r => zc.map(z => [r.w, r.y, z])), Nm = mrows.map(r => zc.map(() => r.n))
   const inGrille = k => grilles.some(g => zc[k] >= g[0] - 1e-6 && zc[k + 1] <= g[1] + 1e-6)
-  const kindM = (i, k) => (rows[i + 1].th === 0 && ymid(i) > B.GRILLE_Y0 && ymid(i) < B.GRILLE_Y1 && inGrille(k)) ? 2 : 0
-  const colorM = i => isRoof(i) ? C.roof : ymid(i) < B.SILL_Y ? C.sill : C.red
+  const kindM = (i, k) => (mrows[i].cant === CANT.g0 && mrows[i + 1].cant === CANT.g1 && inGrille(k)) ? 2 : 0
+  const colorM = i => mrows[i + 1].cant >= 0 ? C.cant : ymidM(i) < B.SILL_Y ? C.sill : C.red
   for (const mir of [1, -1]) {
     const M = mat4(0, 0, 0, 0, 0, 0, mir, 1, 1)
     paint.push(M); inner.push(M)
     emitLoft(Pm, Nm, kindM, colorM, paint, inner)
-    // skirt top and inner skirt wall along the well and the trays
-    paint.quadTo([B.XW, B.YT, -B.CAB_Z], [B.XS, B.YT, -B.CAB_Z], [B.XS, B.YT, B.CAB_Z], [B.XW, B.YT, B.CAB_Z], up, C.roof, 1, 0)
+    // roof edge top and inner skirt wall along the well and the trays
+    paint.quadTo([B.XW, B.YT, -B.CAB_Z], [CANT.xt, B.YT, -B.CAB_Z], [CANT.xt, B.YT, B.CAB_Z], [B.XW, B.YT, B.CAB_Z], up, C.cant, 1, 0)
     paint.quadTo([B.XW, B.WELL_Y, -B.WELL_Z], [B.XW, B.YT, -B.WELL_Z], [B.XW, B.YT, B.WELL_Z], [B.XW, B.WELL_Y, B.WELL_Z], [-1, 0, 0], C.roof, 1, 0)
     for (const e of [1, -1]) paint.quadTo([B.XW, B.TRAY_Y, e * B.WELL_Z], [B.XW, B.YT, e * B.WELL_Z], [B.XW, B.YT, e * B.CAB_Z], [B.XW, B.TRAY_Y, e * B.CAB_Z], [-1, 0, 0], C.roof, 1, 0)
     paint.pop(); inner.pop()
   }
-  for (const s of [1, -1]) for (const g of grilles) grille(trim, s, g[0], g[1])
+  for (const s of [1, -1]) for (const g of grilles) cantGrille(trim, s, g[0], g[1])
   // well floor, tray floors over the machine room ends, risers
   paint.quadTo([-B.XW, B.WELL_Y, -B.WELL_Z], [B.XW, B.WELL_Y, -B.WELL_Z], [B.XW, B.WELL_Y, B.WELL_Z], [-B.XW, B.WELL_Y, B.WELL_Z], up, C.well, 1.9, 0)
   inner.quadTo([-B.XW, B.WELL_Y - T, -B.WELL_Z], [B.XW, B.WELL_Y - T, -B.WELL_Z], [B.XW, B.WELL_Y - T, B.WELL_Z], [-B.XW, B.WELL_Y - T, B.WELL_Z], [0, -1, 0], C.inner, 0.9, 0)
@@ -300,19 +332,23 @@ export function buildBody() {
     paint.quadTo([-B.XW, B.WELL_Y, e * B.WELL_Z], [B.XW, B.WELL_Y, e * B.WELL_Z], [B.XW, B.TRAY_Y, e * B.WELL_Z], [-B.XW, B.TRAY_Y, e * B.WELL_Z], [0, 0, -e], C.roof, 1, 0)
     inner.quadTo([-B.XW, B.TRAY_Y - T, e * B.WELL_Z], [B.XW, B.TRAY_Y - T, e * B.WELL_Z], [B.XW, B.TRAY_Y - T, e * B.CAB_Z], [-B.XW, B.TRAY_Y - T, e * B.CAB_Z], [0, -1, 0], C.inner, 0.9, 0)
   }
-  // panel joints: cab / machine room, roof sections (thin dark lines just proud of the skin)
+  // panel joints: thin dark lines just proud of the skin. Cab / machine room joint over the wall; cant rail panels
   const seam = (z, fromY, hw = 0.004) => {
-    for (const s of [1, -1]) for (let i = 0; i < nR - 1; i++) {
-      if (rows[i].y < fromY - 1e-6) continue
-      const a = rows[i], b = rows[i + 1], na = Nm[i][0], nb = Nm[i + 1][0], e = 0.0012
-      const pa = [s * (a.w + na[0] * e), a.y + na[1] * e], pb = [s * (b.w + nb[0] * e), b.y + nb[1] * e]
-      trim.quadTo([pa[0], pa[1], z - hw], [pa[0], pa[1], z + hw], [pb[0], pb[1], z + hw], [pb[0], pb[1], z - hw], [s * na[0], na[1], 0], C.black, 0.8, 0)
+    for (const s of [1, -1]) for (let i = 0; i < nM - 1; i++) {
+      if (mrows[i].y < fromY - 1e-6) continue
+      const a = mrows[i], b = mrows[i + 1], e = 0.0012
+      const pa = [s * (a.w + a.n[0] * e), a.y + a.n[1] * e], pb = [s * (b.w + b.n[0] * e), b.y + b.n[1] * e]
+      trim.quadTo([pa[0], pa[1], z - hw], [pa[0], pa[1], z + hw], [pb[0], pb[1], z + hw], [pb[0], pb[1], z - hw], [s * a.n[0], a.n[1], 0], C.black, 0.8, 0)
     }
   }
   seam(B.CAB_Z, B.YB); seam(-B.CAB_Z, B.YB)
-  // joint between the frame sill and the side wall
-  for (const s of [1, -1]) trim.quadTo([s * (W + 0.0012), B.SILL_Y - 0.004, -B.CAB_Z], [s * (W + 0.0012), B.SILL_Y - 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, -B.CAB_Z], [s, 0, 0], C.black, 0.8, 0)
-  for (const z of [-4.8, -1.6, 1.6, 4.8]) seam(z, B.YS, 0.003)
+  for (const z of B.CANT_JOINTS) { seam(z, B.YS + 0.001, 0.003); if (z) seam(-z, B.YS + 0.001, 0.003) }
+  for (const s of [1, -1]) {
+    // joint between the frame band and the side wall; fasteners along the foot of the cant rail
+    trim.quadTo([s * (W + 0.0012), B.SILL_Y - 0.004, -B.CAB_Z], [s * (W + 0.0012), B.SILL_Y - 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, B.CAB_Z], [s * (W + 0.0012), B.SILL_Y + 0.004, -B.CAB_Z], [s, 0, 0], C.black, 0.8, 0)
+    const [bx, by] = cantAt(0.065)
+    for (let z = -6.72; z <= 6.73; z += 0.32) trim.cylAB([s * bx, by, z], [s * (bx + cantN[0] * 0.004), by + cantN[1] * 0.004, z], 0.008, 0.008, 0x8d9093, 0.4, 0.9, 6)
+  }
 
   return { paint, inner, glass, trim, rows }
 }

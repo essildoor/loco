@@ -42,9 +42,11 @@ function atlas() {
   })
   for (const n of [1, 2]) item('cab' + n, 1240 + (n - 1) * 130, 140, 120, 120, (w, h) => { c.strokeStyle = W; c.lineWidth = 5; c.strokeRect(10, 10, w - 20, h - 20); text(String(n), w / 2, h / 2 + 4, 84, W, 'center') })
   item('sand', 1240, 280, 300, 210, (w, h) => {
-    c.strokeStyle = '#08090a'; c.lineWidth = 5; c.beginPath(); c.roundRect(8, 8, w - 16, h - 60, 14); c.stroke()
-    c.fillStyle = '#9a9da0'; c.beginPath(); c.arc(w - 40, (h - 60) / 2 + 8, 11, 0, 7); c.fill(); c.fillStyle = '#08090a'; c.fillRect(w - 46, (h - 60) / 2 + 6, 12, 4)
-    text('Sand', w / 2, h - 26, 40, W, 'center')
+    c.fillStyle = '#060607'; c.beginPath(); c.roundRect(40, 30, w - 80, h - 60, 70); c.fill()
+    c.strokeStyle = '#5d6165'; c.lineWidth = 5; c.beginPath(); c.roundRect(40, 30, w - 80, h - 60, 70); c.stroke()
+    const g2 = c.createRadialGradient(w / 2 - 8, h / 2 - 8, 4, w / 2, h / 2, 46); g2.addColorStop(0, '#d6d8da'); g2.addColorStop(1, '#7c8084')
+    c.fillStyle = g2; c.beginPath(); c.arc(w / 2, h / 2, 44, 0, 7); c.fill()
+    c.fillStyle = '#b9bcbf'; c.strokeStyle = '#55585b'; c.lineWidth = 3; c.beginPath(); c.roundRect(w / 2 - 52, h / 2 - 11, 104, 22, 9); c.fill(); c.stroke()
   })
   item('plate', 920, 400, 300, 180, (w, h) => {
     const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#b9bbbd'); gr.addColorStop(1, '#8e9093'); c.fillStyle = gr; c.beginPath(); c.roundRect(2, 2, w - 4, h - 4, 10); c.fill()
@@ -65,6 +67,10 @@ function atlas() {
     c.strokeStyle = 'rgba(120,124,128,0.35)'; c.lineWidth = 2; c.beginPath(); c.roundRect(12, 12, w - 24, h - 24, 23); c.stroke()
     for (const x of [70, w - 70]) { c.fillStyle = '#8f9295'; c.beginPath(); c.arc(x, h - 34, 9, 0, 7); c.fill(); c.fillStyle = '#08090a'; c.fillRect(x - 7, h - 36, 14, 4) }
   })
+  item('panel', 0, 800, 1000, 320, (w, h) => {
+    c.strokeStyle = 'rgba(0,0,0,0.85)'; c.lineWidth = 4; c.beginPath(); c.roundRect(6, 6, w - 12, h - 12, 30); c.stroke()
+    c.strokeStyle = 'rgba(255,255,255,0.10)'; c.lineWidth = 2; c.beginPath(); c.roundRect(10, 10, w - 20, h - 20, 27); c.stroke()
+  })
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8
   return { tex, items }
 }
@@ -82,33 +88,33 @@ export function buildDecals() {
   }
   /** decal on the bowed front face of cab 1 (caller pushes the end rotation) */
   const putFront = (name, y, h, x0 = 0) => {
-    const it = items[name], w = h * it.w / it.h, [u0, u1, v0, v1] = uvOf(it), n = [0, 0, 1], NS = 8
+    const it = items[name], w = h * it.w / it.h, [u0, u1, v0, v1] = uvOf(it), n = [0, 0, 1], NS = 16
     for (let k = 0; k < NS; k++) {
       const xa = x0 - w / 2 + w * k / NS, xb = x0 - w / 2 + w * (k + 1) / NS, ua = u0 + (u1 - u0) * k / NS, ub = u0 + (u1 - u0) * (k + 1) / NS
       const z = (x, yy) => frontAt(x, yy) + 0.002
       g.quadN([xa, y - h / 2, z(xa, y - h / 2)], [xb, y - h / 2, z(xb, y - h / 2)], [xb, y + h / 2, z(xb, y + h / 2)], [xa, y + h / 2, z(xa, y + h / 2)], n, n, n, n, 0xffffff, 1, 0, [[ua, v0], [ub, v0], [ub, v1], [ua, v1]])
     }
   }
-  const W = B.W
+  const W = B.W, by = 1.30                       // lettering sits on the anthracite frame band, the red wall stays clean
   for (const [ei, ry] of [[1, 0], [2, Math.PI]]) {
     g.push(new THREE.Matrix4().makeRotationY(ry))
-    putFront('num', 1.875, 0.105); putFront('hatch', 1.625, 0.36)
+    putFront('panel', 1.845, 0.64); putFront('num', 2.085, 0.062, 0.72)
     for (const s of [1, -1]) {
       const n = [s, 0, 0]
-      put('num', [s * W, 1.98, 6.18], n, 0.125); put('uic', [s * W, 1.84, 6.18], n, 0.05)
-      put('cab' + ei, [s * W, 1.62, 6.72], n, 0.085)
-      put('hv', [s * W, 2.52, 6.45], n, 0.24)
-      put('lift', [s * W, 1.27, 6.76], n, 0.10); put('lift', [s * W, 1.27, 3.02], n, 0.10)
-      put('sand', [s * W, 1.265, 6.50], n, 0.15); put('sand', [s * W, 1.265, 3.30], n, 0.15)
-      put('earth', [s * W, 1.27, 5.3], n, 0.09)
-      put('flap', [s * W, 1.27, 4.3], n, 0.17)
+      put('num', [s * W, by + 0.055, 6.20], n, 0.085); put('uic', [s * W, by - 0.075, 6.20], n, 0.042)
+      put('cab' + ei, [s * W, 1.74, 7.90], n, 0.075)
+      put('hv', [s * W, 3.17, 6.50], n, 0.15)
+      put('lift', [s * W, 1.17, 6.80], n, 0.075); put('lift', [s * W, 1.17, 3.05], n, 0.075)
+      put('sand', [s * W, by + 0.02, 6.60], n, 0.17); put('sand', [s * W, by + 0.02, 3.35], n, 0.17)
+      put('earth', [s * W, 1.18, 5.3], n, 0.07)
+      put('flap', [s * W, by, 4.3], n, 0.17)
     }
     g.pop()
   }
   for (const s of [1, -1]) {
-    put('data', [s * W, 1.70, -s * 0.6], [s, 0, 0], 0.34)
-    put('plate', [s * W, 1.265, s * 0.9], [s, 0, 0], 0.13)
-    put('flap', [s * W, 1.27, -s * 1.9], [s, 0, 0], 0.19)
+    put('data', [s * W, by, -s * 0.75], [s, 0, 0], 0.30)
+    put('plate', [s * W, by, s * 1.9], [s, 0, 0], 0.12)
+    put('flap', [s * W, by, -s * 2.2], [s, 0, 0], 0.19)
   }
   return { geo: g, tex }
 }

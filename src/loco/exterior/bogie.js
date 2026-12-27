@@ -34,14 +34,14 @@ function wheelsetGeo() {
 }
 /** the two friction rings bolted to the web of one wheel. s: +1 for the wheel at +x */
 function discGeo(s) {
-  const g = new Geo(), f = 0x58595c
+  const g = new Geo(), f = 0x5b4a40
   g.push(mat4(0, 0, 0, 0, 0, 0, s, 1, 1))
-  g.lathe([[0.478, 0.085, 0x4a4541, 0.6, 0.6], [0.478, 0.119, f, 0.36, 1], [0.212, 0.119, 0x4a4541, 0.6, 0.6], [0.212, 0.085]], 56, f, 0.36, 1, toX(XB, 0, 0), 0.3)
-  g.lathe([[0.212, 0.05, 0x4a4541, 0.6, 0.6], [0.212, 0.016, f, 0.36, 1], [0.478, 0.016, 0x4a4541, 0.6, 0.6], [0.478, 0.05]], 56, f, 0.36, 1, toX(XB, 0, 0), 0.3)
-  for (let k = 0; k < 12; k++) {
-    const a = (k + 0.5) / 12 * Math.PI * 2
-    g.cyl(0.017, 0.006, 'x', XB + 0.1195, Math.cos(a) * 0.345, Math.sin(a) * 0.345, 0x2b2927, 0.5, 0.8, 8)
-    g.cyl(0.017, 0.006, 'x', XB + 0.0155, Math.cos(a) * 0.345, Math.sin(a) * 0.345, 0x2b2927, 0.5, 0.8, 8)
+  g.lathe([[0.535, 0.085, 0x4a4541, 0.6, 0.6], [0.535, 0.119, f, 0.5, 0.75], [0.30, 0.119, 0x4a4541, 0.6, 0.6], [0.30, 0.085]], 56, f, 0.5, 0.75, toX(XB, 0, 0), 0.3)
+  g.lathe([[0.30, 0.05, 0x4a4541, 0.6, 0.6], [0.30, 0.016, f, 0.5, 0.75], [0.535, 0.016, 0x4a4541, 0.6, 0.6], [0.535, 0.05]], 56, f, 0.5, 0.75, toX(XB, 0, 0), 0.3)
+  for (const [rr, nb, br] of [[0.492, 12, 0.016], [0.338, 12, 0.013]]) for (let k = 0; k < nb; k++) {
+    const a = (k + 0.5) / nb * Math.PI * 2
+    g.cyl(br, 0.006, 'x', XB + 0.1195, Math.cos(a) * rr, Math.sin(a) * rr, 0xa9acaf, 0.35, 1, 8)
+    g.cyl(br, 0.006, 'x', XB + 0.0155, Math.cos(a) * rr, Math.sin(a) * rr, 0xa9acaf, 0.35, 1, 8)
   }
   g.pop()
   return g
@@ -83,15 +83,15 @@ function gearboxGeo() {
 }
 /** brake caliper unit clasping the wheel at +x; dir = +1: on the outer side of the axle, -1: inboard */
 function caliperGeo(s, dir) {
-  const g = new Geo(), col = 0x2c2e31, zp = ZA + dir * 0.345
+  const g = new Geo(), col = 0x2c2e31, zp = ZA + dir * 0.42
   g.push(mat4(0, 0, 0, 0, 0, 0, s, 1, 1))
   for (const [xf, d] of [[XB + 0.119, 1], [XB + 0.016, -1]]) {
     g.box(0.022, 0.22, 0.15, xf + d * 0.012, YA, zp, 0x5d5347, 0.8, 0.1, { r: 0.004 })         // pad
     g.box(0.016, 0.24, 0.17, xf + d * 0.031, YA, zp, col, 0.6, 0.6, { r: 0.004 })            // pad holder
-    g.box(0.032, 0.075, 0.50, xf + d * 0.052, YA, zp + dir * 0.205, col, 0.6, 0.6, { r: 0.008 })  // caliper lever
+    g.box(0.032, 0.075, 0.50, xf + d * 0.052, YA, zp + dir * 0.19, col, 0.6, 0.6, { r: 0.008 })  // caliper lever
   }
   // brake cylinder across the levers, with the spring-applied parking brake part
-  const zc = ZA + dir * 0.76
+  const zc = ZA + dir * 0.80
   g.lathe([[0.03, -0.17], [0.06, -0.17], [0.078, -0.15], [0.078, 0.02], [0.092, 0.03], [0.092, 0.125], [0.07, 0.15], [0.03, 0.15]], 18, col, 0.6, 0.6, toX(XB + 0.0675, YA, zc), 0.6)
   g.tube([[XB + 0.07, YA + 0.08, zc], [XB + 0.07, YA + 0.17, zc + dir * 0.02], [XB + 0.20, YA + 0.24, zc + dir * 0.03]], 0.011, C.rubber, 0.7, 0, { radial: 6, seg: 8 })
   // hanger to the frame
@@ -102,16 +102,15 @@ function caliperGeo(s, dir) {
 }
 /** sandbox with hopper, sanding valve, pipe and nozzle aimed at the rail ahead of the wheel. s: side */
 function sandboxGeo(s) {
-  const g = new Geo(), col = C.frame, z0 = ZA + 0.19
+  const g = new Geo(), col = C.frame, ss = 0xb4b7ba, z0 = ZA + 0.19
   g.push(mat4(0, 0, 0, 0, 0, 0, s, 1, 1))
-  g.extrude([[z0, 0.64], [z0 + 0.10, 0.50], [z0 + 0.22, 0.50], [z0 + 0.32, 0.64], [z0 + 0.32, 0.95], [z0, 0.95]], 0.25, col, 0.65, 0.3, ZY(1.375), { bevel: 0.012 })
-  g.cyl(0.055, 0.03, 'y', 1.25, 0.96, z0 + 0.16, 0x7c7f82, 0.5, 0.8, 14); g.box(0.03, 0.012, 0.06, 1.25, 0.981, z0 + 0.16, C.yellow, 0.5, 0.1, { r: 0.003 })
-  g.box(0.07, 0.06, 0.08, 1.25, 0.47, z0 + 0.16, 0x45484b, 0.55, 0.7, { r: 0.008 })
-  g.tube([[1.25, 0.44, z0 + 0.16], [1.23, 0.36, z0 + 0.24], [1.05, 0.25, z0 + 0.40], [0.86, 0.15, z0 + 0.37], [0.772, 0.085, z0 + 0.29]], 0.017, 0x55585b, 0.5, 0.8, { radial: 7, seg: 20, caps: false })
-  g.cylAB([0.80, 0.105, z0 + 0.317], [0.757, 0.062, z0 + 0.262], 0.024, 0.021, C.rubber, 0.75, 0, 10)
+  g.extrude([[z0, 0.76], [z0 + 0.09, 0.66], [z0 + 0.23, 0.66], [z0 + 0.32, 0.76], [z0 + 0.32, 1.03], [z0, 1.03]], 0.25, ss, 0.34, 1, ZY(1.375), { bevel: 0.01 })
+  for (const dz of [0.03, 0.29]) for (const y of [0.80, 0.99]) g.cyl(0.011, 0.006, 'x', 1.377, y, z0 + dz, 0x6d7074, 0.4, 1, 6)
+  g.box(0.004, 0.10, 0.16, 1.377, 0.90, z0 + 0.16, 0xc9cccf, 0.3, 1, { r: 0.001 })
+  g.box(0.07, 0.06, 0.08, 1.25, 0.63, z0 + 0.16, 0x45484b, 0.55, 0.7, { r: 0.008 })
+  g.tube([[1.25, 0.60, z0 + 0.16], [1.23, 0.46, z0 + 0.24], [1.05, 0.27, z0 + 0.40], [0.86, 0.15, z0 + 0.37], [0.772, 0.085, z0 + 0.29]], 0.019, C.rubber, 0.7, 0, { radial: 7, seg: 20, caps: false })
+  g.cylAB([0.80, 0.105, z0 + 0.317], [0.757, 0.062, z0 + 0.262], 0.024, 0.021, 0x55585b, 0.5, 0.8, 10)
   g.box(0.03, 0.26, 0.04, 0.82, 0.27, z0 + 0.39, col, 0.65, 0.3, { r: 0.004 })
-  // brackets to the side beam
-  for (const dz of [0.05, 0.27]) g.box(0.06, 0.04, 0.03, 1.10, 0.86, z0 + dz, col, 0.65, 0.3, { r: 0.004 })
   g.pop()
   return g
 }
@@ -138,8 +137,8 @@ function frameGeo() {
     g.box(0.08, 0.06, 0.07, s * 1.14, 0.50, 0, col, r, 0.3, { r: 0.006 })
     g.box(0.12, 0.30, 0.10, s * 1.16, 0.76, -0.42, col, r, 0.3, { r: 0.008 })
     // guard irons ahead of the leading wheels
-    g.box(0.09, 0.46, 0.018, s * 0.752, 0.34, ZA + 0.90, col, r, 0.3, { r: 0.004 })
-    g.box(0.26, 0.05, 0.03, s * 0.86, 0.59, ZA + 0.90, col, r, 0.3, { r: 0.004 }); g.box(0.04, 0.26, 0.30, s * 0.97, 0.70, ZA + 0.76, col, r, 0.3, { r: 0.004 })
+    g.box(0.09, 0.46, 0.018, s * 0.752, 0.34, ZA + 0.95, col, r, 0.3, { r: 0.004 })
+    g.box(0.26, 0.05, 0.03, s * 0.86, 0.59, ZA + 0.95, col, r, 0.3, { r: 0.004 }); g.box(0.04, 0.26, 0.30, s * 0.97, 0.70, ZA + 0.76, col, r, 0.3, { r: 0.004 })
     // lifting lugs on top of the beam ends
     for (const e of [1, -1]) g.box(0.03, 0.05, 0.10, s * 1.0, 1.0, e * 1.85, col, r, 0.3, { r: 0.004 })
   }

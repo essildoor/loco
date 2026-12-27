@@ -25,18 +25,18 @@ export function makePaint() {
           float streak = lnoise(vec3(vLp.x * 3.0, vLp.y * 0.9, vLp.z * 26.0));
           float low = smoothstep(2.0, 1.12, vLp.y);
           float up = smoothstep(0.55, 0.97, vLn.y);
-          float wall = (1.0 - up) * smoothstep(1.4, 3.6, vLp.y) * smoothstep(0.62, 0.86, streak) * 0.22;
-          lDirt = clamp(low * low * (0.16 + 0.5 * n1) + low * 0.12 * streak + up * (0.22 + 0.4 * n1) + wall, 0.0, 1.0);
+          float wall = (1.0 - up) * smoothstep(1.4, 3.6, vLp.y) * smoothstep(0.66, 0.9, streak) * 0.10;
+          lDirt = clamp(low * low * (0.14 + 0.42 * n1) + low * 0.10 * streak + up * (0.18 + 0.34 * n1) + wall, 0.0, 1.0);
           vec3 dust = mix(vec3(0.075, 0.062, 0.048), vec3(0.05, 0.046, 0.043), up);
           diffuseColor.rgb = mix(diffuseColor.rgb, dust, lDirt * 0.5);
-          diffuseColor.rgb *= 0.94 + 0.12 * n1;
+          diffuseColor.rgb *= 0.96 + 0.07 * n1;
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor * vPbr.x, 0.92, lDirt);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = vPbr.y;`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= (1.0 - 0.9 * lDirt) * step(vPbr.x, 1.5);\nmaterial.clearcoatRoughness = mix(material.clearcoatRoughness, 0.45, lDirt);\n#endif`)
       // the sky of a game scene is far brighter against its sun than the real one: hold the sky sheen down so the
       // colour stays saturated (sun highlights are untouched)
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.4;\n#ifdef USE_CLEARCOAT\nclearcoatSpecularIndirect *= 0.4;\n#endif`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.3;\n#ifdef USE_CLEARCOAT\nclearcoatSpecularIndirect *= 0.3;\n#endif`)
   }
   m.customProgramCacheKey = () => 'loco-paint'
   return m
@@ -129,15 +129,15 @@ export function makeDecalMaterial(texture) {
 
 // ---- palette (sRGB hex) ----------------------------------------------------------------------------------------
 export const C = {
-  red: 0x7e0d11,          // body
-  graphite: 0x141517,     // front mask
-  sill: 0x25272a,         // frame / sill
-  roof: 0x878b90,         // roof skin
+  red: 0x9c060a,          // body: traffic red
+  sill: 0x2b2e31,         // frame band, buffer beam fairing (anthracite)
+  cant: 0x2b2e31,         // cant rail of the machine room
+  roof: 0x9da1a5,         // roof skin (silver grey)
   well: 0x54585c,         // roof well floor (non-slip coating)
   inner: 0x2b2e30,        // inner skin
   black: 0x0b0b0c,
   rubber: 0x101011,
-  frame: 0x1d1f22,        // bogie frame paint (black-grey)
+  frame: 0x34373a,        // bogie frame paint (anthracite)
   steel: 0x8c8f93,
   steelDark: 0x4a4d50,
   tread: 0xc9ccd0,        // polished running surface

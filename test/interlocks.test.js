@@ -1,0 +1,250 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { LocoSim } from '../src/sim/loco.js'
+import { readySim, runUntil, recorder, tapSifa } from './_helpers.js'
+
+function refused(r, pattern) {
+  assert.equal(r.ok, false, 'should be refused')
+  assert.match(r.reason, pattern)
+}
+
+test('nothing works without the battery, and desk controls need an active desk', () => {
+  const sim = new LocoSim()
+  refused(sim.set('panto', 1, 1), /battery/i)
+  refused(sim.set('mcb', 1, 1), /battery/i)
+  sim.set('battery', 1, 1)
+  refused(sim.set('panto', 1, 1), /key/i)
+  assert.equal(sim.controls.panto, 0)
+  assert.equal(sim.state.messages[0].level, 'warn')
+  assert.equal(sim.state.messages[0].text, sim.set('reverser', 1, 1).reason, 'the refusal is also a message')
+})
+
+test('main circuit breaker refuses without a pantograph on the wire', () => {
+  const sim = new LocoSim()
+  const rec = recorder(sim)
+  sim.set('battery', 1, 1)
+  sim.set('deskKey', 1, 1)
+  refused(sim.set('mcb', 1, 1), /no pantograph raised/i)
+  sim.set('panto', 1, 1)
+  sim.step(10)
+  refused(sim.set('mcb', 1, 1), /not yet on the wire/i)
+  assert.equal(sim.state.mcbClosed, false)
+  assert.equal(sim.controls.mcb, 0)
+  assert.ok(rec.first('message', (m) => m.code === 'MCB_NO_PANTO'))
+  runUntil(sim, () => sim.state.panto[1].contact, 20)
+  assert.equal(sim.set('mcb', 1, 1).ok, true)
+  assert.equal(sim.state.mcbClosed, true)
+})
+
+test('main circuit breaker refuses with the power lever not at 0 and with the emergency stop pressed', () => {
+  const sim = readySim()
+  sim.set('mcb', 0, 1)
+  assert.equal(sim.state.mcbClosed, false)
+  assert.equal(sim.state.mcbTrip, null, 'switched off by the driver is not a trip')
+  sim.set('throttle', 0.2, 1)
+  refused(sim.set('mcb', 1, 1), /power lever/i)
+  sim.set('throttle', 0, 1)
+  sim.set('emergencyStop', 1, 2)
+  refused(sim.set('mcb', 1, 1), /emergency stop/i)
+  sim.set('emergencyStop', 0, 2)
+  assert.equal(sim.set('mcb', 1, 1).ok, true)
+})
+
+test('main circuit breaker trips when the pantograph drops, on emergency stop and on battery off', () => {
+  let sim = readySim()
+  let rec = recorder(sim)
+  sim.set('panto', 0, 1)
+  assert.equal(sim.state.mcbClosed, false)
+  assert.match(rec.first('mcbOpen')[1].reason, /pantograph/)
+  sim.step(1)
+  assert.equal(sim.state.primaryVoltage, 0, 'off the wire at once')
+  sim.step(2.5)
+  assert.equal(sim.state.panto[1].h, 0, 'down in about 3 s')
+  assert.equal(sim.state.auxConverterOn, false)
+  assert.equal(sim.state.compressorOn, false)
+
+  sim = readySim()
+  rec = recorder(sim)
+  assert.equal(sim.set('emergencyStop', 1, 2).ok, true, 'the emergency stop works from any cab')
+  assert.equal(sim.state.mcbClosed, false)
+  assert.match(sim.state.mcbTrip, /emergency stop/)
+  assert.equal(sim.state.emergency, true)
+  assert.ok(rec.first('emergency'))
+  sim.step(2)
+  assert.ok(sim.state.brakePipe < 0.1, 'brake pipe vented')
+  assert.match(sim.state.tractionInhibit, /Emergency brake/)
+
+  sim = readySim()
+  sim.set('battery', 0, 1)
+  assert.equal(sim.state.mcbClosed, false)
+  assert.match(sim.state.mcbTrip, /control voltage/)
+  assert.equal(sim.state.activeCab, 0)
+  sim.step(4)
+  assert.equal(sim.state.panto[1].h, 0, 'no control voltage: the pantograph drops')
+  assert.equal(sim.state.busVoltage, 0)
+})
+
+test('no traction with the parking brake on, and the reason is given', () => {
+  const sim = readySim()
+  const s = sim.state
+  sim.set('parkingBrake', 1, 1)
+  sim.step(2)
+  assert.equal(s.parkingBrakeApplied, true)
+  assert.equal(s.tractionReady, false)
+  assert.equal(s.tractionInhibit, 'Parking brake applied')
+  assert.equal(sim.set('throttle', 1, 1).ok, true, 'the lever moves, but nothing pulls')
+  sim.step(5)
+  assert.equal(s.te, 0)
+  assert.equal(s.speed, 0)
+  // releasing the parking brake is not enough: the lever must go back to 0 first
+  sim.set('parkingBrake', 0, 1)
+  sim.step(3)
+  assert.equal(s.parkingBrakeApplied, false)
+  assert.equal(s.tractionReady, false)
+  assert.match(s.tractionInhibit, /returned to 0/)
+  assert.equal(s.speed, 0)
+  sim.set('throttle', 0, 1)
+  sim.step(0.1)
+  assert.equal(s.tractionReady, true)
+  sim.set('throttle', 0.3, 1)
+  sim.step(3)
+  assert.ok(s.speed > 0.5)
+})
+
+test('each traction condition has its plain-English reason', () => {
+  const sim = readySim()
+  const s = sim.state
+  sim.set('trainBrake', 0.5, 1)
+  sim.step(3)
+  assert.equal(s.tractionInhibit, 'Brake pipe below 4.7 bar')
+  sim.set('trainBrake', 0, 1)
+  sim.step(5)
+  assert.equal(s.tractionInhibit, null)
+  sim.set('reverser', 0, 1)
+  assert.equal(s.tractionInhibit, 'Reverser in 0')
+  sim.set('reverser', 1, 1)
+  sim.set('mcb', 0, 1)
+  assert.equal(s.tractionInhibit, 'Main circuit breaker open')
+  sim.set('mcb', 1, 1)
+  assert.equal(s.tractionInhibit, 'Auxiliary converter starting')
+  sim.step(2.1)
+  assert.equal(s.tractionInhibit, null)
+})
+
+test('reverser is locked while moving and with power on', () => {
+  const sim = readySim()
+  const s = sim.state
+  sim.set('throttle', 0.3, 1)
+  refused(sim.set('reverser', 0, 1), /power lever/i)
+  sim.step(4)
+  assert.ok(s.speedKmh > 3)
+  sim.set('throttle', 0, 1)
+  sim.step(1)
+  refused(sim.set('reverser', -1, 1), /moving/i)
+  assert.equal(s.reverser, 1)
+  assert.equal(sim.controls.reverser, 1)
+  refused(sim.set('deskKey', 0, 1), /standstill/i)
+  sim.set('trainBrake', 1, 1)
+  runUntil(sim, () => s.speed === 0, 60)
+  assert.equal(sim.set('reverser', -1, 1).ok, true)
+  assert.equal(s.direction, -1)
+})
+
+test('desk controls from the inactive cab are refused; only one desk at a time', () => {
+  const sim = readySim()
+  const s = sim.state
+  for (const [id, v] of [['throttle', 0.5], ['reverser', -1], ['panto', 0], ['mcb', 0], ['trainBrake', 1], ['locoBrake', 1], ['parkingBrake', 1], ['headlights', 2], ['afbSpeed', 40]]) {
+    refused(sim.set(id, v, 2), /cab 2 is not active/i)
+  }
+  refused(sim.press('hornHigh', 2), /not active/i)
+  refused(sim.press('sifaPedal', 2), /not active/i)
+  assert.equal(sim.controls.throttle, 0)
+  refused(sim.set('deskKey', 1, 2), /cab 1 is active/i)
+  assert.equal(s.activeCab, 1)
+  // controls that work from anywhere
+  assert.equal(sim.set('cabLight', 1, 2).ok, true)
+  assert.equal(s.lights.cab, 1)
+  assert.equal(sim.set('sifaIsolate', 1, 2).ok, true)
+  assert.equal(s.sifa.isolated, true)
+  // key off needs the reverser at 0
+  refused(sim.set('deskKey', 0, 1), /reverser/i)
+  sim.set('reverser', 0, 1)
+  assert.equal(sim.set('deskKey', 0, 1).ok, true)
+  assert.equal(s.activeCab, 0)
+  refused(sim.set('throttle', 0.5, 1), /key/i)
+  assert.equal(s.mcbClosed, true, 'the loco stays powered up without a desk')
+  assert.equal(sim.set('deskKey', 1, 2).ok, true)
+  assert.equal(s.activeCab, 2)
+  assert.equal(sim.controls.deskKeyCab, 2)
+  sim.set('reverser', 1, 2)
+  assert.equal(s.direction, -1, 'forward from cab 2 is towards cab 2')
+  refused(sim.set('throttle', 0.5, 1), /cab 1 is not active/i)
+})
+
+test('driving from cab 2 goes west, and pantograph 1 is then the rear one', () => {
+  const sim = readySim({ start: { edge: 'main', s: 2000 } }, 2)
+  const s = sim.state
+  assert.equal(s.activeCab, 2)
+  assert.ok(s.panto[0].contact && !s.panto[1].contact)
+  sim.set('throttle', 0.4, 2)
+  sim.step(5)
+  assert.ok(s.speed < -1, 'speed is negative towards cab 2')
+  assert.ok(s.pos.s < 2000)
+  assert.ok(s.te > 0)
+})
+
+test('parking brake needs 4.8 bar to release and comes back on when the air is lost', () => {
+  const sim = new LocoSim()
+  const s = sim.state
+  sim.set('battery', 1, 1)
+  sim.set('deskKey', 1, 1)
+  refused(sim.set('parkingBrake', 0, 1), /4\.8 bar/)
+  assert.equal(s.parkingBrakeApplied, true)
+
+  const sim2 = readySim()
+  const rec = recorder(sim2)
+  assert.equal(sim2.state.parkingBrakeApplied, false)
+  sim2.set('mcb', 0, 1)                       // no compressor any more
+  sim2.press('hornLow', 1)
+  sim2.press('hornHigh', 1)                   // waste the air
+  runUntil(sim2, () => sim2.state.parkingBrakeApplied, 400, 0.1)
+  assert.ok(sim2.state.mainRes < 4.4)
+  assert.equal(sim2.controls.parkingBrake, 0)
+  assert.ok(rec.first('parkingBrake', (p) => p.applied))
+  assert.ok(sim2.state.brakePipe < 4.5, 'the brake pipe cannot be held above the main reservoir')
+  assert.ok(sim2.state.brakeCyl > 0.5, 'so the automatic brake applies too')
+})
+
+test('emergency brake latches until standstill', () => {
+  const sim = readySim({ start: { edge: 'main', s: 800 } })
+  const s = sim.state
+  sim.set('throttle', 0.6, 1)
+  runUntil(sim, () => s.speedKmh > 60, 60, 1 / 60, () => { if (s.sifa.timer > 20) tapSifa(sim) })
+  sim.set('throttle', 0, 1)
+  sim.set('trainBrake', 1.25, 1)
+  sim.step(0.5)
+  assert.equal(s.emergency, true)
+  sim.set('trainBrake', 0, 1)
+  sim.step(1)
+  assert.equal(s.emergency, true, 'moving the valve back does not release it on the move')
+  assert.ok(s.brakePipe < 0.5)
+  runUntil(sim, () => s.speed === 0, 60)
+  sim.step(0.1)
+  assert.equal(s.emergency, false)
+  sim.step(12)
+  assert.ok(s.brakePipe > 4.9, 'the pipe is recharged from empty in about 10 s')
+  assert.equal(s.tractionReady, true)
+})
+
+test('overspeed: a warning above the limit + 10 km/h', () => {
+  const sim = readySim()
+  const s = sim.state
+  const rec = recorder(sim)
+  sim.set('throttle', 0.5, 1)
+  assert.equal(s.speedLimit, 25)
+  runUntil(sim, () => s.speedKmh > 36, 60)
+  const m = rec.first('message', (p) => p.code === 'OVERSPEED')
+  assert.ok(m)
+  assert.equal(m[1].level, 'warn')
+  assert.ok(m[2] > 0)
+})

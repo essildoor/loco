@@ -47,6 +47,7 @@ export function makeGlass(mat) {
   S.set({ c: wine, rough: 0.08, rim: 0.62 })
   S.grid(NU, NL + 2, (u, v, P, i, j) => { const a = u * Math.PI * 2, y = j <= NL ? lerp(Y0, YFULL, j / NL) : YFULL, r = j === 0 || j === NL + 2 ? 0 : bowlR(y) - 0.0011; P.x = Math.cos(a) * r; P.y = y; P.z = Math.sin(a) * r }, { closeU: true, orient: [0, 0.12, 0] })
   const geo = S.geometry(), mesh = new THREE.Mesh(geo, mat), pos = geo.attributes.position
+  mesh.receiveShadow = true          // or the sun would light it through the coach roof
   mesh.renderOrder = 5
   let cur = -1
   mesh.userData.setLevel = L => {
@@ -84,7 +85,7 @@ export function makeCone(mat) {
   scoop([0, 0.128, 0], 0.0305, lin('#eea4ad'), lin('#d97f8d'), B.s1, 1.5)
   scoop([0.002, 0.171, 0.003], 0.0285, lin('#f6ebc3'), lin('#ecd9a0'), B.s2, 6.5)
   const geo = S.geometry(), mesh = new THREE.SkinnedMesh(geo, mat), g = new THREE.Group()
-  g.add(R.bones[0], mesh); g.updateMatrixWorld(true); mesh.bind(R.skeleton()); mesh.frustumCulled = false
+  g.add(R.bones[0], mesh); g.updateMatrixWorld(true); mesh.bind(R.skeleton()); mesh.frustumCulled = false; mesh.receiveShadow = true
   /** eaten: 0 = untouched, 0.45 = the vanilla gone, 0.85 = the strawberry down to the cone, 1 = all gone */
   g.userData.setEaten = e => {
     const a = clamp(e / 0.45), b = clamp((e - 0.4) / 0.45), c = clamp((e - 0.85) / 0.15)
@@ -130,7 +131,7 @@ export function makeBar() {
     S.grid(14, 2, (u, v, P) => { const a = Math.PI / 2 + (u - 0.5) * 2.5, q = lab(1 - u, v); P.x = Math.cos(a) * 0.0377; P.z = Math.sin(a) * 0.0377; P.y = lerp(0.052, 0.142, v); P.u = q[0]; P.v = q[1] }, { orient: [0, 0.1, 0] })
     S.set({ c: lin('#b7a04e'), rough: 0.35, rim: 1 })
     S.grid(16, 1, (u, v, P) => { const a = u * Math.PI * 2; P.x = Math.cos(a) * 0.0149; P.z = Math.sin(a) * 0.0149; P.y = lerp(0.262, 0.284, v) }, { closeU: true, orient: [0, 0.27, 0] })
-    const m = new THREE.Mesh(S.geometry(), glassMat); m.renderOrder = 4; bottle.add(m)
+    const m = new THREE.Mesh(S.geometry(), glassMat); m.renderOrder = 4; m.receiveShadow = true; bottle.add(m)
   }
   const BREST = { p: new THREE.Vector3(CO[0] + 0.012, 0.03, CO[2] + 0.008), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0.2, 0.6, -0.16)) }
   bottle.position.copy(BREST.p); bottle.quaternion.copy(BREST.q); wine.add(bottle)
@@ -138,7 +139,7 @@ export function makeBar() {
   const GL = [[0.092, 0, -0.095], [0.118, 0, 0.012]], POUR = new THREE.Vector3(0.012, 0, 0.085)
   {
     const g0 = makeGlass(glassMat).geometry, S = new THREE.Group()
-    for (const p of GL) { const m = new THREE.Mesh(g0, glassMat); m.position.set(...p); m.renderOrder = 5; wine.add(m) }
+    for (const p of GL) { const m = new THREE.Mesh(g0, glassMat); m.position.set(...p); m.renderOrder = 5; m.receiveShadow = true; wine.add(m) }
   }
   const pourGlass = makeGlass(glassMat); pourGlass.position.copy(POUR); wine.add(pourGlass)
   const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0028, 1, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0xe9dc8c, transparent: true, opacity: 0.75, depthWrite: false })); stream.visible = false; stream.renderOrder = 6; wine.add(stream)
@@ -190,11 +191,11 @@ export function makeBar() {
     const L = new Sculpt()
     L.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.12, u: WH[0], v: WH[1] })
     L.grid(1, 1, (u, v, P) => { P.x = lerp(-X + 0.008, X - 0.008, u); const t = lerp(0.5, 1, v); P.z = lerp(Z0 + 0.006, Z1 - 0.006, t); P.y = lerp(HB, HF, t) - 0.012 }, { orient: [0, -1, -0.06] })
-    lid.add(new THREE.Mesh(L.geometry(), glassMat)); lid.children[0].renderOrder = 4
+    lid.add(new THREE.Mesh(L.geometry(), glassMat)); lid.children[0].renderOrder = 4; lid.children[0].receiveShadow = true
     const L2 = new Sculpt()
     L2.set({ c: lin('#dfeaea'), rough: 0.05, bump: 0, warm: 0, rim: 0.12, u: WH[0], v: WH[1] })
     L2.grid(1, 1, (u, v, P) => { P.x = lerp(-X + 0.008, X - 0.008, u); const t = lerp(0, 0.52, v); P.z = lerp(Z0 + 0.006, Z1 - 0.006, t); P.y = lerp(HB, HF, t) - 0.008 }, { orient: [0, -1, -0.06] })
-    ice.add(new THREE.Mesh(L2.geometry(), glassMat)); ice.children[ice.children.length - 1].renderOrder = 4
+    ice.add(new THREE.Mesh(L2.geometry(), glassMat)); ice.children[ice.children.length - 1].renderOrder = 4; ice.children[ice.children.length - 1].receiveShadow = true
     lid.userData.slide = new THREE.Vector3(0, (HB - HF) * 0.46, -(Z1 - Z0) * 0.46)
     ice.add(lid)
   }

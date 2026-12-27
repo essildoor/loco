@@ -273,7 +273,7 @@ export async function createPeople(opt = {}) {
   const sipSteps = sip()
   const giveWine = [
     [0, () => { reachTo(mum, mR, camL.mum, wReach); mR.go(wReach, null, 0.42, 0.02); mum.lookAt('player', 3.4); mum.smileGoal = 1; H.glass.out = true; H.glass.fly = 0; H.glass.dur = 0.42 }],
-    [0.42, () => { st.carryWine = false; heldGlass.visible = false; H.glass.out = false; st.mumGlass = true; st.wineLevel = 1; mumGlass.visible = true; mumGlass.userData.setLevel(1); emit('glass', { on: 'hand' }); mR.go(wToast, qToast, 0.6, 0.02); labels() }],
+    [0.42, () => { st.carryWine = false; heldGlass.visible = false; H.glass.out = false; st.mumGlass = true; st.wineLevel = 1; mumGlass.visible = true; mumGlass.userData.setLevel(1); mR.go(wToast, qToast, 0.6, 0.02); labels() }],
     [0.55, () => { emit('thanks', { who: 'mum' }); mum.nod = 0.7 }],
     [0.75, null],
     ...sip().map((s, i) => i === 3 ? [1.0, () => { emit('glass', { on: 'table' }); mum.smileGoal = 0.55; mum.next = 18 + rand() * 14; labels() }] : s),
@@ -312,8 +312,9 @@ export async function createPeople(opt = {}) {
     else if (rand() < 0.55) emit('meow', { who: k })
     labels()
   }
-  blackCat.onPurr = on => { emit('purr', { on, who: 'catBlack' }); labels() }
-  tabbyCat.onPurr = on => { emit('purr', { on, who: 'catTabby' }); labels() }
+  // one purr sound for both: on when the first starts, off when the last stops
+  blackCat.onPurr = on => { if (on || tabbyCat.purr <= 0) emit('purr', { on, who: 'catBlack' }); labels() }
+  tabbyCat.onPurr = on => { if (on || blackCat.purr <= 0) emit('purr', { on, who: 'catTabby' }); labels() }
 
   api.operate = (object, dir) => {
     const id = object?.userData?.control?.id ?? object
@@ -437,6 +438,7 @@ export async function createPeople(opt = {}) {
     const here = dist < 4 || (ins && (familyCoach == null ? dist < 16 : inCoach === familyCoach))
     const show = dist < 70
     api.mum.visible = api.boy.visible = api.catBlack.visible = api.catTabby.visible = show
+    if (!here && api.active && (blackCat.purr > 0 || tabbyCat.purr > 0)) { blackCat.purr = tabbyCat.purr = 0; emit('purr', { on: false }); labels() }   // the player has left: no purr left running
     api.active = here
     if (here && placed) {
       const near = dist < 5.2 && ins === 1
@@ -496,7 +498,7 @@ export async function createPeople(opt = {}) {
       const lv = clamp((p - 0.6) / 1.1); bar.pourGlass.userData.setLevel(st.taken ? 0 : lv)
       bar.stream.visible = flow
       if (flow) { const y1 = bar.POUR.y + 0.2385, y0 = bar.POUR.y + lerp(0.096, 0.15, lv); bar.stream.position.set(bar.POUR.x - 0.004, (y0 + y1) / 2, bar.POUR.z); bar.stream.scale.set(1, y1 - y0, 1) }
-      if (p > 1.95 && !st.taken) { st.taken = true; st.carryWine = true; bar.pourGlass.visible = false; heldGlass.visible = true; heldGlass.userData.setLevel(1); H.glass.fly = 0; H.glass.dur = 0.4; H.glass.out = false; H.glass.in = true; emit('glass', { on: 'take' }); labels() }
+      if (p > 1.95 && !st.taken) { st.taken = true; st.carryWine = true; bar.pourGlass.visible = false; heldGlass.visible = true; heldGlass.userData.setLevel(1); H.glass.fly = 0; H.glass.dur = 0.4; H.glass.out = false; H.glass.in = true; labels() }
       if (p > 3.2) { st.pour = -1; bar.pourGlass.visible = true; bar.pourGlass.userData.setLevel(0) }
     }
     if (st.scoop >= 0) {

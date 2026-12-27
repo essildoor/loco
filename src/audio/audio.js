@@ -9,7 +9,11 @@
 //                                 // tunnel and bridge are optional: left out, they are taken from the loco's own position
 //   audio.setVolume(0..1); audio.setMuted(bool)
 //   audio.door(open); audio.step('gravel'|'metal'|'floor') // extras: the player's own noises (cab door, a footstep)
-//   audio.fire(type, payload)                            // extra (dev page): the same as a sim event
+//   audio.event(type, data)                              // the coaches' own sounds (from rake.onEvent): coachDoor { open, kind },
+//                                                        //   toiletLock { locked }, toiletFlush, tap { on }, handDryer { on }, seat { sit }, tableFold
+//   audio.fire(type, payload)                            // the same call under its first name (dev page)
+// Inside a coach: update(..., { inside: 'coach', distance (to the loco), coachPos (z in the coach frame, -13.2 .. 13.2) }).
+// Announcements (chime + German speechSynthesis voice, "?announce=0" = chime only) play only while the listener is in a coach.
 //   createAudio({ context })                             // extra (dev page): build on an OfflineAudioContext to measure
 //
 // One fixed graph is built once; `update` only steers parameters (setTargetAtTime, no node creation, no allocation).
@@ -32,6 +36,10 @@
 // ASSUMPTION: the rake (state.rake, RAKE in track.js): coach bogie wheelbase 2.5 m; `couple` / `uncouple` happen at the
 //             buffer beam (heard close when the listener is outside, muffled from inside); `buffer` { speed } is any
 //             buffering up (stop block or rake), above 1.2 m/s it is a hard shunt and the couplings run in down the train.
+// ASSUMPTION: coach air conditioning runs when the rake is coupled and the locomotive's auxiliary converter is on (train
+//             supply); `passengerAlarm` { state }: any truthy state except 'braking' is "handle just pulled"; the cab
+//             buzzer sounds while state.passengerAlarm is truthy and not 'braking'. Without `coachPos` the listener
+//             is taken to sit between the bogie and the middle of the coach.
 // ASSUMPTION: level crossing warning = the older German electric bell (Laeutewerk, about two strokes a second); modern
 //             German crossings with light signals are mostly silent. Truss bridge floor beams every 5.2 m.
 // ASSUMPTION: the points are thrown by the hand lever next to the listener (the `points` event has no position);
@@ -39,7 +47,7 @@
 
 import { JUNCTION_S, SPUR_LENGTH, POINTS_ZONE, TURNOUT, trackPose, tunnelDepth, bridgeAt, RAKE } from '../sim/track.js'
 
-const EVENTS = ['couple', 'uncouple', 'doorsClosing', 'relay', 'displayBoot', 'auxCompressor', 'pantoUp', 'pantoDown', 'pantoContact', 'mcbClose', 'mcbOpen',
+const EVENTS = ['passengerAlarm', 'couple', 'uncouple', 'doorsClosing', 'relay', 'displayBoot', 'auxCompressor', 'pantoUp', 'pantoDown', 'pantoContact', 'mcbClose', 'mcbOpen',
   'compressor', 'brakeApply', 'brakeRelease', 'parkingBrake', 'sifa', 'emergency', 'points', 'buffer', 'message', 'control']
 const NOP = Object.freeze({})
 const DEFAULT_PERSP = Object.freeze({ inside: null, distance: 8, side: 1, speedOfListener: 0 })
@@ -64,7 +72,7 @@ export function createAudio(opts = {}) {
   function out() { if (eng) eng.setOut(muted || hidden ? 0 : volume) }
   function ensure() {
     if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; ctx = new AC({ latencyHint: 'interactive' }) }
-    if (!eng) { eng = buildEngine(ctx); out() }
+    if (!eng) { eng = buildEngine(ctx, { speech: !offline && typeof window !== 'undefined' && 'speechSynthesis' in window && !/[?&]announce=0/.test(window.location?.search || '') }); out() }
   }
   if (offline) ensure()
   else if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { hidden = document.hidden; out() })
@@ -74,6 +82,7 @@ export function createAudio(opts = {}) {
     resume() { ensure(); return !offline && ctx.state !== 'running' ? ctx.resume() : Promise.resolve() },
     attach(sim) { for (const type of EVENTS) sim.on(type, p => { if (live()) eng.event(type, p || NOP) }) },
     fire(type, payload) { if (live()) eng.event(type, payload || NOP) },
+    event(type, data) { if (live()) eng.event(type, data || NOP) },
     /** The cab door in the player's hand (latch, and the thud when it shuts). */
     door(open) { if (live()) eng.event('door', { open: !!open }) },
     /** One footstep of the player: 'gravel' | 'metal' (cab steps) | 'floor'. */
@@ -86,7 +95,7 @@ export function createAudio(opts = {}) {
   }
 }
 
-function buildEngine(ctx) {
+function buildEngine(ctx, opts = {}) {
   const sr = ctx.sampleRate, TOP = Math.min(16000, sr * 0.45) // an open bus filter
   let now = ctx.currentTime
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
@@ -145,7 +154,7 @@ function buildEngine(ctx) {
   chain(pre, biq('highpass', 30, 0.7), limiter, gain(0.72), soft, outGain, ctx.destination)
 
   function makeBus() { const f = biq('lowpass', TOP, 0.5), g = gain(0); chain(f, g, pre); return { in: f, out: g, f: H(f.frequency), g: H(g.gain) } }
-  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus(), self: makeBus(), train: makeBus() }
+  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus(), self: makeBus(), train: makeBus(), door: makeBus(), saloon: makeBus() }
   bus.self.g.p.value = 1; bus.self.g.v = 1 // the player's own noises (footsteps, the door in the hand): never muffled
   // Hillside echo for the horns (and a little of the birds): one delay with a damped feedback, no convolution.
   const echoIn = gain(1), echoDelay = ctx.createDelay(1.5), echoLP = biq('lowpass', 1500, 0.5), echoFb = gain(0.34), echoOut = gain(0), echoH = H(echoOut.gain)
@@ -332,7 +341,7 @@ function buildEngine(ctx) {
     const n2 = noise(PINK, 0.7), lp = biq('lowpass', 90, 0.6), g2 = gain(0); chain(n2, biq('highpass', 38, 0.7), lp, g2, bus.under.in)
     const n3 = noise(WHITE, 1.3), bp3 = biq('bandpass', 2600, 0.7), g3 = gain(0); chain(n3, bp3, g3, bus.under.in)
     const sl = osc('triangle', 5), g4 = gain(0); chain(sl, g4, bus.under.in)
-    const fl = noise(WHITE, 0.77), flb = biq('bandpass', 3100, 55), flb2 = biq('bandpass', 4350, 60), flg = gain(0); chain(fl, flb, flg, bus.under.in); chain(fl, flb2, gain(0.6), flg) // flange squeal
+    const fl = noise(WHITE, 0.77), flb = biq('bandpass', 3100, 55), flb2 = biq('bandpass', 4350, 60), flg = gain(0); chain(fl, flb, flg, bus.under.in); chain(fl, flb2, gain(0.6), flg); chain(flg, gain(0.03), bus.saloon.in) // flange squeal (faint inside a coach)
     const sa = noise(WHITE, 1.05), sab = biq('bandpass', 3600, 1.1), sam = gain(1), sag = gain(0); chain(lfoNoise(45), gain(0.5), sam.gain); chain(sa, sab, sam, sag, bus.under.in) // sanders
     return { bp: H(bp.frequency), g: H(g.gain), lp: H(lp.frequency), g2: H(g2.gain), g3: H(g3.gain), sl: H(sl.frequency), g4: H(g4.gain),
       flf: H(flb.frequency), flf2: H(flb2.frequency), flg: H(flg.gain), sag: H(sag.gain) }
@@ -404,7 +413,7 @@ function buildEngine(ctx) {
     beat.connect(gate.gain); ex.connect(gate)
     for (const [f, q, w] of [[72, 4, 1], [118, 5, 0.9], [187, 6, 0.8], [296, 7, 0.7], [455, 6, 0.5], [720, 5, 0.3], [1180, 4, 0.18]]) chain(gate, biq('bandpass', f, q), gain(w * 7), sum)
     chain(gate, biq('bandpass', 2700, 0.8), gain(0.25), sum)
-    sum.connect(bus.under.in)
+    sum.connect(bus.under.in); chain(sum, gain(0.5), bus.train.in)
     return { g: H(sum.gain), f: H(beat.frequency), mix: 0, arch: 0 }
   })()
   // The rake: rolling of five coaches, brake air along the train, the plug-door drives.
@@ -412,8 +421,29 @@ function buildEngine(ctx) {
     const n = noise(PINK2, 1.1), bp = biq('bandpass', 220, 0.5), g = gain(0); chain(n, bp, g, bus.train.in)
     const n2 = noise(PINK, 0.85), lp = biq('lowpass', 100, 0.6), g2 = gain(0); chain(n2, biq('highpass', 38, 0.7), lp, g2, bus.train.in)
     const a = noise(WHITE, 1.02), ab = biq('bandpass', 2600, 0.6), ag = gain(0); chain(a, biq('highpass', 800, 0.5), ab, biq('lowpass', 7000, 0.5), ag, bus.train.in)
-    const m = osc('sawtooth', 168), mg = gain(0); chain(m, biq('bandpass', 900, 2), mg, bus.train.in); chain(noise(WHITE, 0.8), biq('bandpass', 2300, 1), gain(0.3), mg)
+    const m = osc('sawtooth', 168), mg = gain(0); chain(m, biq('bandpass', 900, 2), mg, bus.door.in); chain(noise(WHITE, 0.8), biq('bandpass', 2300, 1), gain(0.3), mg)
     return { bp: H(bp.frequency), g: H(g.gain), lp: H(lp.frequency), g2: H(g2.gain), af: H(ab.frequency), ag: H(ag.gain), mg: H(mg.gain), mf: H(m.frequency), dBc: 0, dBp: 0 }
+  })()
+  // Coach interior: air conditioning (duct rush, a little hiss, the fan motor's hum).
+  const hvac = (() => {
+    const g = gain(0), hum = gain(0)
+    chain(noise(PINK2, 1.3), biq('bandpass', 620, 0.35), g, bus.saloon.in); chain(noise(WHITE, 0.6), biq('bandpass', 3400, 0.5), gain(0.04), g)
+    chain(osc('sine', 100), hum); chain(osc('sine', 200), gain(0.4), hum); chain(osc('triangle', 49.4), gain(0.7), hum); chain(osc('sine', 296), gain(0.25), hum); hum.connect(bus.saloon.in)
+    return { g: H(g.gain), hum: H(hum.gain) }
+  })()
+  // Washroom: water into the steel basin, the hand dryer.
+  const wash = (() => {
+    const n = noise(WHITE, 1.17), g = gain(0), ringG = gain(0.6)
+    chain(n, biq('highpass', 1200, 0.5), biq('bandpass', 3200, 0.5), g, bus.self.in); chain(lfoNoise(11), gain(0.4), ringG.gain); chain(n, biq('bandpass', 640, 7), ringG, gain(3), g)
+    const dg = gain(0), dm = osc('sawtooth', 150)
+    chain(noise(WHITE, 0.87), biq('bandpass', 1900, 0.5), dg, bus.self.in); chain(dm, biq('lowpass', 2600, 0.7), gain(0.1), dg)
+    return { tap: H(g.gain), dry: H(dg.gain), dryF: H(dm.frequency), tapT: 0, dryT: 0 }
+  })()
+  // Passenger alarm in the cab: a loud intermittent buzzer.
+  const palarm = (() => {
+    const lp = biq('lowpass', 2800, 0.7), am = gain(0.5), g = gain(0)
+    chain(osc('square', 2.6), biq('lowpass', 45, 0.5), gain(0.5), am.gain); osc('square', 640).connect(lp); osc('square', 644.5).connect(lp); chain(lp, am, g, bus.cab.in)
+    return { g: H(g.gain) }
   })()
   // Level crossing: an electric warning bell, a steel gong struck about twice a second.
   const bell = (() => {
@@ -428,7 +458,7 @@ function buildEngine(ctx) {
   // ---------------------------------------------------------------------------------------------- state memory
   const mem = {
     init: false, bp: 5, bc: 0, battery: false, compOn: false, mcb: false, sEq: 0, lastRelay: -1, lastTick: -1, wiperT: 0,
-    rbc: 0, rbp: 0, rsEq: -1e6, rakeInit: false, door: 0, lastWave: -9, coupled: false, curv: 0, curvT: 0, ownTunnel: 0, ownBridge: null, tun: 0, listenerCab: 1, inside: null, t: 0, cabHere: 1, hornZ: 0, squealWob: 0,
+    annId: null, annDone: true, pa: false, outV: 1, wasCoach: false, vest: 0, rbc: 0, rbp: 0, rsEq: -1e6, rakeInit: false, door: 0, lastWave: -9, coupled: false, curv: 0, curvT: 0, ownTunnel: 0, ownBridge: null, tun: 0, listenerCab: 1, inside: null, t: 0, cabHere: 1, hornZ: 0, squealWob: 0,
   }
 
   // ---------------------------------------------------------------------------------------------- events
@@ -506,8 +536,47 @@ function buildEngine(ctx) {
         break
       }
       case 'doorsClosing': // the closing warning: quick beeps at every door
-        for (let i = 0; i < 9; i++) { tone(bus.train, { t: i * 0.28, f: 1900, type: 'triangle', a: 0.004, hold: 0.11, d: 0.02, g: 0.08 }); tone(bus.train, { t: i * 0.28, f: 2850, a: 0.004, hold: 0.11, d: 0.02, g: 0.03 }) }
+        for (let i = 0; i < 9; i++) { tone(bus.door, { t: i * 0.28, f: 1900, type: 'triangle', a: 0.004, hold: 0.11, d: 0.02, g: 0.08 }); tone(bus.door, { t: i * 0.28, f: 2850, a: 0.004, hold: 0.11, d: 0.02, g: 0.03 }) }
         break
+      case 'passengerAlarm': { // the red handle: a hard clack, and the brake pipe venting right there in the vestibule
+        const on = !!p.state && p.state !== 'braking', b = bus.self
+        if (on && !mem.pa && mem.inside === 'coach') {
+          tone(b, { f: 210, f2: 120, d: 0.06, g: 0.3 }); burst(b, { f: 1700, q: 1.2, d: 0.03, g: 0.3, a: 0.001 }); ring(b, 0, [690, 1130, 1870], 0.2, 0.04)
+          burst(b, { t: 0.08, f: 2600, f2: 1300, q: 0.45, a: 0.01, hold: 0.7, d: 1.6, g: 0.26 })
+        } else if (!p.state && mem.pa && mem.inside === 'coach') { burst(b, { f: 1500, q: 1.5, d: 0.03, g: 0.2 }); tone(b, { f: 260, f2: 170, d: 0.04, g: 0.12 }) } // reset with the key
+        if (p.state !== 'braking') mem.pa = on
+        break
+      }
+      case 'coachDoor': {
+        const b = bus.self, op = !!p.open
+        if (p.kind === 'gangway') { // heavy sliding door between the coaches: rollers, the leaf landing in its rubber, the gangway's noise beyond
+          burst(b, { f: 2200, q: 1.5, d: 0.02, g: 0.12, a: 0.001 }); burst(b, { pink: true, f: 380, f2: op ? 520 : 300, q: 0.9, a: 0.08, hold: 0.45, d: 0.25, g: 0.16 })
+          tone(b, { t: 0.72, f: 115, f2: 65, d: 0.14, g: 0.24 }); burst(b, { t: 0.72, pink: true, type: 'lowpass', f: 700, q: 0.6, d: 0.07, g: 0.2 }); if (!op) burst(b, { t: 0.8, f: 1700, q: 2, d: 0.02, g: 0.08 })
+        } else if (p.kind === 'toilet') { // light door: handle, hinge, the leaf against its frame
+          burst(b, { f: 2600, q: 1.8, d: 0.015, g: 0.1, a: 0.001 }); tone(b, { f: 420, f2: 300, d: 0.03, g: 0.05, type: 'triangle' })
+          burst(b, { t: 0.1, pink: true, f: 900, f2: 600, q: 2, a: 0.05, hold: 0.15, d: 0.15, g: 0.03 }); if (!op) { tone(b, { t: 0.42, f: 150, f2: 95, d: 0.08, g: 0.14 }); burst(b, { t: 0.42, f: 1200, q: 1, d: 0.03, g: 0.1 }) }
+        } else { // glass saloon door: the valve's sigh, the leaf gliding, a soft stop
+          burst(b, { f: 3800, f2: 2200, q: 0.7, a: 0.01, hold: 0.04, d: 0.18, g: 0.035 }); burst(b, { pink: true, f: op ? 480 : 760, f2: op ? 820 : 430, q: 1.1, a: 0.12, hold: 0.4, d: 0.25, g: 0.07 })
+          tone(b, { t: 0.75, f: 135, f2: 85, d: 0.07, g: 0.07 }); burst(b, { t: 0.75, pink: true, type: 'lowpass', f: 500, q: 0.6, d: 0.05, g: 0.06 })
+        }
+        break
+      }
+      case 'toiletLock': burst(bus.self, { f: 2400, q: 2, d: 0.014, g: 0.14, a: 0.001 }); tone(bus.self, { f: 520, f2: 380, d: 0.03, g: 0.07, type: 'triangle' }); if (p.locked) { burst(bus.self, { t: 0.09, f: 1800, q: 2, d: 0.02, g: 0.16, a: 0.001 }); tone(bus.self, { t: 0.09, f: 300, f2: 210, d: 0.04, g: 0.09 }) } break
+      case 'toiletFlush': { // vacuum toilet: button, the valve snaps open and the bowl is sucked empty, rinse water gurgles, the valve shuts
+        const b = bus.self
+        V.switchClick(b, 0.8); tone(b, { t: 0.25, f: 130, f2: 55, a: 0.004, d: 0.18, g: 0.2 })
+        burst(b, { t: 0.25, f: 700, f2: 2600, q: 0.8, a: 0.012, hold: 0.45, d: 0.5, g: 0.24 }); burst(b, { t: 0.25, type: 'highpass', f: 3000, q: 0.5, a: 0.01, hold: 0.3, d: 0.5, g: 0.08 })
+        for (let i = 0; i < 14; i++) burst(b, { t: 0.55 + i * 0.075 + Math.random() * 0.03, f: 900 + Math.random() * 1500, q: 4, a: 0.008, d: 0.05, g: 0.07 * (1 - i / 18) }) // gurgle
+        tone(b, { t: 1.55, f: 180, f2: 110, d: 0.05, g: 0.2 }); burst(b, { t: 1.55, f: 1500, q: 1.2, d: 0.03, g: 0.16 }); burst(b, { t: 1.6, f: 4200, f2: 2500, q: 0.6, a: 0.02, hold: 0.2, d: 0.7, g: 0.05 })
+        break
+      }
+      case 'tap': wash.tapT = p.on === false ? 0 : 25; if (p.on !== false) V.switchClick(bus.self, 0.4); break
+      case 'handDryer': wash.dryT = p.on === false ? 0 : 14; if (p.on !== false) V.switchClick(bus.self, 0.5); break
+      case 'seat': // fabric, and the seat frame taking (or giving up) the weight
+        burst(bus.self, { pink: true, f: 1300, f2: 800, q: 0.6, a: 0.05, hold: 0.08, d: 0.2, g: p.sit === false ? 0.03 : 0.045 })
+        tone(bus.self, { t: p.sit === false ? 0.02 : 0.12, f: p.sit === false ? 210 : 170, f2: p.sit === false ? 250 : 140, type: 'sawtooth', a: 0.02, d: 0.1, g: 0.012 }); burst(bus.self, { t: 0.12, type: 'lowpass', f: 260, q: 0.7, d: 0.06, g: 0.06, pink: true })
+        break
+      case 'tableFold': burst(bus.self, { f: 2300, q: 2, d: 0.012, g: 0.12, a: 0.001 }); tone(bus.self, { f: 900, f2: 600, d: 0.025, g: 0.05, type: 'triangle' }); burst(bus.self, { t: 0.07, f: 1500, q: 1.5, d: 0.02, g: 0.07 }); break
       case 'step': {
         const g = 0.5 + Math.random() * 0.5
         if (p.surface === 'metal') { tone(bus.self, { f: 170, f2: 110, d: 0.06, g: 0.07 * g }); burst(bus.self, { f: 1500, q: 1.2, d: 0.03, g: 0.05 * g }); ring(bus.self, 0, [540 + Math.random() * 60, 912], 0.12, 0.012 * g) }
@@ -537,6 +606,18 @@ function buildEngine(ctx) {
       }
     }
   }
+  /** Coach public address: a three-tone chime, then (if the browser has a German voice) the next stop. */
+  function announce(name, left, level) {
+    const notes = [587.3, 740, 880]
+    for (let i = 0; i < 3; i++) { const t = i * 0.34; tone(bus.saloon, { t, f: notes[i], a: 0.008, hold: 0.05, d: 0.9, g: 0.1 * level }); tone(bus.saloon, { t, f: notes[i] * 2, a: 0.006, d: 0.4, g: 0.024 * level }); tone(bus.saloon, { t, f: notes[i] * 3.01, a: 0.004, d: 0.2, g: 0.01 * level }) }
+    if (!opts.speech || mem.outV <= 0.01) return
+    const synth = window.speechSynthesis, voices = synth.getVoices(), voice = voices.find(q => /^de[-_]AT/i.test(q.lang)) || voices.find(q => /^de/i.test(q.lang))
+    if (!voice) return
+    const u = new SpeechSynthesisUtterance(`N\u00e4chster Halt: ${name}. Ausstieg in Fahrtrichtung ${left ? 'links' : 'rechts'}.`)
+    u.voice = voice; u.lang = voice.lang; u.rate = 0.92; u.volume = clamp(0.6 * mem.outV * level, 0, 1)
+    setTimeout(() => { if (mem.wasCoach) synth.speak(u) }, 1700)
+  }
+  if (opts.speech) { try { window.speechSynthesis.getVoices() } catch (e) { opts.speech = false } } // voices load lazily: ask once now
   /** Transformer inrush: for a few supply periods the core saturates one way round: a strong 16.7 Hz-based buzz dying away. */
   function inrush() {
     const t0 = ctx.currentTime + 0.05, o = ctx.createOscillator(), g = gain(0), lp = biq('lowpass', 520, 0.6)
@@ -581,12 +662,28 @@ function buildEngine(ctx) {
       to(bus.cab.g, deskHere ? 1 : 0.04, TP); to(bus.cab.f, deskHere ? TOP : 700, TP)
       to(bus.mach.g, 0.2, TP); to(bus.mach.f, 650, TP); to(bus.under.g, 0.33 * boom, TP); to(bus.under.f, 480, TP)
       to(bus.roof.g, 0.28, TP); to(bus.roof.f, 900, TP); to(bus.horn.g, 0.4, TP); to(bus.horn.f, 1800, TP)
-      to(bus.train.g, 0.14 * boom, TP); to(bus.train.f, 420, TP); to(bus.amb.g, 0.09 * open, 0.3); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06 * open, TP)
+      to(bus.door.g, 0.04, TP); to(bus.door.f, 600, TP); to(bus.saloon.g, 0, TP); to(bus.train.g, 0.14 * boom, TP); to(bus.train.f, 420, TP); to(bus.amb.g, 0.09 * open, 0.3); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06 * open, TP)
+    } else if (inside === 'coach') {
+      // a modern long-distance coach: hushed. The rake's rolling comes up through the floor (more over a bogie), the
+      // locomotive is a faint whine from the next coach only, and through an open door in a vestibule the outside comes in.
+      const cz = persp.coachPos, az = cz === undefined || cz === null ? 6 : Math.abs(cz)
+      const bog = Math.exp(-((az - 9.5) / 3.2) * ((az - 9.5) / 3.2)), vest = sm(9.2, 11.6, az)
+      const D = state.doors, o = D ? Math.max(D.left || 0, D.right || 0, D.trackLeft || 0, D.trackRight || 0) : 0
+      const out = o * (0.2 + 0.8 * vest), near = 30 / Math.max(30, dist), far = 12 / Math.max(12, dist)
+      mem.vest = vest
+      to(bus.cab.g, 0, TP)
+      to(bus.mach.g, 0.012 * near + 0.5 * out * far, TP); to(bus.mach.f, 500 + 5000 * out, TP)
+      to(bus.under.g, 0.05 * near * boom + 0.35 * out * far, TP); to(bus.under.f, 900 + 5000 * out, TP)
+      to(bus.roof.g, 0.02 * near + 0.3 * out * far, TP); to(bus.roof.f, 800 + 4000 * out, TP); to(bus.horn.g, 0.14 * near + 0.5 * out * near, TP); to(bus.horn.f, 1200 + 3000 * out, TP)
+      to(bus.train.g, (0.09 + 0.07 * bog + 0.04 * vest) * boom + 0.3 * out, TP); to(bus.train.f, 240 + 140 * bog + 250 * vest + 2500 * out, TP)
+      to(bus.door.g, 0.25 + 0.75 * vest, TP); to(bus.door.f, 3000 + (TOP - 3000) * vest, TP); to(bus.saloon.g, 1, TP)
+      to(bus.amb.g, (0.03 + 0.75 * out) * open, 0.3); to(bus.amb.f, 600 + (TOP - 600) * out, 0.3)
+      to(bus.wind.g, 0.06 + 0.22 * sm(90, 175, v), 0.3); to(bus.wind.f, 600, TP); to(echoH, (0.03 + 0.3 * out) * open, TP)
     } else if (inside === 'machineRoom') {
       to(bus.cab.g, 0.05, TP); to(bus.cab.f, 900, TP)
       to(bus.mach.g, 1, TP); to(bus.mach.f, TOP, TP); to(bus.under.g, 0.42 * boom, TP); to(bus.under.f, 800, TP)
       to(bus.roof.g, 0.32, TP); to(bus.roof.f, 1200, TP); to(bus.horn.g, 0.25, TP); to(bus.horn.f, 1100, TP)
-      to(bus.train.g, 0.2 * boom, TP); to(bus.train.f, 600, TP); to(bus.amb.g, 0.01 * open, 0.3); to(bus.amb.f, 400, TP); to(bus.wind.g, 0.15, TP); to(bus.wind.f, 300, TP); to(echoH, 0.02 * open, TP)
+      to(bus.door.g, 0, TP); to(bus.saloon.g, 0, TP); to(bus.train.g, 0.2 * boom, TP); to(bus.train.f, 600, TP); to(bus.amb.g, 0.01 * open, 0.3); to(bus.amb.f, 400, TP); to(bus.wind.g, 0.15, TP); to(bus.wind.f, 300, TP); to(echoH, 0.02 * open, TP)
     } else {
       // an end-on listener is nearer to the horns and the pantograph of that end
       const hz = (state.direction || (act === 2 ? -1 : 1)) * 8.6, dh = Math.max(3, Math.sqrt(dist * dist + hz * hz - 1.4 * dist * hz * side))
@@ -594,13 +691,13 @@ function buildEngine(ctx) {
       to(bus.cab.g, 0.06 * att, TP); to(bus.cab.f, Math.min(1600, airLp), TP)
       to(bus.mach.g, 0.5 * att, TP); to(bus.mach.f, Math.min(6000, airLp), TP); to(bus.under.g, att * (1 + 0.15 * tun), TP); to(bus.under.f, airLp, TP)
       to(bus.roof.g, att, TP); to(bus.roof.f, airLp, TP); to(bus.horn.g, attH, TP); to(bus.horn.f, airLp, TP)
-      to(bus.train.g, 0.9 * att, TP); to(bus.train.f, airLp, TP); to(bus.amb.g, open, 0.3); to(bus.amb.f, TOP, TP); to(bus.wind.g, 1, TP); to(bus.wind.f, Math.min(8000, TOP), TP); to(echoH, (0.5 * Math.min(1, 40 / Math.max(40, dh)) + 0.12 * attH) * open, TP)
+      to(bus.door.g, 0.9 * att, TP); to(bus.door.f, airLp, TP); to(bus.saloon.g, 0, TP); to(bus.train.g, 0.9 * att, TP); to(bus.train.f, airLp, TP); to(bus.amb.g, open, 0.3); to(bus.amb.f, TOP, TP); to(bus.wind.g, 1, TP); to(bus.wind.f, Math.min(8000, TOP), TP); to(echoH, (0.5 * Math.min(1, 40 / Math.max(40, dh)) + 0.12 * attH) * open, TP)
     }
     // ---- tunnel, bridge, level crossing
-    to(tunnel.send, inside === 'cab' ? 0.6 * tun : tun, 0.25)
+    to(tunnel.send, inside === 'cab' ? 0.6 * tun : inside === 'coach' ? 0.35 * tun : tun, 0.25)
     to(tunnel.rumble, 0.4 * tun * Math.pow(clamp(v / 160, 0, 1.2), 1.2), 0.3)
     if (inside && v > 25 && (mem.tun <= 0.02) !== (tun <= 0.02)) { // the pressure wave at the portal: "whoomp"
-      const g = clamp(v / 120, 0.3, 1.1)
+      const g = clamp(v / 120, 0.3, 1.1) * (inside === 'coach' ? 0.55 : 1)
       tone(bus.self, { f: 58, f2: 30, a: 0.07, d: 0.55, g: 0.22 * g }); burst(bus.self, { pink: true, type: 'lowpass', f: 320, f2: 110, q: 0.7, a: 0.09, hold: 0.08, d: 0.6, g: 0.3 * g })
     }
     mem.tun = tun
@@ -726,9 +823,30 @@ function buildEngine(ctx) {
       const d = state.doors
       if (d) { const o = Math.max(d.left || 0, d.right || 0), sp = Math.abs(o - mem.door) / dt
         to(rake.mg, 0.05 * clamp(sp / 0.2, 0, 1), 0.06); to(rake.mf, o > mem.door ? 176 : 158, 0.1)
-        if (mem.door <= 0.002 && o > 0.002) { tone(bus.train, { f: 988, a: 0.01, hold: 0.12, d: 0.25, g: 0.05 }); tone(bus.train, { t: 0.22, f: 784, a: 0.01, hold: 0.16, d: 0.4, g: 0.05 }); V.hiss(bus.train, 0.05, 0.3, 3000, 0.3) } // release chime, the plug doors unseal
-        else if (mem.door > 0.02 && o <= 0.02) for (let i = 0; i < 3; i++) V.doorThud(bus.train, i * 0.09 + Math.random() * 0.04, 1 - i * 0.25)
+        if (mem.door <= 0.002 && o > 0.002) { tone(bus.door, { f: 988, a: 0.01, hold: 0.12, d: 0.25, g: 0.05 }); tone(bus.door, { t: 0.22, f: 784, a: 0.01, hold: 0.16, d: 0.4, g: 0.05 }); V.hiss(bus.door, 0.05, 0.3, 3000, 0.3) } // release chime, the plug doors unseal
+        else if (mem.door > 0.02 && o <= 0.02) for (let i = 0; i < 3; i++) V.doorThud(bus.door, i * 0.09 + Math.random() * 0.04, 1 - i * 0.25)
         mem.door = o } }
+
+    // ---- coach interior, washroom, passenger alarm, announcements
+    { const rk = state.rake, on = rk ? !!rk.coupled && !!state.auxConverterOn : !!state.auxConverterOn
+      to(hvac.g, on ? 0.055 : 0, 0.9); to(hvac.hum, on ? 0.0045 : 0, 0.9)
+      if (wash.tapT > 0) wash.tapT -= dt; if (wash.dryT > 0) wash.dryT -= dt
+      to(wash.tap, wash.tapT > 0 ? 0.08 : 0, 0.05); to(wash.dry, wash.dryT > 0 ? 0.2 : 0, wash.dryT > 0 ? 0.12 : 0.25); to(wash.dryF, wash.dryT > 0 ? 430 : 120, wash.dryT > 0 ? 0.15 : 0.4)
+      const pa = state.passengerAlarm; to(palarm.g, pa && pa !== 'braking' ? 0.075 : 0, 0.02)
+      const stn = state.station, coach = inside === 'coach'
+      if (stn && stn.id) {
+        if (stn.id !== mem.annId) { mem.annId = stn.id; mem.annDone = false }
+        if (stn.atPlatform) mem.annDone = true
+        else if (!mem.annDone && v > 10 && stn.distance < 900 && stn.distance > 150) {
+          mem.annDone = true
+          if (coach) { // "Naechster Halt": towards which side, as the passengers face the direction of travel
+            const side = (+stn.side || (stn.side === 'left' ? -1 : 1)) * (state.activeCab === 2 ? -1 : 1) * (state.speed < 0 ? -1 : 1)
+            announce(stn.name, side < 0, 1 - 0.65 * mem.vest)
+          }
+        }
+      }
+      if (mem.wasCoach && !coach && opts.speech) window.speechSynthesis.cancel()
+      mem.wasCoach = coach }
 
     // ---- horns, Sifa, wiper
     const hs = state.horn
@@ -752,5 +870,5 @@ function buildEngine(ctx) {
   }
   function sEquivalent(pos) { if (!pos) return -1e6; return pos.edge === 'spur' ? JUNCTION_S - (SPUR_LENGTH - pos.s) : pos.s }
 
-  return { update, event, setOut(v) { now = ctx.currentTime; to(outH, v, 0.03) } }
+  return { update, event, setOut(v) { now = ctx.currentTime; mem.outV = v; to(outH, v, 0.03) } }
 }

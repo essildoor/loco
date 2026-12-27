@@ -3,8 +3,9 @@
 // forest-road level crossing with St Andrew's crosses and whistle boards (Bue 4).
 import * as THREE from 'three'
 import { MAIN_LENGTH, PLACES, SPEED_LIMITS } from '../../sim/track.js'
-import { pose } from './trackwork.js'
-import { merge, box, cyl, rod, mesh, place, poseMatrix, quad } from './util.js'
+import { pose, sList, stations } from './trackwork.js'
+import { SPUR_LENGTH, JUNCTION_S } from '../../sim/track.js'
+import { merge, box, cyl, rod, mesh, place, poseMatrix, quad, sweep, canvasTexture } from './util.js'
 
 const C_POST = 0xa9aeb0, C_RUST = 0x5b3d2c, C_BACK = 0x8d9294
 const _m = new THREE.Matrix4()
@@ -20,7 +21,7 @@ export function buildLineside(ctx, { lxS }) {
 
   // ---- boards on posts -------------------------------------------------------------------------------------------
   // dir = +1: for trains running towards increasing s (board on their right = +Z, facing -X); -1 the other way.
-  function board(edge, s, dir, name, w, h, yc, { tri = false, off = 2.75, ground = -0.6 } = {}) {
+  function board(edge, s, dir, name, w, h, yc, { tri = false, off = 3.05, ground = -0.6 } = {}) {
     const z = dir * off, ry = -dir * Math.PI / 2
     const f = tri ? signs.triDown(name, w) : signs.face(name, w, h)
     at(edge, s, faces, place(f, [-dir * 0.012, yc, z], [0, ry, 0]))
@@ -49,9 +50,9 @@ export function buildLineside(ctx, { lxS }) {
   for (let i = 1; i <= 30; i++) {
     const s = i * 200
     if (Math.abs(s - lxS) < 12) continue
-    const a = place(signs.face('hm' + i, 0.26, 0.39), [0.011, 0.95, 2.6], [0, Math.PI / 2, 0]), b = place(signs.face('hm' + i, 0.26, 0.39), [-0.011, 0.95, 2.6], [0, -Math.PI / 2, 0])
+    const a = place(signs.face('hm' + i, 0.26, 0.39), [0.011, 0.95, 3.0], [0, Math.PI / 2, 0]), b = place(signs.face('hm' + i, 0.26, 0.39), [-0.011, 0.95, 3.0], [0, -Math.PI / 2, 0])
     at('main', s, faces, [a, b])
-    at('main', s, steel, [box(0.02, 0.41, 0.28, [0, 0.95, 2.6], C_BACK), cyl(0.025, 1.4, [0, 0.1, 2.6], C_POST, 6)])
+    at('main', s, steel, [box(0.02, 0.41, 0.28, [0, 0.95, 3.0], C_BACK), cyl(0.025, 1.4, [0, 0.1, 3.0], C_POST, 6)])
   }
   // Ne 5: where the front of the train stops at the halt
   board('main', MAIN_LENGTH - 24, 1, 'ne5', 0.50, 0.70, 2.0)
@@ -157,6 +158,28 @@ export function buildLineside(ctx, { lxS }) {
     // whistle boards 250 m out, both directions
     board('main', s - 250, 1, 'bue4', 0.50, 0.70, 1.9)
     board('main', s + 250, -1, 'bue4', 0.50, 0.70, 1.9)
+  }
+
+  // ---- concrete cable trough with lids along the south side of the main line, east of the points --------------------
+  {
+    const tex = canvasTexture(128, 64, (g, w, h) => {
+      g.fillStyle = '#b9b5ab'; g.fillRect(0, 0, w, h)
+      for (let i = 0; i < 500; i++) { const v = 150 + Math.random() * 60 | 0; g.fillStyle = `rgba(${v},${v - 3},${v - 10},0.35)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2) }
+      g.fillStyle = '#3a3835'; g.fillRect(0, 0, w, 3); g.fillStyle = '#55524d'; g.fillRect(30, 26, 14, 10); g.fillRect(84, 26, 14, 10)
+    }, { repeat: true })
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 })
+    const prof = [[[0.2, -0.66, 1], [0.2, -0.47, 0.9]], [[0.2, -0.47, 1], [-0.2, -0.47, 0]], [[-0.2, -0.47, 0.1], [-0.2, -0.66, 0]]]
+    const ranges = [[JUNCTION_S + 90, lxS - 3.2], [lxS + 3.2, MAIN_LENGTH - 4]]
+    for (const [a, b] of ranges) for (let s0 = a; s0 < b; s0 += 400) {
+      const st = stations('main', sList('main', s0, Math.min(b, s0 + 400), 20, 3), 2.55)
+      for (const q of st) q.v = q.s / 0.5
+      group.add(mesh(sweep(prof, st, {}), mat, { cast: false, name: 'cable-trough' }))
+    }
+  }
+  // ---- Ra 12 fouling point marker (Grenzzeichen) between the two roads west of the points ---------------------------
+  {
+    const p = pose('spur', SPUR_LENGTH - 47.5), mx = p.x, mz = p.z / 2
+    paintP.push(box(0.5, 0.10, 0.12, [mx, -0.50, mz], 0xf0f0ea, [0, 0.08, 0]), box(0.12, 0.102, 0.122, [mx - 0.19, -0.50, mz + 0.015], 0xc01818, [0, 0.08, 0]), box(0.12, 0.102, 0.122, [mx + 0.19, -0.50, mz - 0.015], 0xc01818, [0, 0.08, 0]))
   }
 
   group.add(mesh(merge(steel), M.steel, { name: 'lineside-steel' }))

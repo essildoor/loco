@@ -26,6 +26,7 @@ function hMast(x, y0, y1, w = 0.24) {
 function mastSupport(xw) {
   const pull = xw > 0, parts = [...hMast(MAST_OFF, -0.75, 7.95)]
   const mx = MAST_OFF - 0.13
+  parts.push(box(0.006, 0.20, 0.16, [mx + 0.002, 2.75, 0], 0xe8e8e2), box(0.006, 0.16, 0.13, [mx + 0.002, 2.5, 0], 0xe2b90c))   // mast number and high-voltage warning plates
   const low = [mx, 5.72, 0], top = [mx, 7.38, 0], head = [xw - 0.06, WIRE_Y + SYS_H - 0.03, 0]
   // mast brackets
   parts.push(box(0.10, 0.16, 0.20, [mx + 0.05, 5.72, 0], C_GALV), box(0.10, 0.16, 0.20, [mx + 0.05, 7.38, 0], C_GALV))
@@ -167,18 +168,30 @@ export function buildCatenary(ctx, opt = {}) {
   mainNodes.push({ ...node('main', -82, 0, 0.7), fixed: true })
   for (const [s, st] of [[-75, 0.2], [-45, -0.2], [-15, 0.2]]) { mainNodes.push(node('main', s, st, 0.7)); ceil.push({ edge: 'main', s, topY: 7.42, sysH: 0.7, xw: st }) }
   {
-    let s = 25, i = 0
+    // positions first, then the stagger: outside on curves, alternating on straights, but the straight supports
+    // next to a curve take that curve's outside so the wire stays near the centre through the transition
+    const list = []
     const last = MAIN_LENGTH - 24
+    const spanAt = (k) => k === 0 ? 55 : Math.abs(1 / k) >= 600 ? 50 : Math.abs(1 / k) >= 480 ? 44 : 40
+    let s = 25
     while (s < last) {
       const p = pose('main', s)
-      let side = p.k !== 0 ? (p.k > 0 ? -1 : 1) : (s < 1100 ? -1 : s > MAIN_LENGTH - 600 ? 1 : curveSide('main', s))
-      const stag = p.k !== 0 ? side * 0.30 : (i % 2 ? 0.30 : -0.30)
-      mainNodes.push(mast('main', s, side, stag)); i++
-      const spanAt = (k) => k === 0 ? 55 : Math.abs(1 / k) >= 600 ? 50 : 44
-      let next = s + Math.min(spanAt(p.k), spanAt(pose('main', Math.min(MAIN_LENGTH, s + 44)).k))
+      const side = p.k !== 0 ? (p.k > 0 ? -1 : 1) : (s < 1100 ? -1 : s > MAIN_LENGTH - 600 ? 1 : curveSide('main', s))
+      list.push({ s, k: p.k, side })
+      let next = s + Math.min(spanAt(p.k), spanAt(pose('main', Math.min(MAIN_LENGTH, s + 40)).k))
       for (const [e, a, b] of avoid) if (e === 'main' && next > a && next < b) next = b
       if (next > last && next < last + 30) next = last
       s = next
+    }
+    let alt = 1
+    for (let i = 0; i < list.length; i++) {
+      const q = list[i], prev = list[i - 1], next = list[i + 1]
+      if (q.k !== 0) q.stag = (q.k > 0 ? -1 : 1) * 0.30
+      else if (prev && prev.k !== 0) q.stag = (prev.k > 0 ? -1 : 1) * 0.30
+      else if (next && next.k !== 0) q.stag = (next.k > 0 ? -1 : 1) * 0.30
+      else { alt = -alt; q.stag = alt * 0.30 }
+      if (q.k === 0) alt = Math.sign(q.stag)
+      mainNodes.push(mast('main', q.s, q.side, q.stag))
     }
   }
   const tm = terminal('main', MAIN_LENGTH + 7, 1)
@@ -197,7 +210,8 @@ export function buildCatenary(ctx, opt = {}) {
   const ts = terminal('spur', -7, -1)
   for (const [s, st] of [[9, 0.12], [19, -0.12], [29, 0.12], [39, -0.12]]) { spurNodes.push(node('spur', s, st, 0.5)); ceil.push({ edge: 'spur', s, topY: opt.shedCeiling ?? 8.6, sysH: 0.5, xw: st }) }
   spurNodes.push(mast('spur', 65, -1, 0.30), mast('spur', 120, -1, -0.30), mast('spur', 175, -1, 0.30))
-  spurNodes.push(mast('spur', L - 144, 1, 0.30), mast('spur', L - 102, 1, 0.30), mast('spur', L - 62, 1, -0.30), mast('spur', L - 22, 1, -0.30))
+  // the two 300 m curves of the connection need short spans (sagitta = span^2 / 8R)
+  spurNodes.push(mast('spur', L - 144, 1, 0.30), mast('spur', L - 121, 1, 0.30), mast('spur', L - 97, 1, 0.30), mast('spur', L - 72, 1, 0.30), mast('spur', L - 47, 1, -0.30), mast('spur', L - 20, 1, -0.30))
   endWire(ts, spurNodes[0])
   for (let i = 0; i < spurNodes.length - 1; i++) span(W, spurNodes[i], spurNodes[i + 1])
   { // over the turnout: on beside the main wire to the mast east of the points, then up to the anchor on the next mast

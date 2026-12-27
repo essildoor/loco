@@ -173,7 +173,7 @@ export function buildDepot(ctx) {
   const AN = 2.3, AS = 8.0, RS = 12.0
   {
     const yT = -0.004, th = 0.66, r = rng(5)
-    const slab = (x0, x1, z0, z1) => { const v = 0.96 + 0.07 * r(); conc.push(tint(box(x1 - x0 - 0.02, th, z1 - z0 - 0.02, [(x0 + x1) / 2, yT - th / 2, (z0 + z1) / 2], 0xffffff, null, 3), SLAB.map(c => c * v))) }
+    const slab = (x0, x1, z0, z1) => { const v = 0.96 + 0.07 * r(); conc.push(tint(box(x1 - x0 - 0.008, th, z1 - z0 - 0.008, [(x0 + x1) / 2, yT - th / 2, (z0 + z1) / 2], 0xffffff, null, 3), SLAB.map(c => c * v))) }
     const n = Math.round((xa1 - xs1) / 4.75), dx = (xa1 - xs1) / n
     for (let i = 0; i < n; i++) {
       const x0 = xs1 + i * dx, x1 = x0 + dx

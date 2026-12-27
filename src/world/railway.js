@@ -63,5 +63,7 @@ export async function createRailway({ scene, renderer } = {}) {
     }
     for (let i = 0; i < updaters.length; i++) updaters[i](state, dt, camera)
   }
-  return { group, wireHeight: 5.5, colliders, floors, update }
+  // extras for the coordinator and the terrain: the inspection pit, the halt's path stub, the level crossing
+  const info = { pit: ctx.pit, haltPath: ctx.path, levelCrossing: { edge: 'main', s: LX_S, halfWidth: 2.8 } }
+  return { group, wireHeight: 5.5, colliders, floors, update, info }
 }

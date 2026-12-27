@@ -1,0 +1,576 @@
+// Loco audio: every sound synthesised with the Web Audio API (no samples). Owner: audio-ui.
+//
+//   const audio = createAudio()
+//   startButton.onclick = () => audio.resume()          // user gesture: creates the context and the fixed graph
+//   audio.attach(sim)                                    // subscribes to sim.on(...) events (may be called before resume)
+//   audio.update(sim.state, dt, { inside: 'cab'|'machineRoom'|null, distance, side, speedOfListener })   // every frame
+//   audio.setVolume(0..1); audio.setMuted(bool)
+//   audio.fire(type, payload)                            // extra (dev page): the same as a sim event
+//   createAudio({ context })                             // extra (dev page): build on an OfflineAudioContext to measure
+//
+// One fixed graph is built once; `update` only steers parameters (setTargetAtTime, no node creation, no allocation).
+// One-shot events (clicks, clunks, bird calls) create a few short-lived nodes each.
+//
+// Buses by where the sound is made, so the listener's place can muffle each one differently:
+//   cab   : desk controls, driver's brake valve, Sifa tone, buzzer      under : bogies, motors, gears, rolling, brake gear,
+//   mach  : machine room (converters, fans, compressor, contactors)             transformer (under the floor), dryer purge
+//   roof  : pantographs, main circuit breaker                           horn  : the air horns (with a hillside echo outdoors)
+//   amb   : wind in the trees, birds                                    wind  : air flow past the listener at speed
+//
+// ASSUMPTION: gear ratio 109:26 (4.19), 4-pole motors: stator frequency 0.593 Hz per km/h, gear mesh 7.71 Hz per km/h.
+// ASSUMPTION: inverter pulse patterns: asynchronous 550 Hz carrier below 22 Hz stator frequency, then synchronous
+//             21 / 15 / 9 / 7 / 5 pulses per period (the stepped whine of an IGBT drive); the real Vectron figures are
+//             not public, these are typical.
+// ASSUMPTION: `relay` { what }: 'battery' and anything matching /contactor|traction|converter|line|main/ is a heavy
+//             contactor clunk, the rest are small relay clicks; 'mcb', 'compressor', 'auxCompressor' are silent here
+//             because their own events (mcbClose / mcbOpen, compressor, auxCompressor) carry the sound. `brakeApply` / `brakeRelease` { kind } matching
+//             /loco|direct|indep/ is the direct brake. `inside: 'cab'` means the cab at the nearer end (`side`).
+// ASSUMPTION: the points are thrown by the hand lever next to the listener (the `points` event has no position);
+//             with { forced: true } (run through by the loco) the clank comes from under the loco.
+
+import { JUNCTION_S, SPUR_LENGTH, POINTS_ZONE, TURNOUT, trackPose } from '../sim/track.js'
+
+const EVENTS = ['relay', 'displayBoot', 'auxCompressor', 'pantoUp', 'pantoDown', 'pantoContact', 'mcbClose', 'mcbOpen',
+  'compressor', 'brakeApply', 'brakeRelease', 'parkingBrake', 'sifa', 'emergency', 'points', 'buffer', 'message', 'control']
+const NOP = Object.freeze({})
+const DEFAULT_PERSP = Object.freeze({ inside: null, distance: 8, side: 1, speedOfListener: 0 })
+
+// Rail joints exist only in the turnout (the line is welded): [main s, weight]. Insulated joints at both ends of the
+// points zone, the crossing (frog) and the stock-rail joint at the blade tips.
+const JOINTS = [[POINTS_ZONE[0] + 2, 0.7], [TURNOUT.toeS - 26, 1.0], [TURNOUT.toeS + 1, 0.6], [POINTS_ZONE[1] - 2, 0.7]]
+const AXLES = [-6.45, -3.45, 3.45, 6.45]
+// Inverter pulse patterns: n = pulses per stator period (0 = asynchronous carrier), used up to stator frequency `max`.
+const PATTERNS = [{ n: 0, max: 22 }, { n: 21, max: 28.6 }, { n: 15, max: 40 }, { n: 9, max: 66 }, { n: 7, max: 85 }, { n: 5, max: 1e9 }]
+const ASYNC_CARRIER = 550, HZ_PER_KMH = 0.593, MESH_PER_KMH = 7.71
+const HORN_HIGH = 370, HORN_LOW = 311
+
+export function createAudio(opts = {}) {
+  let ctx = opts.context || null
+  const offline = !!opts.context
+  let eng = null, volume = 1, muted = false, hidden = false
+  function out() { if (eng) eng.setOut(muted || hidden ? 0 : volume) }
+  function ensure() {
+    if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; ctx = new AC({ latencyHint: 'interactive' }) }
+    if (!eng) { eng = buildEngine(ctx); out() }
+  }
+  if (offline) ensure()
+  else if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { hidden = document.hidden; out() })
+  const live = () => eng !== null && (offline || ctx.state === 'running')
+  return {
+    /** Call from a user gesture (the Start button). Builds the graph on first call. */
+    resume() { ensure(); return !offline && ctx.state !== 'running' ? ctx.resume() : Promise.resolve() },
+    attach(sim) { for (const type of EVENTS) sim.on(type, p => { if (live()) eng.event(type, p || NOP) }) },
+    fire(type, payload) { if (live()) eng.event(type, payload || NOP) },
+    update(state, dt, persp) { if (live()) eng.update(state, dt, persp || DEFAULT_PERSP) },
+    setVolume(v) { volume = Math.min(1, Math.max(0, +v || 0)); out() },
+    setMuted(b) { muted = !!b; out() },
+    get context() { return ctx },
+    get running() { return live() },
+  }
+}
+
+function buildEngine(ctx) {
+  const sr = ctx.sampleRate, TOP = Math.min(16000, sr * 0.45) // an open bus filter
+  let now = ctx.currentTime
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
+  /** A parameter holder that remembers its last target, so `to` is free when nothing changed. */
+  const H = p => ({ p, v: p.value })
+  const to = (h, v, tc = 0.06) => {
+    if (v === h.v) return
+    if (v !== 0 && Math.abs(v - h.v) < 1e-4 + 1e-3 * Math.abs(h.v)) return
+    h.v = v; h.p.setTargetAtTime(v, now, tc)
+  }
+
+  // ---------------------------------------------------------------------------------------------- building blocks
+  function noiseBuf(seconds, pink, channels = 1) {
+    const n = Math.floor(seconds * sr), b = ctx.createBuffer(channels, n, sr)
+    for (let c = 0; c < channels; c++) {
+      const d = b.getChannelData(c)
+      if (!pink) { for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; continue }
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0
+      for (let i = 0; i < n; i++) { // Paul Kellet's pink filter
+        const w = Math.random() * 2 - 1
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852
+        b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.16; b6 = w * 0.115926
+      }
+      const F = 2048; for (let i = 0; i < F; i++) { const w = i / F; d[n - F + i] = d[n - F + i] * (1 - w) + d[0] * w } // seamless loop
+    }
+    return b
+  }
+  const WHITE = noiseBuf(4.3, false), PINK = noiseBuf(5.7, true), PINK2 = noiseBuf(6.1, true, 2), WHITE2 = noiseBuf(3.7, false, 2)
+  const LFOBUF = (() => { const b = ctx.createBuffer(1, 2048, sr), d = b.getChannelData(0); for (let i = 0; i < 2048; i++) d[i] = Math.random() * 2 - 1; d[2047] = d[0]; return b })()
+
+  const gain = (v = 0) => { const g = ctx.createGain(); g.gain.value = v; return g }
+  const biq = (type, f, q = 0.7, g = 0) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = g; return b }
+  const osc = (type, f) => { const o = ctx.createOscillator(); if (typeof type === 'string') o.type = type; else o.setPeriodicWave(type); o.frequency.value = f; o.start(); return o }
+  const noise = (buf, rate = 1) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate; s.start(0, Math.random() * buf.duration); return s }
+  /** A smooth random signal in -1..1 wandering at about `hz` (a tiny buffer played very slowly). */
+  const lfoNoise = hz => noise(LFOBUF, hz / sr)
+  const wave = amps => { const n = amps.length + 1, re = new Float32Array(n), im = new Float32Array(n); for (let i = 1; i < n; i++) im[i] = amps[i - 1]; return ctx.createPeriodicWave(re, im) }
+  const chain = (...nodes) => { for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); return nodes[nodes.length - 1] }
+
+  // ---------------------------------------------------------------------------------------------- master and buses
+  const pre = gain(0.9)
+  const limiter = ctx.createDynamicsCompressor()
+  limiter.threshold.value = -7; limiter.knee.value = 6; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.2
+  const soft = ctx.createWaveShaper() // last safety net: a gentle curve that can never exceed +-1
+  { const n = 1025, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(1.6 * x) / Math.tanh(1.6) * 0.98 } soft.curve = c }
+  const outGain = gain(1), outH = H(outGain.gain)
+  // 30 Hz high-pass first: nothing below it is audible, it would only eat the limiter's headroom
+  chain(pre, biq('highpass', 30, 0.7), limiter, gain(0.72), soft, outGain, ctx.destination)
+
+  function makeBus() { const f = biq('lowpass', TOP, 0.5), g = gain(0); chain(f, g, pre); return { in: f, f: H(f.frequency), g: H(g.gain) } }
+  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus() }
+  // Hillside echo for the horns (and a little of the birds): one delay with a damped feedback, no convolution.
+  const echoIn = gain(1), echoDelay = ctx.createDelay(1.5), echoLP = biq('lowpass', 1500, 0.5), echoFb = gain(0.34), echoOut = gain(0), echoH = H(echoOut.gain)
+  echoDelay.delayTime.value = 0.63
+  chain(echoIn, echoDelay, echoLP, echoOut, pre); chain(echoLP, echoFb, echoDelay)
+  bus.horn.in.connect(echoIn)
+
+  // ---------------------------------------------------------------------------------------------- one-shot voices
+  /** Filtered noise burst. o: { t delay, f, f2 end frequency, q, type, a attack, hold, d decay, g, pink } */
+  function burst(b, o) {
+    const t0 = ctx.currentTime + (o.t || 0), a = o.a ?? 0.002, hold = o.hold || 0, d = o.d ?? 0.08
+    const s = ctx.createBufferSource(); s.buffer = o.pink ? PINK : WHITE; s.loop = true
+    const f = biq(o.type || 'bandpass', o.f, o.q ?? 1), g = gain(0), end = t0 + a + hold + d * 1.6 + 0.03
+    if (o.f2) { f.frequency.setValueAtTime(o.f, t0); f.frequency.exponentialRampToValueAtTime(o.f2, t0 + a + hold + d) }
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(o.g, t0 + a)
+    if (hold) g.gain.setValueAtTime(o.g, t0 + a + hold)
+    g.gain.setTargetAtTime(0, t0 + a + hold, d / 4)
+    chain(s, f, g, b.in); s.start(t0, Math.random() * 3.5); s.stop(end); s.onended = () => g.disconnect()
+  }
+  /** Decaying tone. o: { t, f, f2, type, a, hold, d, g } */
+  function tone(b, o) {
+    const t0 = ctx.currentTime + (o.t || 0), a = o.a ?? 0.002, hold = o.hold || 0, d = o.d ?? 0.1
+    const s = ctx.createOscillator(); s.type = o.type || 'sine'; s.frequency.setValueAtTime(o.f, t0)
+    if (o.f2) s.frequency.exponentialRampToValueAtTime(o.f2, t0 + a + hold + d)
+    const g = gain(0), end = t0 + a + hold + d * 1.6 + 0.03
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(o.g, t0 + a)
+    if (hold) g.gain.setValueAtTime(o.g, t0 + a + hold)
+    g.gain.setTargetAtTime(0, t0 + a + hold, d / 4)
+    chain(s, g, b.in); s.start(t0); s.stop(end); s.onended = () => g.disconnect()
+  }
+  /** Struck metal: a few inharmonic partials ringing down. */
+  function ring(b, t, freqs, d, g) { for (let i = 0; i < freqs.length; i++) tone(b, { t, f: freqs[i], d: d / (1 + i * 0.35), g: g / (1 + i * 0.5), a: 0.001 }) }
+
+  const V = { // the vocabulary of short sounds
+    switchClick(b, g = 1, t = 0) { burst(b, { t, f: 3400, q: 1.6, d: 0.012, g: 0.2 * g, a: 0.001 }); tone(b, { t, f: 1300, f2: 700, d: 0.02, g: 0.06 * g, type: 'triangle', a: 0.001 }) },
+    leverTick(b, g = 1) { burst(b, { f: 1900, q: 2.2, d: 0.009, g: 0.07 * g, a: 0.001 }) },
+    relay(b, g = 1, t = 0) { // armature pulls in, bounces once
+      burst(b, { t, f: 2600, q: 2, d: 0.016, g: 0.22 * g, a: 0.001 }); tone(b, { t, f: 430, f2: 250, d: 0.035, g: 0.14 * g, type: 'triangle', a: 0.001 })
+      burst(b, { t: t + 0.019, f: 3100, q: 2, d: 0.01, g: 0.08 * g, a: 0.001 })
+    },
+    contactor(b, g = 1, t = 0) { // a big power contactor: heavy armature against its magnet, in a steel cabinet
+      tone(b, { t, f: 120, f2: 62, d: 0.13, g: 0.5 * g, a: 0.002 }); burst(b, { t, f: 850, q: 0.8, d: 0.05, g: 0.34 * g })
+      burst(b, { t, f: 3000, q: 1.2, d: 0.012, g: 0.2 * g, a: 0.001 }); burst(b, { t: t + 0.031, f: 1250, q: 1.2, d: 0.03, g: 0.12 * g })
+      ring(b, t, [612, 1043], 0.12, 0.03 * g)
+    },
+    vcb(b, closing) { // vacuum breaker: the spring drive lets go (clack), 45 ms later the contacts and the drive rod land (thump)
+      const t = 0.045
+      burst(b, { f: 1800, q: 2.5, d: 0.035, g: 0.4, a: 0.001 }); ring(b, 0, [1260, 2110, 3370], 0.16, 0.07)
+      tone(b, { t, f: closing ? 74 : 92, f2: closing ? 36 : 50, d: closing ? 0.3 : 0.2, g: 0.95, a: 0.003 })
+      burst(b, { t, type: 'lowpass', f: 520, q: 0.6, d: 0.13, g: 0.75, pink: true }); burst(b, { t, f: 2400, q: 0.8, d: 0.03, g: 0.3, a: 0.001 })
+      ring(b, t, [233, 388, 647, 931], 0.5, 0.06)                      // the roof plating answers
+      if (!closing) burst(b, { t: t + 0.07, f: 1500, q: 1.5, d: 0.03, g: 0.16 }) // the drive latches open
+    },
+    padClunk(b, g = 1) { for (let i = 0; i < 2; i++) { const t = i * 0.07; tone(b, { t, f: 150, f2: 80, d: 0.07, g: 0.2 * g }); burst(b, { t, f: 700, q: 1, d: 0.04, g: 0.16 * g }) } },
+    padRelease(b, g = 1) { for (let i = 0; i < 2; i++) { const t = i * 0.09; burst(b, { t, f: 1100, q: 1.4, d: 0.03, g: 0.1 * g }); tone(b, { t, f: 220, f2: 150, d: 0.04, g: 0.07 * g }) } },
+    hiss(b, g, d, f = 3000, t = 0) { burst(b, { t, f, f2: f * 0.6, q: 0.6, a: 0.012, hold: d * 0.35, d: d * 0.65, g }) },
+    purge(b, g = 1, t = 0) { // air dryer regeneration blast: "pshhht"
+      burst(b, { t, type: 'highpass', f: 1800, q: 0.5, a: 0.006, hold: 0.22, d: 0.9, g: 0.3 * g }); burst(b, { t, f: 4200, f2: 1600, q: 0.7, a: 0.006, hold: 0.2, d: 0.7, g: 0.3 * g })
+      tone(b, { t, f: 180, f2: 90, d: 0.05, g: 0.15 * g })
+    },
+    railJoint(b, g, heavy) { // one wheelset over a joint
+      tone(b, { f: heavy ? 82 : 98, f2: 50, d: 0.1, g: 0.5 * g, a: 0.002 }); burst(b, { f: 520, q: 1.1, d: 0.05, g: 0.4 * g, a: 0.001 })
+      burst(b, { f: 2300, q: 3, d: 0.025, g: 0.12 * g, a: 0.001 }); if (heavy) ring(b, 0, [318, 517], 0.14, 0.05 * g)
+    },
+    wireClack(b, t = 0, g = 1) { // the carbon strip meets the contact wire: a dry clack, the wire sings, the head bounces once
+      burst(b, { t, f: 2900, q: 1.5, d: 0.014, g: 0.36 * g, a: 0.001 }); tone(b, { t, f: 520, f2: 330, d: 0.05, g: 0.16 * g, type: 'triangle' })
+      ring(b, t, [176, 311, 468, 742], 0.9, 0.05 * g)
+    },
+    crow(b, g) {
+      const n = 2 + Math.floor(Math.random() * 3), base = 430 + Math.random() * 90
+      for (let i = 0; i < n; i++) {
+        const t0 = ctx.currentTime + i * (0.36 + Math.random() * 0.06), d = 0.24
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(base * 1.12, t0); o.frequency.exponentialRampToValueAtTime(base * 0.86, t0 + d)
+        const rasp = ctx.createOscillator(); rasp.type = 'square'; rasp.frequency.value = 58 + Math.random() * 10
+        const rg = gain(g * 0.55), f1 = biq('bandpass', 1450, 2.2), f2 = biq('peaking', 2900, 2, 8), e = gain(0)
+        e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(g, t0 + 0.03); e.gain.setValueAtTime(g, t0 + d * 0.6); e.gain.setTargetAtTime(0, t0 + d * 0.6, 0.035)
+        chain(o, f1, f2, e, b.in); chain(rasp, rg, e.gain); o.start(t0); rasp.start(t0); o.stop(t0 + d + 0.25); rasp.stop(t0 + d + 0.25); o.onended = () => e.disconnect()
+      }
+    },
+    woodpecker(b, g) {
+      const n = 11 + Math.floor(Math.random() * 7), iv = 0.046 + Math.random() * 0.006, f = 1050 + Math.random() * 400
+      for (let i = 0; i < n; i++) { const env = Math.sin(Math.PI * (i + 1.5) / (n + 2)); burst(b, { t: i * iv, f, q: 7, d: 0.02, g: g * 2.2 * env, a: 0.001 }); tone(b, { t: i * iv, f: f * 0.5, d: 0.015, g: g * 0.5 * env, a: 0.001 }) }
+    },
+    tit(b, g) { const f = 3700 + Math.random() * 700, n = 2 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) { tone(b, { t: i * 0.19, f, f2: f * 0.97, a: 0.01, hold: 0.04, d: 0.05, g }); tone(b, { t: i * 0.19 + 0.09, f: f * 0.78, a: 0.01, hold: 0.03, d: 0.05, g: g * 0.8 }) } },
+  }
+
+  // ---------------------------------------------------------------------------------------------- the fixed graph
+  // Transformer: magnetostriction at twice the supply frequency (2 x 16.7 = 33.3 Hz) with its harmonics; the core
+  // growls a little (slow random amplitude wander) and louder under load.
+  const hum = (() => {
+    const o = osc(wave([1.0, 0.85, 0.72, 0.5, 0.3, 0.26, 0.14, 0.12, 0.07, 0.06, 0.03, 0.03]), 100 / 3)
+    const o2 = osc(wave([0, 0.5, 0.2, 0.4, 0, 0.2]), 100 / 3 * 1.004) // the second winding half, a hair off: slow beating
+    const am = gain(1), g = gain(0), lp = biq('lowpass', 700, 0.5)
+    chain(lfoNoise(19), gain(0.22), am.gain); chain(o, am, lp, g, bus.under.in); o2.connect(am)
+    return { g: H(g.gain) }
+  })()
+  // Auxiliary converter: the steady high note of its IGBT bridge with 100 Hz sidebands from the 50 Hz output.
+  const conv = (() => {
+    const g = gain(0), m = osc('sine', 100), c1 = osc('sine', 1800), c2 = osc('sine', 3600), c3 = osc('triangle', 150)
+    chain(m, gain(55), c1.frequency); chain(m, gain(110), c2.frequency)
+    chain(c1, gain(1), g); chain(c2, gain(0.35), g); chain(c3, gain(0.5), g); g.connect(bus.mach.in)
+    return { g: H(g.gain) }
+  })()
+  // Cooling towers: two big axial fans (12 blades, 1450 rpm at full speed: 290 Hz blade pass), a hair apart in speed.
+  const fans = (() => {
+    const nA = noise(PINK), bp = biq('bandpass', 300, 0.55), gA = gain(0)
+    const nB = noise(WHITE, 0.9), hp = biq('highpass', 1400, 0.5), lp = biq('lowpass', 5500, 0.5), gB = gain(0)
+    const t1 = osc('triangle', 20), t2 = osc('triangle', 20), t3 = osc('sine', 40), gT = gain(0)
+    chain(nA, bp, gA, bus.mach.in); chain(nB, hp, lp, gB, bus.mach.in); t1.connect(gT); t2.connect(gT); chain(t3, gain(0.4), gT); gT.connect(bus.mach.in)
+    return { bp: H(bp.frequency), gA: H(gA.gain), gB: H(gB.gain), gT: H(gT.gain), f1: H(t1.frequency), f2: H(t2.frequency), f3: H(t3.frequency) }
+  })()
+  // Traction motor blowers: smaller, faster radial fans.
+  const blow = (() => {
+    const n = noise(WHITE, 1.1), bp = biq('bandpass', 500, 0.8), gN = gain(0), t = osc('sawtooth', 30), lp = biq('lowpass', 2400, 0.6), gT = gain(0)
+    chain(n, bp, gN, bus.mach.in); chain(t, lp, gT, bus.mach.in)
+    return { bp: H(bp.frequency), gN: H(gN.gain), gT: H(gT.gain), f: H(t.frequency) }
+  })()
+  // Main compressor: an oil-free piston machine at 1470 rpm (24.5 Hz): thump of the strokes, pulsing intake rush, motor.
+  const comp = (() => {
+    const pulse = wave([0.35, 0.55, 0.8, 0.85, 0.7, 0.6, 0.5, 0.4, 0.3, 0.24, 0.18, 0.12, 0.08])
+    const o = osc(pulse, 3), lp = biq('lowpass', 340, 0.7), am = gain(1), half = osc('sine', 1.5), g = gain(0)
+    chain(half, gain(0.4), am.gain); chain(o, lp, am, g)
+    const n = noise(WHITE, 0.8), bp = biq('bandpass', 950, 0.6), rush = gain(0.5); chain(o, gain(0.45), rush.gain); chain(n, bp, rush, gain(0.9), g)
+    const mot = osc('triangle', 6), whirr = osc('sine', 90); chain(mot, gain(0.25), g); chain(whirr, gain(0.05), g)
+    g.connect(bus.mach.in); chain(g, gain(0.35), bus.under.in)
+    return { g: H(g.gain), f: H(o.frequency), fh: H(half.frequency), fm: H(mot.frequency), fw: H(whirr.frequency), rate: 0 }
+  })()
+  // Auxiliary (pantograph) compressor: a small battery-fed piston compressor, fast and buzzy.
+  const auxc = (() => {
+    const o = osc('sawtooth', 10), bp = biq('bandpass', 340, 0.8), g = gain(0)
+    const n = noise(WHITE, 1.2), nb = biq('bandpass', 1500, 0.9), ng = gain(0.4); chain(o, gain(0.4), ng.gain)
+    const w = osc('triangle', 100)
+    chain(o, bp, g); chain(n, nb, ng, g); chain(w, gain(0.12), g); g.connect(bus.mach.in); chain(g, gain(0.5), bus.cab.in) // it sits in the cabinet behind cab 1
+    return { g: H(g.gain), f: H(o.frequency), fw: H(w.frequency), rate: 0 }
+  })()
+  // Traction: inverter pulse-pattern tones around the carrier and twice the carrier, 6th-harmonic torque growl, gear mesh.
+  const trac = (() => {
+    const sum = gain(0), lp = biq('lowpass', 4200, 0.5)
+    const types = ['triangle', 'triangle', 'sine', 'sine', 'sine', 'sine']
+    const o = [], g = []
+    for (let i = 0; i < 6; i++) { const oo = osc(types[i], 400 + i * 50), gg = gain(0); chain(oo, gg, sum); o.push(H(oo.frequency)); g.push(H(gg.gain)) }
+    const gr = osc('sawtooth', 6), grl = biq('lowpass', 200, 0.7), grg = gain(0); chain(gr, grl, grg, sum)
+    chain(sum, lp, bus.under.in); chain(lp, gain(0.7), bus.mach.in)
+    const ge = osc('triangle', 10), ge2 = osc('sine', 20), geg = gain(0); ge.connect(geg); chain(ge2, gain(0.45), geg); geg.connect(bus.under.in)
+    return { sum: H(sum.gain), o, g, gr: H(gr.frequency), grl: H(grl.frequency), grg: H(grg.gain), ge: H(ge.frequency), ge2: H(ge2.frequency), geg: H(geg.gain), pat: 0, brake: 0 }
+  })()
+  const TR_W = [1.0, 0.9, 0.55, 0.5, 0.3, 0.3], BR_W = [0.55, 0.5, 1.0, 0.9, 0.18, 0.5]
+  // Rolling: wheel-rail roar, low rumble, rail hiss, the faint sleeper-passing note (0.6 m spacing).
+  const roll = (() => {
+    const n = noise(PINK2), bp = biq('bandpass', 200, 0.5), g = gain(0); chain(n, bp, g, bus.under.in)
+    const n2 = noise(PINK, 0.7), lp = biq('lowpass', 90, 0.6), g2 = gain(0); chain(n2, biq('highpass', 38, 0.7), lp, g2, bus.under.in)
+    const n3 = noise(WHITE, 1.3), bp3 = biq('bandpass', 2600, 0.7), g3 = gain(0); chain(n3, bp3, g3, bus.under.in)
+    const sl = osc('triangle', 5), g4 = gain(0); chain(sl, g4, bus.under.in)
+    const fl = noise(WHITE, 0.77), flb = biq('bandpass', 3100, 55), flb2 = biq('bandpass', 4350, 60), flg = gain(0); chain(fl, flb, flg, bus.under.in); chain(fl, flb2, gain(0.6), flg) // flange squeal
+    const sa = noise(WHITE, 1.05), sab = biq('bandpass', 3600, 1.1), sam = gain(1), sag = gain(0); chain(lfoNoise(45), gain(0.5), sam.gain); chain(sa, sab, sam, sag, bus.under.in) // sanders
+    return { bp: H(bp.frequency), g: H(g.gain), lp: H(lp.frequency), g2: H(g2.gain), g3: H(g3.gain), sl: H(sl.frequency), g4: H(g4.gain),
+      flf: H(flb.frequency), flf2: H(flb2.frequency), flg: H(flg.gain), sag: H(sag.gain) }
+  })()
+  const wind = (() => { const n = noise(PINK2, 0.8), lp = biq('lowpass', 300, 0.6), g = gain(0); chain(n, lp, g, bus.wind.in); return { lp: H(lp.frequency), g: H(g.gain) } })()
+  // Air: brake pipe exhaust and feed at the driver's brake valve (cab), cylinder fill and exhaust under the frame.
+  const air = (() => {
+    const mk = (b, type, f, q, rate) => { const n = noise(WHITE, rate), hp = biq('highpass', f * 0.3, 0.5), bp = biq(type, f, q), g = gain(0); chain(n, hp, bp, biq('lowpass', 7500, 0.5), g, b.in); return { g: H(g.gain), f: H(bp.frequency), node: g } }
+    const bpEx = mk(bus.cab, 'bandpass', 2800, 0.5, 1), bpFill = mk(bus.cab, 'bandpass', 1300, 0.8, 0.9), bcIn = mk(bus.under, 'bandpass', 1700, 0.7, 1.15), bcEx = mk(bus.under, 'bandpass', 3400, 0.6, 0.95)
+    chain(bpEx.node, gain(0.35), bus.under.in); chain(bpFill.node, gain(0.5), bus.mach.in)
+    return { bpEx, bpFill, bcIn, bcEx, dBp: 0, dBc: 0 }
+  })()
+  // Friction brake: disc and pad. Grinding with the wheel's rotation, narrow squeal bands just before the stand.
+  const fric = (() => {
+    const n = noise(PINK, 1.2), bp = biq('bandpass', 620, 1.1), am = gain(1), g = gain(0); chain(lfoNoise(14), gain(0.45), am.gain); chain(n, bp, am, g, bus.under.in)
+    const w = noise(WHITE, 0.83), s1 = biq('bandpass', 2150, 45), s2 = biq('bandpass', 3320, 55), sam = gain(0.6), sg = gain(0)
+    chain(lfoNoise(2.2), gain(0.4), sam.gain); chain(w, s1, sam, sg, bus.under.in); chain(w, s2, gain(0.5), sam)
+    const r = noise(PINK, 0.9), rb = biq('bandpass', 950, 0.6), rg = gain(0); chain(r, rb, rg, bus.under.in)
+    return { g: H(g.gain), sg: H(sg.gain), s1: H(s1.frequency), s2: H(s2.frequency), rg: H(rg.gain) }
+  })()
+  // Horns: two diaphragm air horns. Each: two slightly detuned reedy oscillators through the bell's resonance, plus breath.
+  const hornWave = wave([1.5, 1.05, 0.85, 0.72, 0.76, 0.6, 0.46, 0.36, 0.3, 0.22, 0.16, 0.12, 0.09, 0.07, 0.05, 0.04])
+  function makeHorn(f) {
+    const o1 = osc(hornWave, f * 0.9985), o2 = osc(hornWave, f * 1.0025), mix = gain(0.5), pk = biq('peaking', f * 3.4, 0.8, 5), lp = biq('lowpass', 5200, 0.6), env = gain(0)
+    o1.connect(mix); o2.connect(mix); chain(mix, pk, lp, env, bus.horn.in)
+    const n = noise(WHITE, 0.9 + f / 3000), nb = biq('bandpass', f * 3, 1.5), ng = gain(0); chain(n, nb, ng, bus.horn.in)
+    return { f, o1: o1.frequency, o2: o2.frequency, env: env.gain, ng: ng.gain, on: false }
+  }
+  const horns = [makeHorn(HORN_HIGH), makeHorn(HORN_LOW)]
+  function setHorn(h, on) {
+    if (h.on === on) return
+    h.on = on
+    const t = now
+    for (const p of [h.o1, h.o2, h.env, h.ng]) p.cancelScheduledValues(t)
+    if (on) { // the diaphragm starts flat and breathy, then locks on to its note
+      h.o1.setValueAtTime(h.f * 0.9985 * 0.94, t); h.o1.setTargetAtTime(h.f * 0.9985, t, 0.035)
+      h.o2.setValueAtTime(h.f * 1.0025 * 0.94, t); h.o2.setTargetAtTime(h.f * 1.0025, t, 0.045)
+      h.env.setTargetAtTime(0.42, t, 0.03)
+      h.ng.setTargetAtTime(0.5, t, 0.008); h.ng.setTargetAtTime(0.05, t + 0.06, 0.07)
+    } else {
+      h.env.setTargetAtTime(0, t, 0.05); h.ng.setTargetAtTime(0, t, 0.09)
+      h.o1.setTargetAtTime(h.f * 0.955, t, 0.09); h.o2.setTargetAtTime(h.f * 0.955, t, 0.09)
+    }
+  }
+  // Sifa warning tone (cab).
+  const sifa = (() => { const o = osc('triangle', 990), o2 = osc('sine', 1980), g = gain(0); o.connect(g); chain(o2, gain(0.35), g); g.connect(bus.cab.in); return { g: H(g.gain) } })()
+  // Pantograph: air to the lifting bellows, the joints of the arm moving, the strip sliding along the wire at speed.
+  const panto = (() => {
+    const n = noise(WHITE, 1.07), bp = biq('bandpass', 4200, 0.9), g = gain(0); chain(n, bp, g, bus.roof.in)
+    const m = noise(PINK, 1.4), mb = biq('bandpass', 330, 2), am = gain(1), mg = gain(0); chain(lfoNoise(9), gain(0.6), am.gain); chain(m, mb, am, mg, bus.roof.in)
+    const cr = osc('sawtooth', 61), crl = biq('bandpass', 760, 3); chain(cr, crl, gain(0.25), am) // the knuckle bearing creaks
+    const s = noise(WHITE, 0.71), sb = biq('bandpass', 6200, 0.8), sg = gain(0); chain(s, sb, sg, bus.roof.in)
+    return { g: H(g.gain), f: H(bp.frequency), mg: H(mg.gain), sg: H(sg.gain), prevH: [0, 0], init: false }
+  })()
+  // Ambience: wind in the autumn trees (body + dry-leaf rustle, in slow gusts).
+  const amb = (() => {
+    const n = noise(PINK2, 0.9), bp = biq('bandpass', 650, 0.4), g = gain(0); chain(n, bp, g, bus.amb.in)
+    const l = noise(WHITE2, 1), lb = biq('bandpass', 5200, 0.7), lam = gain(0.7), lg = gain(0); chain(lfoNoise(6), gain(0.3), lam.gain); chain(l, lb, lam, lg, bus.amb.in)
+    const birdLP = biq('lowpass', 3600, 0.5), birdG = gain(1); chain(birdLP, birdG, bus.amb.in); chain(birdG, gain(0.5), echoIn)
+    return { g: H(g.gain), bp: H(bp.frequency), lg: H(lg.gain), bird: { in: birdLP }, t: Math.random() * 100, next: 2.5 }
+  })()
+
+  // ---------------------------------------------------------------------------------------------- state memory
+  const mem = {
+    init: false, bp: 5, bc: 0, battery: false, compOn: false, mcb: false, sEq: 0, lastRelay: -1, lastTick: -1, wiperT: 0,
+    curv: 0, curvT: 0, listenerCab: 1, inside: null, t: 0, cabHere: 1, hornZ: 0, squealWob: 0,
+  }
+
+  // ---------------------------------------------------------------------------------------------- events
+  function cabAudible(cab) { return !cab || cab === mem.listenerCab }
+  function event(type, p) {
+    now = ctx.currentTime
+    switch (type) {
+      case 'relay': {
+        mem.lastRelay = now
+        const what = String(p.what || '')
+        if (what === 'mcb' || what === 'compressor' || what === 'auxCompressor') break // their own events carry the sound
+        if (/batt/i.test(what)) { V.contactor(bus.mach, 1); V.contactor(bus.cab, 0.35) } // in the cabinet on the cab's rear wall
+        else if (/contactor|traction|converter|line|main/i.test(what)) { V.contactor(bus.mach, 0.7); V.relay(bus.cab, 0.2) }
+        else { V.relay(bus.mach, 1); V.relay(bus.cab, 0.3) }
+        break
+      }
+      case 'displayBoot': tone(bus.cab, { f: 1568, a: 0.004, hold: 0.05, d: 0.03, g: 0.05 }); tone(bus.cab, { t: 0.1, f: 2093, a: 0.004, hold: 0.07, d: 0.05, g: 0.05 }); break
+      case 'auxCompressor': V.relay(bus.mach, 0.8); V.relay(bus.cab, 0.25); break
+      case 'pantoUp': V.hiss(bus.roof, 0.05, 0.5, 4500); break                 // the panto valve opens
+      case 'pantoDown': V.hiss(bus.roof, 0.16, 0.7, 3000); burst(bus.roof, { f: 900, q: 1, d: 0.03, g: 0.1 }); break // quick-drop exhaust
+      case 'pantoContact': V.wireClack(bus.roof, 0, 1); V.wireClack(bus.roof, 0.11, 0.4); break
+      case 'mcbClose': V.vcb(bus.roof, true); inrush(); break
+      case 'mcbOpen': V.vcb(bus.roof, false); break
+      case 'compressor': V.contactor(bus.mach, 0.7); break
+      case 'brakeApply': case 'brakeRelease': {
+        V.leverTick(bus.cab, 1.2)
+        if (/loco|direct|indep/i.test(String(p.kind || ''))) V.hiss(bus.cab, type === 'brakeApply' ? 0.05 : 0.09, type === 'brakeApply' ? 0.35 : 0.5, type === 'brakeApply' ? 2000 : 3200)
+        break
+      }
+      case 'parkingBrake':
+        if (p.applied) { V.hiss(bus.under, 0.16, 0.9, 2800); V.padClunk(bus.under, 1.1) }   // springs take over as their cylinders vent
+        else { V.hiss(bus.under, 0.08, 1.1, 1700); burst(bus.under, { t: 0.9, f: 1000, q: 1.3, d: 0.04, g: 0.12 }); tone(bus.under, { t: 0.9, f: 200, f2: 130, d: 0.05, g: 0.1 }) }
+        break
+      case 'sifa': if (p.stage === 3) { V.relay(bus.cab, 0.8); V.switchClick(bus.cab, 0.8, 0.05) } break
+      case 'emergency': // the pipe is dumped: loud and fast
+        burst(bus.cab, { f: 2400, f2: 1300, q: 0.45, a: 0.008, hold: 0.5, d: 1.4, g: 0.5 }); burst(bus.under, { f: 2200, f2: 900, q: 0.5, a: 0.008, hold: 0.5, d: 1.6, g: 0.32 })
+        V.relay(bus.cab, 1)
+        break
+      case 'points': { // hand lever thrown over: the blades slide across and the weight lands
+        const b = p.forced ? bus.under : amb.bird // by hand: beside the listener (ambience path); forced: under the wheels
+        burst(b, { pink: true, type: 'lowpass', f: 500, q: 0.7, a: 0.05, hold: 0.25, d: 0.2, g: 0.25 }); tone(b, { t: 0.36, f: 105, f2: 60, d: 0.14, g: 0.5 })
+        burst(b, { t: 0.36, f: 900, q: 1, d: 0.05, g: 0.35 }); ring(b, 0.36, [287, 466, 803], 0.3, 0.06); burst(b, { t: 0.5, f: 1700, q: 2, d: 0.025, g: 0.14 })
+        break
+      }
+      case 'buffer': {
+        const g = clamp((Math.abs(p.speed) || 0.5) / 2, 0.15, 1.2)
+        tone(bus.under, { f: 66, f2: 30, d: 0.45, g: 0.9 * g }); burst(bus.under, { pink: true, type: 'lowpass', f: 700, q: 0.6, d: 0.2, g: 0.8 * g })
+        ring(bus.under, 0, [212, 347, 563, 921, 1480], 0.9, 0.12 * g); burst(bus.under, { f: 2600, q: 1, d: 0.03, g: 0.3 * g })
+        break
+      }
+      case 'message':
+        if (p.level === 'fault') for (let i = 0; i < 3; i++) tone(bus.cab, { t: i * 0.24, f: 2300, type: 'square', a: 0.004, hold: 0.13, d: 0.03, g: 0.085 })
+        break
+      case 'control': {
+        if (!cabAudible(p.cab) && p.id !== 'battery') break
+        const b = bus.cab
+        switch (p.id) {
+          case 'throttle': case 'trainBrake': case 'locoBrake': case 'afbSpeed':
+            if (now - mem.lastTick > 0.07) { mem.lastTick = now; V.leverTick(b, p.id === 'trainBrake' ? 1.3 : 1) } break
+          case 'battery': tone(b, { f: 190, f2: 95, d: 0.06, g: 0.22 }); burst(b, { f: 2100, q: 1.2, d: 0.02, g: 0.2 }); break
+          case 'deskKey': V.switchClick(b, 0.7); V.switchClick(b, 0.9, 0.09); break
+          case 'reverser': burst(b, { f: 1500, q: 1.5, d: 0.02, g: 0.16 }); tone(b, { f: 300, f2: 200, d: 0.03, g: 0.1 }); break
+          case 'emergencyStop': tone(b, { f: 150, f2: 75, d: 0.08, g: 0.3 }); burst(b, { f: 1100, q: 0.9, d: 0.04, g: 0.3 }); V.switchClick(b, 1, 0.03); break
+          case 'sifaPedal': case 'hornHigh': case 'hornLow': case 'sander': burst(b, { type: 'lowpass', f: 650, q: 0.7, d: 0.03, g: 0.1 }); break
+          default: V.switchClick(b, 1)
+        }
+        break
+      }
+    }
+  }
+  /** Transformer inrush: for a few supply periods the core saturates one way round: a strong 16.7 Hz-based buzz dying away. */
+  function inrush() {
+    const t0 = ctx.currentTime + 0.05, o = ctx.createOscillator(), g = gain(0), lp = biq('lowpass', 520, 0.6)
+    o.setPeriodicWave(inrushWave); o.frequency.value = 50 / 3
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.5, t0 + 0.02); g.gain.setTargetAtTime(0, t0 + 0.04, 0.16)
+    chain(o, lp, g, bus.under.in); o.start(t0); o.stop(t0 + 1.2); o.onended = () => g.disconnect()
+  }
+  const inrushWave = wave([0.5, 1, 0.75, 0.85, 0.55, 0.6, 0.45, 0.4, 0.3, 0.3, 0.2, 0.2, 0.14, 0.12, 0.1, 0.08])
+
+  // ---------------------------------------------------------------------------------------------- per-frame steering
+  function update(state, dt, persp) {
+    now = ctx.currentTime
+    if (!(dt > 0)) dt = 1 / 60
+    if (dt > 0.25) dt = 0.25
+    mem.t += dt
+    const v = state.speedKmh || 0, vms = Math.abs(state.speed ?? v / 3.6), te = state.te || 0
+    const load = clamp(Math.abs(te) / 300, 0, 1)
+    const bpNow = state.brakePipe ?? 5, bcNow = state.brakeCyl ?? 0
+    if (!mem.init) { mem.init = true; mem.bp = bpNow; mem.bc = bcNow; mem.battery = !!state.batteryOn; mem.compOn = !!state.compressorOn; mem.sEq = sEquivalent(state.pos) }
+
+    // ---- where the listener is
+    const inside = persp.inside || null, dist = Math.max(0, persp.distance ?? 8), side = persp.side < 0 ? -1 : 1
+    mem.listenerCab = side > 0 ? 1 : 2; mem.inside = inside
+    const act = state.activeCab || 0
+    const deskHere = inside === 'cab' && (act === 0 || act === mem.listenerCab)
+    let att = 1, airLp = TOP
+    if (!inside) { att = 5 / Math.max(5, dist); airLp = clamp(20000 / (1 + dist / 110), 700, TOP) }
+    const TP = 0.12
+    if (inside === 'cab') {
+      to(bus.cab.g, deskHere ? 1 : 0.04, TP); to(bus.cab.f, deskHere ? TOP : 700, TP)
+      to(bus.mach.g, 0.2, TP); to(bus.mach.f, 650, TP); to(bus.under.g, 0.33, TP); to(bus.under.f, 480, TP)
+      to(bus.roof.g, 0.28, TP); to(bus.roof.f, 900, TP); to(bus.horn.g, 0.4, TP); to(bus.horn.f, 1800, TP)
+      to(bus.amb.g, 0.05, TP); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06, TP)
+    } else if (inside === 'machineRoom') {
+      to(bus.cab.g, 0.05, TP); to(bus.cab.f, 900, TP)
+      to(bus.mach.g, 1, TP); to(bus.mach.f, TOP, TP); to(bus.under.g, 0.42, TP); to(bus.under.f, 800, TP)
+      to(bus.roof.g, 0.32, TP); to(bus.roof.f, 1200, TP); to(bus.horn.g, 0.25, TP); to(bus.horn.f, 1100, TP)
+      to(bus.amb.g, 0.01, TP); to(bus.amb.f, 400, TP); to(bus.wind.g, 0.15, TP); to(bus.wind.f, 300, TP); to(echoH, 0.02, TP)
+    } else {
+      // an end-on listener is nearer to the horns and the pantograph of that end
+      const hz = (state.direction || (act === 2 ? -1 : 1)) * 8.6, dh = Math.max(3, Math.sqrt(dist * dist + hz * hz - 1.4 * dist * hz * side))
+      const attH = Math.min(1, 6 / dh)
+      to(bus.cab.g, 0.06 * att, TP); to(bus.cab.f, Math.min(1600, airLp), TP)
+      to(bus.mach.g, 0.5 * att, TP); to(bus.mach.f, Math.min(6000, airLp), TP); to(bus.under.g, att, TP); to(bus.under.f, airLp, TP)
+      to(bus.roof.g, att, TP); to(bus.roof.f, airLp, TP); to(bus.horn.g, attH, TP); to(bus.horn.f, airLp, TP)
+      to(bus.amb.g, 1, TP); to(bus.amb.f, TOP, TP); to(bus.wind.g, 1, TP); to(bus.wind.f, Math.min(8000, TOP), TP); to(echoH, 0.5 * Math.min(1, 40 / Math.max(40, dh)) + 0.12 * attH, TP)
+    }
+
+    // ---- 110 V side
+    if (!!state.batteryOn !== mem.battery) { mem.battery = !!state.batteryOn; if (now - mem.lastRelay > 0.25) { V.contactor(bus.mach, 1); V.contactor(bus.cab, 0.35) } }
+    { const on = state.auxCompressorOn ? 1 : 0; auxc.rate += (on - auxc.rate) * Math.min(1, dt / (on ? 0.18 : 0.3))
+      to(auxc.f, 8 + 40 * auxc.rate, 0.03); to(auxc.fw, 80 + 520 * auxc.rate, 0.03); to(auxc.g, auxc.rate > 0.02 ? 0.22 * auxc.rate : 0, 0.04) }
+
+    // ---- high voltage side
+    const trOn = state.transformerOn ?? state.mcbClosed
+    to(hum.g, trOn ? 0.085 * (0.75 + 0.5 * load) : 0, trOn ? 0.08 : 0.05)
+    to(conv.g, state.auxConverterOn ? 0.016 : 0, 0.25)
+    { const x = state.fans ? state.fans.cooling || 0 : 0, x2 = x * x, f = 18 + 272 * x
+      to(fans.bp, 240 + 640 * x); to(fans.gA, 0.55 * x2); to(fans.gB, 0.11 * x2 * x); to(fans.gT, 0.035 * x2)
+      to(fans.f1, f); to(fans.f2, f * 1.017); to(fans.f3, f * 2) }
+    { const x = state.fans ? state.fans.motorBlowers || 0 : 0, x2 = x * x
+      to(blow.bp, 380 + 1500 * x); to(blow.gN, 0.2 * x2); to(blow.gT, 0.016 * x2); to(blow.f, 30 + 490 * x) }
+    { const on = !!state.compressorOn
+      if (on !== mem.compOn) { mem.compOn = on; if (!on) { V.purge(bus.under, 0.7, 0.9); V.purge(bus.mach, 0.4, 0.9) } }
+      comp.rate += ((on ? 1 : 0) - comp.rate) * Math.min(1, dt / (on ? 0.45 : 0.6))
+      const f = 2 + 22.5 * comp.rate
+      to(comp.f, f, 0.03); to(comp.fh, f / 2, 0.03); to(comp.fm, f * 2, 0.03); to(comp.fw, f * 30, 0.03); to(comp.g, comp.rate > 0.02 ? 0.15 * Math.min(1, comp.rate * 1.5) : 0, 0.05) }
+
+    // ---- pantographs
+    { let move = 0, up = 0, dn = 0, contact = false
+      const ps = state.panto
+      if (ps) for (let i = 0; i < 2; i++) {
+        const h = ps[i] ? ps[i].h || 0 : 0, was = panto.init ? panto.prevH[i] : h, d = (h - was) / dt
+        if (Math.abs(d) > move) move = Math.abs(d)
+        if (d > 0.005) up = 1; else if (d < -0.005) dn = 1
+        if (was > 0.03 && h <= 0.03 && d < 0) { tone(bus.roof, { f: 140, f2: 70, d: 0.1, g: 0.3 }); burst(bus.roof, { f: 800, q: 1, d: 0.05, g: 0.25 }); ring(bus.roof, 0, [410, 690], 0.2, 0.04) } // back on its rests
+        panto.prevH[i] = h; if (ps[i] && ps[i].contact) contact = true
+      }
+      panto.init = true
+      const m = clamp(move / 0.12, 0, 1)
+      to(panto.mg, 0.23 * m, 0.08); to(panto.g, up ? 0.045 : dn ? 0.09 * m : 0, 0.1); to(panto.f, dn ? 2800 : 4300, 0.1)
+      to(panto.sg, contact ? 0.03 * Math.pow(v / 160, 1.6) : 0, 0.2) }
+
+    // ---- traction
+    { const f1 = Math.max(0.4, v * HZ_PER_KMH + 0.9 * te / 300)
+      if (trac.pat < PATTERNS.length - 1 && f1 > PATTERNS[trac.pat].max) trac.pat++
+      else if (trac.pat > 0 && f1 < PATTERNS[trac.pat - 1].max * 0.94) trac.pat--
+      const n = PATTERNS[trac.pat].n, fc = n ? n * f1 : ASYNC_CARRIER
+      trac.brake += ((te < -1 ? 1 : 0) - trac.brake) * Math.min(1, dt / 0.2)
+      const bm = trac.brake, A = load > 0.004 ? Math.pow(load, 0.55) : 0, FT = 0.018
+      to(trac.o[0], Math.max(20, fc - 2 * f1), FT); to(trac.o[1], fc + 2 * f1, FT); to(trac.o[2], 2 * fc - f1, FT); to(trac.o[3], 2 * fc + f1, FT)
+      to(trac.o[4], Math.max(20, fc - 4 * f1), FT); to(trac.o[5], fc + 4 * f1, FT)
+      for (let i = 0; i < 6; i++) to(trac.g[i], 0.32 * (TR_W[i] + (BR_W[i] - TR_W[i]) * bm), 0.1)
+      to(trac.sum, 0.17 * A, 0.07)
+      to(trac.gr, Math.max(8, 6 * f1), FT); to(trac.grl, clamp(30 * f1, 120, 1500), 0.05); to(trac.grg, 0.7 * (1 - 0.6 * bm) * (1 - sm(18, 55, f1)), 0.1)
+      const fg = Math.max(10, v * MESH_PER_KMH)
+      to(trac.ge, fg, 0.03); to(trac.ge2, fg * 2, 0.03); to(trac.geg, v > 1 ? 0.05 * Math.pow(v / 160, 0.8) * (0.3 + 0.7 * load) : 0, 0.1) }
+
+    // ---- rolling
+    { const x = clamp(v / 160, 0, 1.2)
+      to(roll.bp, 170 + 5.2 * v); to(roll.g, 0.75 * Math.pow(x, 1.4), 0.1); to(roll.lp, 70 + 0.9 * v); to(roll.g2, 0.7 * x, 0.1)
+      to(roll.g3, 0.1 * x * x, 0.1); to(roll.sl, Math.max(4, vms / 0.6), 0.05); to(roll.g4, vms > 2 ? 0.03 * Math.min(1, x * 2) : 0, 0.15)
+      to(roll.sag, state.sanding ? 0.12 : 0, 0.05)
+      // rail joints of the turnout: every wheelset over every joint
+      const sEq = sEquivalent(state.pos), prev = mem.sEq
+      if (sEq !== prev && Math.abs(sEq - prev) < 20 && vms > 0.3 && sEq > POINTS_ZONE[0] - 12 && sEq < POINTS_ZONE[1] + 12) {
+        const g = clamp(vms / 11, 0.25, 0.85)
+        for (let j = 0; j < JOINTS.length; j++) for (let a = 0; a < 4; a++) {
+          const x0 = prev + AXLES[a] - JOINTS[j][0], x1 = sEq + AXLES[a] - JOINTS[j][0]
+          if ((x0 < 0) !== (x1 < 0)) V.railJoint(bus.under, g * JOINTS[j][1], j === 1)
+        }
+      }
+      mem.sEq = sEq
+      // flange squeal in the 300 m curves of the turnout and the spur, at low speed
+      mem.curvT -= dt
+      if (mem.curvT <= 0) { mem.curvT = 0.25; mem.curv = state.pos && vms > 0.5 ? Math.abs(trackPose(state.pos.edge, state.pos.s).k) : 0 }
+      const sq = mem.curv > 1 / 340 ? sm(3, 9, v) * (1 - sm(32, 48, v)) : 0
+      mem.squealWob = Math.sin(mem.t * 0.9) * Math.sin(mem.t * 0.37 + 1)
+      to(roll.flg, sq * 1.2 * Math.max(0, mem.squealWob * 1.5 - 0.3), 0.15); to(roll.flf, 3100 + 60 * Math.sin(mem.t * 2.3), 0.1); to(roll.flf2, 4350 + 80 * Math.sin(mem.t * 1.7), 0.1) }
+    { const va = inside ? vms : Math.abs(persp.speedOfListener || 0), x = clamp(va / 45, 0, 1.2); to(wind.lp, 250 + 14 * va, 0.2); to(wind.g, 0.5 * x * x, 0.2) }
+
+    // ---- air and friction brake
+    { const k = Math.min(1, dt / 0.12)
+      air.dBp += ((bpNow - mem.bp) / dt - air.dBp) * k; air.dBc += ((bcNow - mem.bc) / dt - air.dBc) * k
+      const ex = air.dBp < -0.012 ? -air.dBp : 0, fill = air.dBp > 0.012 ? air.dBp : 0
+      to(air.bpEx.g, Math.min(0.42, 0.13 * Math.sqrt(ex / 0.3)), 0.05); to(air.bpEx.f, ex > 1.2 ? 1900 : 2800, 0.08)
+      to(air.bpFill.g, Math.min(0.16, 0.09 * Math.sqrt(fill / 0.3)), 0.07)
+      const bin = air.dBc > 0.02 ? air.dBc : 0, bex = air.dBc < -0.02 ? -air.dBc : 0
+      to(air.bcIn.g, Math.min(0.14, 0.07 * Math.sqrt(bin)), 0.05); to(air.bcEx.g, Math.min(0.2, 0.11 * Math.sqrt(bex)), 0.05)
+      if (mem.bc < 0.25 && bcNow >= 0.25) V.padClunk(bus.under, 1)
+      else if (mem.bc > 0.12 && bcNow <= 0.12) V.padRelease(bus.under, 1)
+      mem.bp = bpNow; mem.bc = bcNow
+      const p = clamp(bcNow / 3.8, 0, 1) + (state.parkingBrakeApplied && vms > 0.05 ? 0.5 : 0)
+      const low = sm(0.15, 1.5, v) * (1 - sm(7, 18, v))
+      to(fric.g, 0.22 * p * low, 0.08); to(fric.sg, 1.6 * p * sm(0.2, 1.2, v) * (1 - sm(4, 9, v)), 0.12)
+      to(fric.s1, 2150 + 50 * Math.sin(mem.t * 3.1), 0.1); to(fric.s2, 3320 + 70 * Math.sin(mem.t * 2.2 + 1), 0.1)
+      to(fric.rg, 0.16 * p * clamp(v / 60, 0, 1), 0.1) }
+
+    // ---- horns, Sifa, wiper
+    const hs = state.horn
+    setHorn(horns[0], !!(hs && hs.high)); setHorn(horns[1], !!(hs && hs.low))
+    { const s = state.sifa; to(sifa.g, s && s.stage >= 2 && !s.isolated ? 0.085 : 0, 0.012) }
+    if (state.wiper) {
+      mem.wiperT -= dt
+      if (mem.wiperT <= 0 && deskHere) { mem.wiperT = state.wiper === 2 ? 1.35 : 4.5
+        burst(bus.cab, { pink: true, f: 520, f2: 1500, q: 1.3, a: 0.12, hold: 0.1, d: 0.25, g: 0.035 }); burst(bus.cab, { t: 0.62, pink: true, f: 1500, f2: 520, q: 1.3, a: 0.12, hold: 0.1, d: 0.25, g: 0.035 })
+        tone(bus.cab, { f: 96, a: 0.05, hold: 1.0, d: 0.1, g: 0.012, type: 'triangle' }) }
+    } else mem.wiperT = 0
+
+    // ---- ambience
+    amb.t += dt
+    { const gust = 0.5 + 0.3 * Math.sin(amb.t * 0.21) + 0.2 * Math.sin(amb.t * 0.083 + 1.3) + 0.12 * Math.sin(amb.t * 0.57 + 0.4), g2 = gust * gust
+      to(amb.g, 0.028 + 0.1 * g2, 0.5); to(amb.bp, 480 + 500 * gust, 0.5); to(amb.lg, 0.005 + 0.038 * g2 * gust, 0.4)
+      amb.next -= dt
+      if (amb.next <= 0) { amb.next = 7 + Math.random() * 16
+        if (inside !== 'machineRoom') { const r = Math.random(), far = 0.35 + Math.random() * 0.65
+          if (r < 0.45) V.crow(amb.bird, 0.028 * far); else if (r < 0.75) V.woodpecker(amb.bird, 0.016 * far); else V.tit(amb.bird, 0.008 * far) } } }
+  }
+  function sEquivalent(pos) { if (!pos) return -1e6; return pos.edge === 'spur' ? JUNCTION_S - (SPUR_LENGTH - pos.s) : pos.s }
+
+  return { update, event, setOut(v) { now = ctx.currentTime; to(outH, v, 0.03) } }
+}

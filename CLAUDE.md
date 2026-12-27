@@ -43,8 +43,14 @@ electrified branch in wild country, autumn forest, distant mountains, low aftern
 - Metres, kilograms, seconds, bar (gauge) for air. Y up.
 - **World:** +X east, +Z south, rail top y = 0 on every track (the line is level). Track layout and topology:
   `src/sim/track.js` (read it: `trackPose`, `sampleEdge`, `nearestTrack`, `PLACES`, `SPEED_LIMITS`, `TURNOUT`).
-  Main line 6,033 m west to east, depot spur 374 m joining at the junction J = world origin; the depot road is parallel
-  to the main line 15.2 m south of it, x from -373 (buffer stop) to -143. Sun: low in the south-west.
+  **The main line is a closed loop of 15,190 m** (owner, 2026-12-27): s = 0 at the north tunnel portal (-600, 0),
+  east past the junction J = world origin (s = 600) and the halt (platform s = 5,783 ... 6,013, now a through
+  station), round the east curve, back west along the south side of the valley (z about +430 ... +770), into the
+  **turning tunnel** at the south portal (-600, +600) (s = `TUNNEL_S0` = 14,008): 120 m straight west, a half circle
+  of 300 m radius about (-720, +300), 120 m straight east, out of the north portal at s = MAIN_LENGTH = s 0. s wraps
+  (`trackPose` and `advance` take any s; `inTunnel(edge, s)`; `PLACES.tunnel`). Line bounding box: x -1,020 ... 5,915,
+  z -428 ... +767. Depot spur 374 m joining at J; the depot road is parallel to the main line 15.2 m south of it,
+  x from -373 (buffer stop) to -143. Sun: low in the south-west.
 - **Locomotive frame** (the loco root group): origin on the track centre line at rail top, at the middle of the loco.
   **+Z = towards cab 1 (front), +Y up, +X = the left side when facing +Z.** Length along Z.
 

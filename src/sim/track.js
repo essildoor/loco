@@ -4,7 +4,10 @@
 // A heading h is the direction of travel in the XZ plane: dir = (cos h, 0, sin h). h = 0 is east, h = +90 deg is south.
 //
 // Two edges:
-//   main : s = 0 (west limit, just before the tunnel portal) ... MAIN_LENGTH (buffer stop of the terminus halt)
+//   main : a CLOSED LOOP (owner, 2026-12-27: "make the main track circular so it never ends"). s = 0 at the west
+//          tunnel portal by the depot (x = -600), increasing eastwards past the junction and the halt, round the east
+//          curve, back west along the south side of the valley, and through the turning tunnel (Kehrtunnel) that
+//          comes out again at s = MAIN_LENGTH = s 0. s wraps: trackPose and advance take any s.
 //   spur : s = 0 (depot buffer stop) ... SPUR_LENGTH (the junction, where it joins the main line heading east)
 // The junction J is at the world origin, main s = JUNCTION_S. The turnout's toe is east of J, so:
 //   eastbound from the spur or from main-west  -> onto main-east (trailing move)
@@ -46,21 +49,57 @@ function evalPath(path, s) {
 
 // ---- main line -------------------------------------------------------------------------------------------------
 export const JUNCTION_S = 600
-const mainPath = buildPath(-JUNCTION_S, 0, 0, [
-  { len: 600, tag: 'west' },            // tunnel side, passes the depot
+const OUTBOUND = [
+  { len: 600, tag: 'west' },            // out of the tunnel, past the depot
   { len: 500, tag: 'junction' },        // junction, turnout, first straight
   { arc: -35, r: 600 },                 // left (north)
   { len: 400 },
   { arc: 60, r: 500 },                  // right (south)
   { len: 700 },
-  { arc: -50, r: 450 },                 // left: the tightest curve of the line
+  { arc: -50, r: 450 },                 // left: the tightest curve of the outbound side
   { len: 300 },
   { arc: 40, r: 700 },
   { len: 900 },
   { arc: -30, r: 500 },
-  { len: 600, tag: 'halt' },            // the terminus halt: platform along the last 250 m, buffer stop at the end
-])
+  { len: 600, tag: 'halt' },            // the halt (a through station now): platform along the last 250 m of this straight
+]
+/** Main s of the east end of the halt straight (where the line used to end). */
+export const HALT_END_S = buildPath(-JUNCTION_S, 0, 0, OUTBOUND).length
+/** The turning tunnel: 120 m straight, a half circle of 300 m radius inside the mountain, 120 m straight. */
+export const TUNNEL = { straight: 120, radius: 300 }
+// The way back. Two straights (c, a) are solved so that the loop closes exactly on (-600, 0) heading east.
+const returnLeg = (c, a) => [
+  { len: 150 },
+  { arc: 195, r: 500, tag: 'eastCurve' }, // the east curve: round to the west (heading 180 deg), on the south side
+  { len: 600 },
+  { arc: 25, r: 700 },                  // towards the north-west
+  { len: c },
+  { arc: -40, r: 600 },                 // towards the south-west
+  { len: 500 },
+  { arc: 15, r: 800 },                  // west again
+  { len: a },
+  { arc: -12, r: 900 }, { len: 300 }, { arc: 24, r: 900 }, { len: 300 }, { arc: -12, r: 900 },   // an S-bend
+  { len: 700 },                         // straight up to the south portal at (-600, +600)
+  { len: TUNNEL.straight, tag: 'tunnel' },
+  { arc: 180, r: TUNNEL.radius, tag: 'tunnel' },   // right, through north, to east: comes out 600 m north of where it went in
+  { len: TUNNEL.straight, tag: 'tunnel' },         // ... at (-600, 0), s = 0
+]
+const mainPath = (() => {
+  const e = buildPath(-JUNCTION_S, 0, 0, [...OUTBOUND, ...returnLeg(0, 0)]).end
+  const hc = (-15 + 195 + 25) * D2R                 // heading of straight c; straight a heads due west
+  const c = -e.z / Math.sin(hc), a = (e.x + c * Math.cos(hc)) + JUNCTION_S
+  if (!(c > 100 && a > 100)) throw new Error('track: the loop does not close with positive straights')
+  const p = buildPath(-JUNCTION_S, 0, 0, [...OUTBOUND, ...returnLeg(c, a)])
+  if (Math.hypot(p.end.x + JUNCTION_S, p.end.z) > 1e-6) throw new Error('track: loop closure failed')
+  return p
+})()
 export const MAIN_LENGTH = mainPath.length
+export const MAIN_CLOSED = true
+const wrap = s => ((s % MAIN_LENGTH) + MAIN_LENGTH) % MAIN_LENGTH
+/** Main s where the turning tunnel begins (its south portal); it ends at MAIN_LENGTH (= s 0, the north portal). */
+export const TUNNEL_S0 = mainPath.segs.find(g => g.tag === 'tunnel').s0
+/** True when main s lies inside the tunnel bore. */
+export const inTunnel = (edge, s) => edge === 'main' && wrap(s) >= TUNNEL_S0
 
 // ---- depot spur --------------------------------------------------------------------------------------------------
 // Built westward from J (so it is tangent to the main line there), then re-parametrised from the buffer stop.
@@ -77,18 +116,19 @@ export const DEPOT_ROAD_Z = spurBack.end.z
 
 /** Pose of the track centre line. edge: 'main' | 'spur'. Returns {x, z, h, k}; k = curvature (1/m, + = right). */
 export function trackPose(edge, s) {
-  if (edge === 'main') { const p = evalPath(mainPath, s); return { x: p.x, z: p.z, h: p.h, k: p.k } }
+  if (edge === 'main') { const p = evalPath(mainPath, wrap(s)); return { x: p.x, z: p.z, h: p.h, k: p.k } }
   const p = evalPath(spurBack, SPUR_LENGTH - s)
   return { x: p.x, z: p.z, h: p.h - Math.PI, k: -p.k } // traversed backwards, a left curve is a right curve
 }
 
-/** Limits a vehicle's centre may not pass (buffer stops and the west limit of the model). */
-export const LIMITS = { main: [12, MAIN_LENGTH - 2], spur: [2, SPUR_LENGTH] }
+/** End-of-track positions (buffer faces). The main line is a loop and has none. */
+export const LIMITS = { main: [-Infinity, Infinity], spur: [2, SPUR_LENGTH] }
 
 /**
  * Move a position along the track by ds metres (+ = towards increasing s = east on both edges).
  * pos: {edge, s}. points: 'main' | 'spur' (what a westbound move on the main line takes at the junction).
- * Returns a new {edge, s, hit}: hit = 'buffer' when the move was cut short at an end of track.
+ * Returns a new {edge, s, hit}: hit = 'buffer' when the move was cut short at the depot buffer stop.
+ * On the main line s wraps round the loop (MAIN_LENGTH -> 0 at the north tunnel portal).
  */
 export function advance(pos, ds, points = 'main') {
   let { edge, s } = pos
@@ -100,10 +140,7 @@ export function advance(pos, ds, points = 'main') {
   } else {
     if (pos.s >= JUNCTION_S && s < JUNCTION_S && points === 'spur') { edge = 'spur'; s = SPUR_LENGTH - (JUNCTION_S - s) }
   }
-  if (edge === 'main') {
-    if (s > MAIN_LENGTH) { s = MAIN_LENGTH; hit = 'buffer' }
-    if (s < 0) { s = 0; hit = 'buffer' }
-  }
+  if (edge === 'main') s = wrap(s)   // the loop
   return { edge, s, hit }
 }
 
@@ -118,19 +155,26 @@ export const POINTS_ZONE = [JUNCTION_S - 30, JUNCTION_S + 45]
 /** The frog/toe geometry for the builders: toe of the turnout (main s) and the divergence end (spur s). */
 export const TURNOUT = { toeS: JUNCTION_S + 12, heelS: JUNCTION_S - 47, radius: 300 }
 
-/** Line speed limits, km/h, as [fromS, toS, limit] per edge. Boards stand at each change. */
-export const SPEED_LIMITS = {
-  spur: [[0, 150, 20], [150, SPUR_LENGTH, 40]],
-  main: [[0, JUNCTION_S + 60, 40], [JUNCTION_S + 60, MAIN_LENGTH - 700, 120], [MAIN_LENGTH - 700, MAIN_LENGTH - 300, 60], [MAIN_LENGTH - 300, MAIN_LENGTH, 30]],
-}
-// The tight curve gets its own restriction.
-{
-  const g = mainPath.segs.find(q => q.r === 450)
-  const [a, b] = [g.s0 - 50, g.s0 + g.len + 50]
-  SPEED_LIMITS.main = SPEED_LIMITS.main.flatMap(([f, t, v]) => (f < a && t > b) ? [[f, a, v], [a, b, 90], [b, t, v]] : [[f, t, v]])
-}
+/** Line speed limits, km/h, as [fromS, toS, limit] per edge (main: covers 0 ... MAIN_LENGTH). Boards stand at each change. */
+export const SPEED_LIMITS = (() => {
+  const seg = pred => mainPath.segs.find(pred)
+  const tight = seg(q => q.r === 450), east = seg(q => q.tag === 'eastCurve')
+  const main = [
+    [0, JUNCTION_S - 100, 70],                               // out of the tunnel, past the depot
+    [JUNCTION_S - 100, JUNCTION_S + 60, 40],                 // the locally operated points
+    [JUNCTION_S + 60, tight.s0 - 50, 120],
+    [tight.s0 - 50, tight.s0 + tight.len + 50, 90],          // the 450 m curve
+    [tight.s0 + tight.len + 50, HALT_END_S - 700, 120],
+    [HALT_END_S - 700, HALT_END_S + 100, 80],                // through the halt
+    [HALT_END_S + 100, east.s0 + east.len + 50, 100],        // the east curve
+    [east.s0 + east.len + 50, TUNNEL_S0 - 300, 120],         // the south side of the valley
+    [TUNNEL_S0 - 300, MAIN_LENGTH, 70],                      // the turning tunnel, 300 m radius
+  ]
+  return { spur: [[0, 150, 20], [150, SPUR_LENGTH, 40]], main }
+})()
 export function speedLimitAt(pos) {
-  for (const [f, t, v] of SPEED_LIMITS[pos.edge]) if (pos.s >= f && pos.s <= t) return v
+  const q = pos.edge === 'main' ? wrap(pos.s) : pos.s
+  for (const [f, t, v] of SPEED_LIMITS[pos.edge]) if (q >= f && q <= t) return v
   return 40
 }
 
@@ -156,7 +200,7 @@ export function nearestTrack(x, z) {
 /** Named places (world coordinates), for builders and the player. */
 export const PLACES = (() => {
   const start = { edge: 'spur', s: 78 }                       // where the locomotive stands at the start (its centre)
-  const sp = trackPose('spur', start.s), halt = trackPose('main', MAIN_LENGTH - 130), end = trackPose('main', MAIN_LENGTH)
+  const sp = trackPose('spur', start.s), halt = trackPose('main', HALT_END_S - 130), end = trackPose('main', HALT_END_S)
   return {
     locoStart: start,
     locoStartPose: sp,
@@ -164,8 +208,14 @@ export const PLACES = (() => {
     apron: { s0: 44, s1: 120 },                                // concrete apron in front of the shed doors
     pointsPostDepot: { edge: 'spur', s: 108, side: 1 },        // push-button post for the points, south of the depot road
     pointsPostMain: { edge: 'main', s: JUNCTION_S + 75, side: 1 }, // and one beside the main line east of the points
-    tunnelPortal: { edge: 'main', s: 0 },                      // west: the line goes into a tunnel here (not driven)
-    haltPlatform: { edge: 'main', s0: MAIN_LENGTH - 250, s1: MAIN_LENGTH - 20, side: -1, pose: halt },
+    tunnelPortal: { edge: 'main', s: 0 },                      // the north portal of the turning tunnel, at (-600, 0)
+    tunnel: {                                                  // the turning tunnel: main s0 ... MAIN_LENGTH
+      s0: TUNNEL_S0, s1: MAIN_LENGTH, radius: TUNNEL.radius,
+      southPortal: { s: TUNNEL_S0, ...trackPose('main', TUNNEL_S0) },     // (-600, +600), trains enter heading west
+      northPortal: { s: 0, ...trackPose('main', 0) },                     // (-600, 0), trains leave heading east
+      centre: { x: -JUNCTION_S - TUNNEL.straight, z: TUNNEL.radius },     // centre of the half circle
+    },
+    haltPlatform: { edge: 'main', s0: HALT_END_S - 250, s1: HALT_END_S - 20, side: -1, pose: halt },
     mainEnd: end,
   }
 })()

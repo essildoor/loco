@@ -78,6 +78,12 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     step = stepV === step.value ? step : { ...step, value: stepV }
     const watch = step.watch?.(state, controls) ?? null
     if (!step.control) return { text: watch ?? step.title, key: null }
+    // running towards a stop: say how far it is, and only call for the brake when it is time (0.6 m/s2 plus a margin)
+    if (step.control === 'trainBrake' && step.value === undefined && watch && state.station && player.cabHere()) {
+      const v = Math.abs(state.speed || 0), d = state.station.distance
+      if (d > v * v / 1.2 + 120 + v * 5) return { text: `${watch}. Limit ${Math.round(state.speedLimit)} km/h`, key: null }
+      return { text: `Brake now: ${watch}`, key: player.mode === 'seated' ? KEY.trainBrake ?? 'D / A' : null }
+    }
     // which cab holds the control
     if (state.activeCab) lastCab = state.activeCab
     // changing ends: with no desk active, the key to turn is in the cab that was NOT just left

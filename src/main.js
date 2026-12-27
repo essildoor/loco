@@ -328,6 +328,7 @@ async function start() {
   let last = performance.now()
   let time = 0, frames = 0, fpsT = 0, fps = 0, lastCalls = 0, lastTris = 0, cpuMs = 0
   let daylight = 1
+  let procDone = 0
   const sunBase = landscape.sun?.intensity ?? 3, envBase = scene.environmentIntensity ?? 1
   const audioCtx = { inside: null, distance: 0, side: 1, speedOfListener: 0, tunnel: 0, bridge: null, crossing: 0 }
   const bridgeKind = Object.fromEntries(BRIDGES.map(b => [b.id, b.kind]))
@@ -369,6 +370,10 @@ async function start() {
     if (!(Q.has('nohints') || Q.has('nohud'))) guide.setOn(started && !xray.active && player.mode !== 'free' && (hud.hintsOn ?? true))
     guide.update(dt)
     const dist = camera.position.distanceTo(locoRoot.position)
+    // checklists follow one another: start-up -> departure -> station stops (N still picks any other)
+    const pn = hud.procedure, nx = pn && procedures?.PROCEDURE_NEXT?.[pn]
+    procDone = nx && nx !== pn && !procedures.currentStep(pn, state, sim.controls) ? procDone + dt : 0
+    if (procDone > 4) { hud.setProcedure?.(nx); procDone = 0 }
     let crossing = 0
     if (state.pos.edge === 'main') for (const c of crossingPts) if (loopGap(state.pos.s, c.s) < 350) crossing = Math.max(crossing, 1 - Math.hypot(camera.position.x - c.x, camera.position.z - c.z) / 160)
     audioCtx.inside = player.where(); audioCtx.distance = dist; audioCtx.side = Math.sign(locoRoot.worldToLocal(_tmp.copy(camera.position)).z) || 1

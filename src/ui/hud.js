@@ -714,6 +714,7 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     toast,                                        // toast(text, level = 'info'): the coordinator's own notices
     setSystemView,                                // keep the menu in step when the view is changed from outside
     setCollapsed,
+    setProcedure(name) { if (proc && proc.name !== name && procs.list.some(p => p.name === name)) chooseChecklist(name) },   // (coordinator) checklists follow one another
     get procedure() { return proc ? proc.name : null },   // the checklist the card is on; onAction('procedure') on change
     get mapSize() { return mapMode },             // 'small' | 'large' | 'off'; onAction('map') on change
     setMap,                                       // setMap('small' | 'large' | 'off')

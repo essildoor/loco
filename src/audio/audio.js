@@ -5,8 +5,8 @@
 //   audio.attach(sim)                                    // subscribes to sim.on(...) events (may be called before resume)
 //   audio.update(sim.state, dt, { inside: 'cab'|'machineRoom'|null, distance, side, speedOfListener })   // every frame
 //   audio.setVolume(0..1); audio.setMuted(bool)
-//   audio.fire(type, payload)                            // extra: the same as a sim event, plus two of the player's own:
-//                                                        //   fire('step', { surface: 'gravel'|'metal'|'floor' }), fire('door', { open: bool })
+//   audio.door(open); audio.step('gravel'|'metal'|'floor') // extras: the player's own noises (cab door, a footstep)
+//   audio.fire(type, payload)                            // extra (dev page): the same as a sim event
 //   createAudio({ context })                             // extra (dev page): build on an OfflineAudioContext to measure
 //
 // One fixed graph is built once; `update` only steers parameters (setTargetAtTime, no node creation, no allocation).
@@ -62,6 +62,10 @@ export function createAudio(opts = {}) {
     resume() { ensure(); return !offline && ctx.state !== 'running' ? ctx.resume() : Promise.resolve() },
     attach(sim) { for (const type of EVENTS) sim.on(type, p => { if (live()) eng.event(type, p || NOP) }) },
     fire(type, payload) { if (live()) eng.event(type, payload || NOP) },
+    /** The cab door in the player's hand (latch, and the thud when it shuts). */
+    door(open) { if (live()) eng.event('door', { open: !!open }) },
+    /** One footstep of the player: 'gravel' | 'metal' (cab steps) | 'floor'. */
+    step(surface) { if (live()) eng.event('step', { surface }) },
     update(state, dt, persp) { if (live()) eng.update(state, dt, persp || DEFAULT_PERSP) },
     setVolume(v) { volume = Math.min(1, Math.max(0, +v || 0)); out() },
     setMuted(b) { muted = !!b; out() },

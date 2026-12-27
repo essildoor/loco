@@ -21,6 +21,8 @@ const SUN_X = -Math.sin(SUN.azimuth * Math.PI / 180), SUN_Z = Math.cos(SUN.azimu
 export const FLATS = [[-395, -120, 2, 60], [-395, -20, -2, 15.6]]
 /** The open meadow opposite the depot (north of the main line), so the mountains show over the forest edge. */
 export const MEADOW = [-440, -70, -105, -9]
+/** And the open ground south-west of the yard: no tall trees there, so the afternoon sun reaches the depot road. */
+export const SUN_CLEARING = [-520, -90, 60, 128]
 
 // ---- distance to the tracks ---------------------------------------------------------------------------------------
 const STEP = 4, CELL = 32, REACH = 64
@@ -187,7 +189,9 @@ function natural(x, z) {
       const q = ((x - PEAKS[i]) * (x - PEAKS[i]) + (z - PEAKS[i + 1]) * (z - PEAKS[i + 1])) / (PEAKS[i + 2] * PEAKS[i + 2])
       if (q < 1) { const w = (1 - q) * (1 - q); big += PEAKS[i + 4] * w; lift += PEAKS[i + 3] * w }
     }
-    let mt = Math.pow(aM, 1.25) * (170 + 2300 * Math.pow(r, 1.7) * big + 300 * f + lift)
+    // crags and gullies on top of the big shapes
+    const crag = (ridged2(x / 880 + 9.1, z / 880 - 3.7, 3) - 0.45) * 150 + (ridged2(x / 210 - 1.4, z / 210 + 6.2, 2) - 0.45) * 34
+    let mt = Math.pow(aM, 1.25) * (170 + 2300 * Math.pow(r, 1.7) * big + 300 * f + lift + crag * (0.35 + r))
     // the afternoon sun must reach the line: south-west of it the mountains stay under ~15 degrees as seen from the track
     const l = sunGap(x, z)
     if (l >= 0) { const cap = 35 + 0.24 * l; if (mt > cap * 0.6) mt += (cap * sat(mt / cap) - mt) * sunGapW }
@@ -204,6 +208,7 @@ function natural(x, z) {
   }
   // the lake basin
   const e = lakeE(x, z)
+  if (e < 2.7) h += (-2.5 + 0.35 * (h + 2.5) - h) * (1 - sstep(1.2, 2.7, e)) * (h > -2.5 ? 1 : 0)   // gentle shores, not a crater
   if (e < 1.7) {
     const w = 1 - sstep(0.5, 1.4, e)
     h += (-13.5 - h) * w
@@ -236,6 +241,7 @@ export function forestDensity(x, z, h, D) {
   const c = noise2(x / 210 + 40.3, z / 210 - 12.9) + 0.5 * noise2(x / 70 - 3.3, z / 70 + 8.8)
   f *= sstep(-0.66, -0.4, c)                                     // clearings
   f *= sstep(0, 22, rectDist(MEADOW, x, z))                      // the meadow opposite the depot
+  f *= sstep(0, 16, rectDist(SUN_CLEARING, x, z))
   f *= sstep(1.12, 1.75, lakeE(x, z))                            // open lake shore
   f *= 1 - sstep(520, 820 + 140 * noise2(x / 400, z / 400), h)   // the tree line
   return f

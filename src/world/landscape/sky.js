@@ -12,10 +12,10 @@ export const SUN_COLOR = new THREE.Color(1.0, 0.86, 0.68)
 export const SUN_INTENSITY = 6.0
 /** Haze colour at the horizon away from the sun: also the scene fog colour. */
 export const HAZE = new THREE.Color(0.60, 0.70, 0.83)
-export const FOG_DENSITY = 0.000105
+export const FOG_DENSITY = 0.000085
 /** Ambient light the sky gives, for the shaders that cannot read the environment map (tree impostors, grass). */
-export const AMBIENT_SKY = new THREE.Color(0.34, 0.47, 0.70).multiplyScalar(Math.PI * 0.8)
-export const AMBIENT_GROUND = new THREE.Color(0.14, 0.11, 0.07).multiplyScalar(Math.PI * 0.8)
+export const AMBIENT_SKY = new THREE.Color(0.38, 0.48, 0.66).multiplyScalar(Math.PI * 0.85)
+export const AMBIENT_GROUND = new THREE.Color(0.17, 0.135, 0.08).multiplyScalar(Math.PI * 0.85)
 
 const vert = /* glsl */`
 varying vec3 vDir;
@@ -36,7 +36,7 @@ void main() {
   float mu = dot(d, uSun), mu0 = max(mu, 0.0);
   float y = max(d.y, 0.0);
   float hz = pow(1.0 - y, 5.5);
-  vec3 zen = vec3(0.085, 0.20, 0.52), mid = vec3(0.24, 0.43, 0.80);
+  vec3 zen = vec3(0.105, 0.215, 0.50), mid = vec3(0.27, 0.44, 0.76);
   vec3 c = mix(zen, mid, pow(1.0 - y, 2.4));
   c = mix(c, uHaze * 1.12, hz);
   c *= 0.80 + 0.14 * mu * mu + 0.14 * mu0;
@@ -63,7 +63,7 @@ void main() {
       c = mix(c, cc, dens * mix(0.45, 0.96, fade));
     }
   } else {
-    c = mix(c, vec3(0.085, 0.075, 0.05), smoothstep(0.0, -0.22, d.y));        // what lies below the horizon
+    c = mix(c, vec3(0.17, 0.135, 0.08), smoothstep(0.0, -0.22, d.y));        // what lies below the horizon
   }
   if (uEnv > 0.5) {
     // for reflections only: a band of autumn forest and hills around the horizon, lit from the sun's side

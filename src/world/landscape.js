@@ -12,11 +12,13 @@ import { groundHeight, FORMATION_Y, LAKE, SUN } from './landscape/height.js'
 import { createSky, HAZE, FOG_DENSITY, SUN_DIR } from './landscape/sky.js'
 import { createTerrain, makeNoiseTexture } from './landscape/terrain.js'
 import { createForest } from './landscape/forest.js'
+import { createGrass } from './landscape/grass.js'
+import { createWater } from './landscape/water.js'
 
 export { groundHeight, FORMATION_Y, LAKE, SUN, SUN_DIR }
 
 /** What the renderer should be set to for this sky and sun (the coordinator owns the renderer). */
-export const LOOK = { exposure: 0.5, toneMapping: THREE.ACESFilmicToneMapping, envIntensity: 1.0 }
+export const LOOK = { exposure: 0.6, toneMapping: THREE.ACESFilmicToneMapping, envIntensity: 1.0 }
 
 export async function createLandscape({ scene, renderer, camera, onProgress }) {
   const group = new THREE.Group(); group.name = 'landscape'
@@ -38,14 +40,22 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
   group.add(forest.group)
   if (camera) forest.prewarm(camera, scene)
 
-  const stats = { terrain: terrain.stats, forest: forest.stats }
+  const water = createWater()
+  group.add(water.mesh)
+  const grass = createGrass()
+  group.add(grass.group)
+  const grassStats = await grass.build((f) => progress(0.95 + 0.05 * f, 'grass'))
+
+  const stats = { terrain: terrain.stats, forest: forest.stats, grass: grassStats }
+  const camPos = new THREE.Vector3()
   progress(1, 'done')
   return {
     group, sun: sky.sun, look: LOOK, stats,
     update(state, dt, ctx) {
       const cam = ctx?.camera ?? camera, time = ctx?.time ?? 0
       sky.uniforms.uTime.value = time
-      if (cam) { sky.follow(cam); forest.update(cam, time) }
+      water.update(time)
+      if (cam) { sky.follow(cam); forest.update(cam, time); grass.update(cam.getWorldPosition(camPos), time) }
     },
   }
 }

@@ -1,0 +1,358 @@
+// Loco: the main program. Assembles the world, the locomotive, the player and the on-screen layer, and runs the frame.
+// Every module is optional at load (a stand-in is used and a warning printed), so the page always comes up.
+import * as THREE from 'three'
+import { poseAt, PLACES } from './sim/track.js'
+import { createPost } from './render/post.js'
+import { createPlayer } from './view/player.js'
+import { createInteract } from './view/interact.js'
+
+const Q = new URLSearchParams(location.search)
+const num = (k, d) => (Q.has(k) ? +Q.get(k) : d)
+const vec = k => Q.get(k)?.split(',').map(Number)
+const quality = Q.get('q') || 'high'
+const headlessShot = Q.has('cam') || Q.has('seat') || Q.has('aboard') || Q.has('shot') || Q.has('view')
+
+const bootEl = document.getElementById('boot'), bootBar = bootEl.querySelector('i'), bootMsg = document.getElementById('bootmsg')
+const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) bootMsg.textContent = msg }
+const missing = []
+// Optional modules: resolved at run time so a missing one is a warning, not a build error.
+const imp = p => import(/* @vite-ignore */ new URL(p, import.meta.url).href)
+async function part(label, fn) {
+  try { return await fn() } catch (e) { missing.push(label); console.warn(`[loco] ${label}: stand-in used (${e.message})`); if (Q.has('strict')) throw e; return null }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+const canvas = document.getElementById('view')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+const pixelRatio = Math.min(window.devicePixelRatio, num('pr', quality === 'low' ? 1 : quality === 'med' ? 1.25 : 1.5))
+renderer.setPixelRatio(pixelRatio)
+renderer.setSize(innerWidth, innerHeight)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFShadowMap
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 0.6
+
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.07, 60000)
+scene.add(camera)
+
+async function start() {
+  progress(0.03, 'simulation')
+  // ---- simulation ----------------------------------------------------------------------------------------------
+  const simMod = await part('sim', () => imp('./sim/loco.js'))
+  const procedures = await part('procedures', () => imp('./sim/procedures.js'))
+  const sim = simMod ? new simMod.LocoSim() : stubSim()
+  const state = sim.state
+
+  // ---- world ---------------------------------------------------------------------------------------------------
+  progress(0.08, 'landscape')
+  const landMod = await part('landscape', () => imp('./world/landscape.js'))
+  const ctx = { scene, renderer, camera, onProgress: (f, l) => progress(0.08 + 0.4 * f, l || 'landscape') }
+  const landscape = (landMod && await part('landscape.create', () => landMod.createLandscape(ctx))) || standInLandscape()
+  const groundHeight = landMod?.groundHeight ?? (() => -0.6)
+  if (landscape.look) {
+    if (landscape.look.exposure) renderer.toneMappingExposure = landscape.look.exposure
+    if (typeof landscape.look.toneMapping === 'number') renderer.toneMapping = landscape.look.toneMapping
+    if (landscape.look.envIntensity) scene.environmentIntensity = landscape.look.envIntensity
+  }
+  if (Q.has('exposure')) renderer.toneMappingExposure = num('exposure')
+
+  progress(0.5, 'railway')
+  const railMod = await part('railway', () => imp('./world/railway.js'))
+  const railway = (railMod && await part('railway.create', () => railMod.createRailway({ scene, renderer }))) || { colliders: [], floors: [], wireHeight: 5.5, update() {} }
+  if (railway.group && !railway.group.parent) scene.add(railway.group)
+
+  // ---- locomotive ----------------------------------------------------------------------------------------------
+  progress(0.62, 'locomotive')
+  const locoRoot = new THREE.Group(); locoRoot.name = 'loco'; scene.add(locoRoot)
+  const extMod = await part('exterior', () => imp('./loco/exterior.js'))
+  const exterior = (extMod && await part('exterior.create', () => extMod.createExterior())) || standInExterior()
+  locoRoot.add(exterior.group)
+  progress(0.72, 'cabs')
+  const cabMod = await part('cab', () => imp('./loco/cab.js'))
+  const cabs = []
+  for (const n of [1, 2]) {
+    const c = (cabMod && await part(`cab${n}.create`, () => cabMod.createCab(n))) || standInCab(n)
+    if (n === 2) c.group.rotation.y = Math.PI
+    locoRoot.add(c.group); cabs.push(c)
+  }
+  progress(0.8, 'equipment')
+  const sysMod = await part('systems', () => imp('./loco/systems.js'))
+  const systems = (sysMod && await part('systems.create', () => sysMod.createSystems())) || { group: new THREE.Group(), parts: [], colliders: [], update() {} }
+  locoRoot.add(systems.group)
+  locoRoot.traverse(o => { if (o.isMesh) { if (o.castShadow === false && !o.userData.noShadow && !o.material?.transparent) o.castShadow = true; o.receiveShadow = true } })
+
+  // seats, walk areas, doors (cab 2 is cab 1 turned half a turn about Y)
+  const mirror = r => ({ min: [-r.max[0], -r.max[1]], max: [-r.min[0], -r.min[1]] })
+  const seats = { 1: { eye: cabs[0].seat.eye.clone() }, 2: { eye: cabs[1].seat.eye.clone().multiply(new THREE.Vector3(-1, 1, -1)) } }
+  const rects = [...cabs[0].walkRects, ...cabs[1].walkRects.map(mirror), { min: [-0.2, -7.3], max: [0.2, 7.3] }]
+  const doorList = (exterior.doors || []).map(d => {
+    const c = new THREE.Box3().setFromObject(d).getCenter(new THREE.Vector3())
+    return { obj: d, x: Math.sign(c.x), z: Math.sign(c.z) }
+  })
+  const doorAt = (x, z) => doorList.find(d => d.x === Math.sign(x) && d.z === Math.sign(z))
+  const locoApi = {
+    root: locoRoot,
+    colliders: exterior.colliders?.length ? exterior.colliders : [{ min: [-1.55, 0, -9.5], max: [1.55, 4.3, 9.5] }],
+    rects, seats,
+    doorOpen: (cab, side, x = (cab === 1) === (side === 'L') ? 1 : -1, z = cab === 1 ? 1 : -1) => { const d = doorAt(x, z); return !d || (d.obj.userData.open ?? 0) > 0.5 },
+    speed: () => state.speed || 0,
+  }
+
+  // ---- player and interaction ----------------------------------------------------------------------------------
+  const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || [])], floors: railway.floors || [] }
+  const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi })
+  const toast = text => hud.toast?.(text) ?? console.log('[loco]', text)
+  const interact = createInteract({
+    camera, dom: canvas, sim, getCab: () => player.cabHere(),
+    handlers: {
+      door(id, o) {
+        let d = o; while (d && !doorList.some(q => q.obj === d)) d = d.parent
+        const door = d ?? o
+        door.userData.open = (door.userData.open ?? 0) > 0.5 ? 0 : 1
+        audio.door?.(door.userData.open)
+      },
+      seat(cab) { if (player.mode === 'seated') player.stand(); else if (player.mode === 'aboard') player.sit(cab) },
+      points() { const r = sim.setPoints(state.points === 'spur' ? 'main' : 'spur'); if (r && r.ok === false) toast(r.reason) },
+      refused: toast,
+    },
+  })
+  interact.scan([locoRoot, railway.group, landscape.group])
+
+  // ---- sound, on-screen layer, system views --------------------------------------------------------------------
+  progress(0.9, 'sound')
+  const audioMod = await part('audio', () => imp('./audio/audio.js'))
+  const audio = (audioMod && await part('audio.create', () => audioMod.createAudio())) || { resume() {}, attach() {}, update() {} }
+  audio.attach?.(sim)
+
+  const xrayMod = await part('xray', () => imp('./view/xray.js'))
+  const xray = (xrayMod && await part('xray.create', () => xrayMod.createXray({
+    scene, renderer, locoRoot, parts: systems.parts, getState: () => sim.state, getPlayerCamera: () => camera, sim,
+  }))) || { systems: [], active: null, camera, enter() {}, exit() {}, update() {} }
+  if (xray.dom) document.body.appendChild(xray.dom)
+
+  function systemView(id) {
+    if (id) {
+      xray.enter(id); player.enabled = false; interact.enabled = false; player.unlock()
+    } else if (xray.active) {
+      xray.exit(); player.enabled = true; interact.enabled = true; if (started) player.lock()
+    }
+  }
+  const hudMod = await part('hud', () => imp('./ui/hud.js'))
+  const hud = (hudMod && await part('hud.create', () => hudMod.createHud({
+    sim, procedures, systems: xray.systems, onSystemView: systemView, onAction: name => actions[name]?.(),
+  }))) || standInHud()
+  if (hud.dom) document.body.appendChild(hud.dom)
+  hud.setKeys?.(KEYS)
+  hud.setChecklist?.('startup')
+
+  const post = createPost(renderer, scene, camera, { quality })
+
+  // ---- place things --------------------------------------------------------------------------------------------
+  const bogieH = [0, 0]
+  function poseLoco() {
+    const f = poseAt(state.pos, 4.95, state.points), r = poseAt(state.pos, -4.95, state.points)
+    const yaw = Math.atan2(f.x - r.x, f.z - r.z)   // local +Z -> (sin yaw, cos yaw)
+    locoRoot.position.set((f.x + r.x) / 2, 0, (f.z + r.z) / 2)
+    locoRoot.rotation.y = yaw
+    bogieH[0] = Math.PI / 2 - f.h - yaw; bogieH[1] = Math.PI / 2 - r.h - yaw
+    if (exterior.bogies) for (let i = 0; i < 2; i++) exterior.bogies[i].rotation.y = Math.atan2(Math.sin(bogieH[i]), Math.cos(bogieH[i]))
+    locoRoot.updateMatrixWorld(true)
+  }
+  poseLoco()
+  const sp = PLACES.locoStartPose
+  player.placeWorld(sp.x + 13, sp.z + 8.5, Math.atan2(13, 8.5) - 0.12)
+
+  // ---- keys ----------------------------------------------------------------------------------------------------
+  const cabNow = () => player.cabHere()
+  const stepCtl = (id, d, min, max) => { const c = cabNow(); if (!c) return; const v = Math.max(min, Math.min(max, Math.round(((sim.controls[id] ?? 0) + d) * 100) / 100)); const r = sim.set(id, v, c); if (r && r.ok === false) toast(r.reason) }
+  const toggle = (id, vals = [0, 1]) => { const c = cabNow(); if (!c) return; const i = vals.indexOf(sim.controls[id] ?? 0); const r = sim.set(id, vals[(i + 1) % vals.length], c); if (r && r.ok === false) toast(r.reason) }
+  const momentary = { Space: 'sifaPedal', KeyN: 'hornHigh', KeyB: 'hornLow', KeyX: 'sander' }
+  const actions = {
+    stand: () => player.stand(),
+  }
+  let started = false
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Tab') e.preventDefault()
+    if (!started) return
+    player.keys.add(e.code)
+    if (xray.active) { if (e.code === 'Escape') systemView(null); return }
+    if (e.code === 'KeyZ') player.zoom = true
+    if (e.code === 'KeyE' && !e.repeat) { if (!player.interactKey() && player.mode === 'seated') player.stand(); return }
+    if (e.code === 'F9') { if (player.mode === 'free') player.placeWorld(camera.position.x, camera.position.z, player.yaw); else { player.pos.copy(camera.position); player.yaw = player.worldYaw(); player.mode = 'free' } return }
+    if (momentary[e.code] && cabNow()) { if (!e.repeat) sim.press(momentary[e.code], cabNow()); e.preventDefault(); return }
+    if (player.mode !== 'seated') return
+    switch (e.code) {
+      case 'KeyW': stepCtl('throttle', 0.05, -1, 1); break
+      case 'KeyS': stepCtl('throttle', -0.05, -1, 1); break
+      case 'KeyQ': sim.set('throttle', 0, cabNow()); break
+      case 'KeyD': if (e.shiftKey) sim.set('trainBrake', 1.25, cabNow()); else stepCtl('trainBrake', 0.1, 0, 1); break
+      case 'KeyA': stepCtl('trainBrake', -0.1, 0, 1); break
+      case 'KeyT': stepCtl('locoBrake', 0.1, 0, 1); break
+      case 'KeyG': stepCtl('locoBrake', -0.1, 0, 1); break
+      case 'KeyR': if (!e.repeat) stepCtl('reverser', 1, -1, 1); break
+      case 'KeyF': if (!e.repeat) stepCtl('reverser', -1, -1, 1); break
+      case 'KeyP': if (!e.repeat) toggle('panto'); break
+      case 'KeyM': if (!e.repeat) toggle('mcb'); break
+      case 'KeyU': if (!e.repeat) toggle('parkingBrake'); break
+      case 'KeyL': if (!e.repeat) toggle('headlights', [0, 1, 2]); break
+      case 'KeyK': if (!e.repeat) toggle('cabLight'); break
+      case 'KeyY': if (!e.repeat) toggle('wiper', [0, 1, 2]); break
+      case 'Backspace': if (!e.repeat) toggle('emergencyStop'); break
+    }
+  })
+  window.addEventListener('keyup', e => {
+    player.keys.delete(e.code)
+    if (e.code === 'KeyZ') player.zoom = false
+    if (momentary[e.code]) sim.release(momentary[e.code], cabNow() || state.activeCab || 1)
+  })
+  canvas.addEventListener('click', () => { if (started && !xray.active) player.lock() })
+  window.addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight); post.setSize(innerWidth, innerHeight, pixelRatio)
+    camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix()
+    if (xray.camera && xray.camera !== camera && xray.camera.isPerspectiveCamera) { xray.camera.aspect = camera.aspect; xray.camera.updateProjectionMatrix() }
+    xray.resize?.(innerWidth, innerHeight)
+  })
+
+  // ---- scripted states for screenshots and tests ---------------------------------------------------------------
+  const ff = s => { for (let i = 0, n = Math.round(s * 30); i < n; i++) sim.step(1 / 30) }
+  const scenarios = {
+    cold() {},
+    battery() { sim.set('battery', 1, 1); sim.set('deskKey', 1, 1); ff(12) },
+    panto() { scenarios.battery(); sim.set('panto', 1, 1); ff(30) },
+    live() { scenarios.panto(); sim.set('mcb', 1, 1); ff(90) },
+    ready() {
+      scenarios.live(); sim.set('headlights', 1, 1); sim.setPoints('spur'); sim.set('reverser', 1, 1)
+      sim.set('parkingBrake', 0, 1); sim.set('trainBrake', 0, 1); sim.set('locoBrake', 0, 1); ff(10)
+    },
+    run(seconds = 40, throttle = 0.5) {
+      scenarios.ready(); sim.set('throttle', throttle, 1)
+      for (let t = 0; t < seconds; t += 5) { sim.press('sifaPedal', 1); ff(0.3); sim.release('sifaPedal', 1); ff(4.7) }
+    },
+  }
+  window.__loco = { sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
+
+  if (Q.has('scenario')) { const [n, ...a] = Q.get('scenario').split(':'); scenarios[n]?.(...a.map(Number)) }
+  if (Q.has('ff')) ff(num('ff'))
+  for (const [k, v] of Q) if (k.startsWith('set.')) sim.set(k.slice(4), +v, state.activeCab || 1)
+  for (const d of doorList) if (Q.has('doors')) d.obj.userData.open = 1
+  poseLoco()
+  if (Q.has('cam')) {
+    const c = vec('cam'), l = vec('look') ?? [c[0], c[1], c[2] - 1]
+    player.mode = 'free'; player.pos.set(...c)
+    const d = new THREE.Vector3(l[0] - c[0], l[1] - c[1], l[2] - c[2]).normalize()
+    player.yaw = Math.atan2(-d.x, -d.z); player.pitch = Math.asin(d.y)
+    if (Q.has('rel')) { // camera given in the locomotive frame
+      const m = locoRoot.matrixWorld, pw = new THREE.Vector3(...c).applyMatrix4(m), lw = new THREE.Vector3(...l).applyMatrix4(m), dw = lw.sub(pw).normalize()
+      player.pos.copy(pw); player.yaw = Math.atan2(-dw.x, -dw.z); player.pitch = Math.asin(dw.y)
+    }
+    if (Q.has('fov')) { player.fov = num('fov'); camera.fov = player.fov; camera.updateProjectionMatrix() }
+  } else if (Q.has('seat')) {
+    const n = num('seat', 1) || 1
+    player.placeAboard(seats[n].eye.x, seats[n].eye.z); player.sit(n)
+    if (Q.has('yaw')) player.yaw += num('yaw') * Math.PI / 180
+    if (Q.has('pitch')) player.pitch = num('pitch') * Math.PI / 180
+  } else if (Q.has('aboard')) {
+    const a = vec('aboard'); player.placeAboard(a[0], a[1], (a[2] ?? 180) * Math.PI / 180)
+  }
+
+  // ---- the frame -----------------------------------------------------------------------------------------------
+  let last = performance.now()
+  let time = 0, frames = 0, fpsT = 0, fps = 0
+  const paused = Q.has('pause')
+  function frame() {
+    requestAnimationFrame(frame)
+    const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now
+    time += dt
+    if (!paused) sim.step(dt)
+    poseLoco()
+    exterior.update?.(state, dt, { wireHeight: railway.wireHeight ?? 5.5, camera })
+    cabs[0].update?.(sim, dt); cabs[1].update?.(sim, dt)
+    systems.update?.(state, dt)
+    railway.update?.(state, dt, { camera })
+    player.update(dt)
+    const cam = xray.active ? (xray.camera || camera) : camera
+    landscape.update?.(state, dt, { camera: cam, time })
+    interact.update(dt, player.cabHere())
+    camera.near = player.mode === 'walk' || player.mode === 'free' ? 0.2 : 0.06
+    camera.updateProjectionMatrix()
+    xray.update?.(dt)
+    const dist = camera.position.distanceTo(locoRoot.position)
+    audio.update?.(state, dt, { inside: player.where(), distance: dist, side: Math.sign(locoRoot.worldToLocal(camera.position.clone()).z) || 1, speedOfListener: player.where() ? Math.abs(state.speed || 0) : 0 })
+    hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt })
+    post.setCamera(cam)
+    post.render(dt)
+    frames++; fpsT += dt
+    if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { fps: Math.round(fps), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, missing } }
+  }
+
+  progress(1, 'ready')
+  const begin = () => {
+    started = true; audio.resume?.(); bootEl.style.opacity = 0; setTimeout(() => bootEl.remove(), 700)
+    if (!headlessShot) player.lock()
+  }
+  bootEl.style.opacity = 0; setTimeout(() => (bootEl.style.display = 'none'), 600)
+  if (headlessShot || Q.has('nostart')) { begin(); if (Q.has('nohud') && hud.dom) hud.dom.style.display = 'none' } else if (hud.showStart) hud.showStart(begin); else begin()
+  if (Q.has('view')) systemView(Q.get('view'))
+  frame()
+  setTimeout(() => { window.__ready = true }, 600)
+}
+
+const KEYS = [
+  { key: 'Mouse', what: 'look around; aim the dot at a control and click (shift-click or right-click: the other way; wheel: fine)' },
+  { key: 'W A S D', what: 'walk (Shift: run)' },
+  { key: 'E', what: 'climb in / down, stand up from the seat' },
+  { key: 'Z', what: 'hold to look closer' },
+  { key: 'W / S', what: 'seated: power lever forward / back (back past 0 = electric brake);  Q: lever to 0' },
+  { key: 'D / A', what: 'seated: driver\'s brake valve, apply / release;  Shift+D: emergency' },
+  { key: 'T / G', what: 'seated: direct brake, apply / release' },
+  { key: 'R / F', what: 'seated: direction switch forward / back' },
+  { key: 'P  M  U', what: 'seated: pantograph, main circuit breaker, parking brake' },
+  { key: 'Space', what: 'Sifa (vigilance) pedal' },
+  { key: 'N / B', what: 'horn high / low' },
+  { key: 'X', what: 'sand' },
+  { key: 'L  K  Y', what: 'signal lights, cab light, wiper' },
+  { key: 'Backspace', what: 'emergency stop' },
+]
+
+// ---- stand-ins (used only while a module is missing) -----------------------------------------------------------
+function stubSim() {
+  const state = {
+    t: 0, batteryOn: false, busVoltage: 0, batteryCharge: 0.9, displaysUp: 0, activeCab: 0, reverser: 0, direction: 0,
+    panto: [{ cmd: 0, h: 0, contact: false }, { cmd: 0, h: 0, contact: false }], pantoAir: 0, auxCompressorOn: false,
+    lineVoltage: 15, primaryVoltage: 0, mcbClosed: false, mcbTrip: null, transformerOn: false, auxConverterOn: false, batteryCharging: false,
+    compressorOn: false, mainRes: 4, brakePipe: 0, brakeCyl: 3.8, parkingBrakeApplied: true, tractionReady: false, tractionInhibit: 'no simulation',
+    te: 0, teMax: 300, power: 0, lineCurrent: 0, brakeForce: 0, speed: 0, speedKmh: 0, accel: 0, odometer: 0,
+    pos: { ...PLACES.locoStart }, points: 'main', pointsLocked: false, speedLimit: 25, wheelAngle: 0, wheelSlip: 0, sanding: false,
+    temps: { transformerOil: 12, converter: 12, motors: 12 }, fans: { cooling: 0, motorBlowers: 0 },
+    sifa: { isolated: false, timer: 0, stage: 0 }, emergency: false, emergencyReason: null,
+    lights: { head: 0, cab: 0, desk: 0 }, wiper: 0, horn: { high: false, low: false }, messages: [],
+  }
+  return { state, controls: {}, set: () => ({ ok: false, reason: 'no simulation' }), press() {}, release() {}, setPoints: () => ({ ok: false }), step() {}, on() {} }
+}
+function standInLandscape() {
+  scene.background = new THREE.Color(0x9fb4c8)
+  scene.add(new THREE.HemisphereLight(0xcfe0f0, 0x5a4a38, 1.6))
+  const sun = new THREE.DirectionalLight(0xffe6c0, 3.2); sun.position.set(-60, 45, 70); sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 300 }); scene.add(sun, sun.target)
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x5d5445, roughness: 1 }))
+  g.rotation.x = -Math.PI / 2; g.position.y = -0.6; g.receiveShadow = true; scene.add(g)
+  return { group: g, sun, update(s, dt, { camera }) { sun.position.set(camera.position.x - 60, 45, camera.position.z + 70); sun.target.position.set(camera.position.x, 0, camera.position.z) } }
+}
+function standInExterior() {
+  const group = new THREE.Group()
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.01, 2.76, 18.6), new THREE.MeshStandardMaterial({ color: 0x8c1d1d, roughness: 0.5, transparent: true, opacity: 0.35 }))
+  body.position.y = 2.48; body.userData.shell = true; group.add(body)
+  return { group, bogies: null, doors: [], colliders: [], update() {} }
+}
+function standInCab(n) {
+  return { group: new THREE.Group(), seat: { eye: new THREE.Vector3(0.35, 2.75, 7.55) }, walkRects: [{ min: [-1.1, 6.95], max: [1.1, 7.7] }], update() {} }
+}
+function standInHud() {
+  const dom = document.createElement('div')
+  dom.innerHTML = '<div style="position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:2px;background:#fffc"></div><div id="sp" style="position:fixed;left:0;right:0;top:56%;text-align:center;text-shadow:0 1px 3px #000"></div>'
+  const sp = dom.querySelector('#sp')
+  return { dom, update(s, dt, { target, prompt }) { sp.textContent = target ? `${target.label} (${target.hint})` : prompt || '' }, toast: t => console.log(t) }
+}
+
+start().catch(e => { console.error(e); bootMsg.textContent = 'failed: ' + e.message })

@@ -12,6 +12,7 @@
 //   audio.event(type, data)                              // the coaches' own sounds (from rake.onEvent): coachDoor { open, kind },
 //                                                        //   toiletLock { locked }, toiletFlush, tap { on }, handDryer { on }, seat { sit }, tableFold
 //   audio.fire(type, payload)                            // the same call under its first name (dev page)
+//   also the bar and the family (from people.onEvent): pour, glass, freezer, purr { on }, meow, thanks { who: 'mum'|'boy' }
 // Inside a coach: update(..., { inside: 'coach', distance (to the loco), coachPos (z in the coach frame, -13.2 .. 13.2) }).
 // Announcements (chime + German speechSynthesis voice, "?announce=0" = chime only) play only while the listener is in a coach.
 //   createAudio({ context })                             // extra (dev page): build on an OfflineAudioContext to measure
@@ -440,6 +441,16 @@ function buildEngine(ctx, opts = {}) {
     return { tap: H(g.gain), dry: H(dg.gain), dryF: H(dm.frequency), tapT: 0, dryT: 0 }
   })()
   // Passenger alarm in the cab: a loud intermittent buzzer.
+  // A cat purring close by: about 25 pulses a second through the chest, louder and a little faster breathing in.
+  const purr = (() => {
+    const pulse = wave([1, 0.9, 0.85, 0.8, 0.7, 0.62, 0.55, 0.5, 0.42, 0.36, 0.3, 0.25, 0.2, 0.16, 0.12, 0.1, 0.08, 0.06])
+    const B = shapeWave(ph => (ph < 0.42 ? 0.55 + 0.45 * Math.sin(Math.PI * ph / 0.42) : ph < 0.5 ? 0.3 : ph < 0.94 ? 0.3 + 0.4 * Math.sin(Math.PI * (ph - 0.5) / 0.44) : 0.3), 10)
+    const o = osc(pulse, 25), breath = osc(B.wave, 0.42), am = gain(B.mean), g = gain(0)
+    breath.connect(am.gain); chain(breath, gain(4), o.frequency)
+    chain(o, biq('bandpass', 230, 0.7), am, g, bus.self.in); chain(o, biq('bandpass', 620, 1.5), gain(0.25), am)
+    const air = gain(0.5); chain(o, gain(0.5), air.gain); chain(noise(PINK, 1.3), biq('bandpass', 800, 0.8), air, gain(0.12), am) // breath roughened by the pulses
+    return { g: H(g.gain), on: false }
+  })()
   const palarm = (() => {
     const lp = biq('lowpass', 2800, 0.7), am = gain(0.5), g = gain(0)
     chain(osc('square', 2.6), biq('lowpass', 45, 0.5), gain(0.5), am.gain); osc('square', 640).connect(lp); osc('square', 644.5).connect(lp); chain(lp, am, g, bus.cab.in)
@@ -576,6 +587,40 @@ function buildEngine(ctx, opts = {}) {
         burst(bus.self, { pink: true, f: 1300, f2: 800, q: 0.6, a: 0.05, hold: 0.08, d: 0.2, g: p.sit === false ? 0.03 : 0.045 })
         tone(bus.self, { t: p.sit === false ? 0.02 : 0.12, f: p.sit === false ? 210 : 170, f2: p.sit === false ? 250 : 140, type: 'sawtooth', a: 0.02, d: 0.1, g: 0.012 }); burst(bus.self, { t: 0.12, type: 'lowpass', f: 260, q: 0.7, d: 0.06, g: 0.06, pink: true })
         break
+      case 'pour': { // white wine into a glass: glugs from the bottle neck, the stream's note rising as the glass fills
+        const b = bus.self
+        burst(b, { f: 1400, f2: 3600, q: 1.6, a: 0.08, hold: 1.5, d: 0.3, g: 0.06 }); burst(b, { f: 4500, q: 0.8, a: 0.1, hold: 1.4, d: 0.3, g: 0.02 })
+        for (let i = 0; i < 12; i++) { const t = 0.08 + i * 0.145 + Math.random() * 0.03, f = 330 + i * 26 + Math.random() * 30; tone(b, { t, f, f2: f * 1.45, a: 0.012, d: 0.07, g: 0.075 * (1 - i / 30) }) }
+        burst(b, { t: 1.95, f: 2600, q: 3, d: 0.03, g: 0.02 })
+        break
+      }
+      case 'glass': { const k = 0.96 + Math.random() * 0.08; burst(bus.self, { f: 5200, q: 2, d: 0.006, g: 0.03, a: 0.001 }); ring(bus.self, 0, [1870 * k, 4020 * k, 6890 * k], 0.7, 0.035); break } // one soft clean clink
+      case 'freezer': { // the lid slides back, the compressor hums underneath, cold air falls out
+        const b = bus.self
+        burst(b, { pink: true, f: 520, f2: 760, q: 1.4, a: 0.08, hold: 0.3, d: 0.2, g: 0.07 }); burst(b, { t: 0.5, f: 1300, q: 1.5, d: 0.025, g: 0.06 }); tone(b, { t: 0.5, f: 140, f2: 90, d: 0.06, g: 0.07 })
+        tone(b, { t: 0.1, f: 100, a: 0.25, hold: 1.2, d: 0.6, g: 0.02 }); tone(b, { t: 0.1, f: 200, a: 0.25, hold: 1.2, d: 0.6, g: 0.008 }); tone(b, { t: 0.1, f: 49.6, a: 0.25, hold: 1.2, d: 0.6, g: 0.02, type: 'triangle' })
+        burst(b, { t: 0.2, pink: true, type: 'lowpass', f: 900, q: 0.5, a: 0.4, hold: 0.5, d: 0.8, g: 0.03 })
+        break
+      }
+      case 'purr': purr.on = p.on !== false; break
+      case 'meow': { // a small female cat: "mi-a-ow", the pitch up and over, the mouth opening and closing (two formants)
+        const t0 = ctx.currentTime, k = 0.9 + Math.random() * 0.22, d = 0.42 + Math.random() * 0.22, f0 = 640 * k
+        const o = ctx.createOscillator(), f1 = biq('bandpass', 1000, 3.5), f2 = biq('bandpass', 2500, 5), e = gain(0), mix = gain(1)
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(f0 * 0.82, t0); o.frequency.linearRampToValueAtTime(f0 * 1.22, t0 + d * 0.35); o.frequency.linearRampToValueAtTime(f0 * 1.1, t0 + d * 0.6); o.frequency.exponentialRampToValueAtTime(f0 * 0.7, t0 + d)
+        f1.frequency.setValueAtTime(700, t0); f1.frequency.linearRampToValueAtTime(1500 * k, t0 + d * 0.45); f1.frequency.linearRampToValueAtTime(800, t0 + d)
+        f2.frequency.setValueAtTime(2900 * k, t0); f2.frequency.linearRampToValueAtTime(3300 * k, t0 + d * 0.3); f2.frequency.linearRampToValueAtTime(1900, t0 + d)
+        e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(0.25, t0 + 0.06); e.gain.setValueAtTime(0.25, t0 + d * 0.55); e.gain.setTargetAtTime(0, t0 + d * 0.55, d * 0.16)
+        chain(o, f1, mix); chain(o, f2, gain(0.55), mix); chain(o, biq('lowpass', 900, 0.7), gain(0.12), mix); chain(mix, e, bus.self.in)
+        o.start(t0); o.stop(t0 + d + 0.5); o.onended = () => e.disconnect()
+        break
+      }
+      case 'thanks': {
+        const boy = p.who === 'boy'
+        if (!say(boy ? ['Danke!', 'Thanks!'] : ['Danke sch\u00f6n!', 'Thank you!'], { pitch: boy ? 1.7 : 1.1, rate: boy ? 1.08 : 0.98, female: true, volume: 0.75 }) && boy) {
+          tone(bus.self, { f: 784, a: 0.01, hold: 0.06, d: 0.2, g: 0.04 }); tone(bus.self, { t: 0.16, f: 1046.5, a: 0.01, hold: 0.1, d: 0.4, g: 0.045 }) // no voice: a soft "ta-da"
+        }
+        break
+      }
       case 'tableFold': burst(bus.self, { f: 2300, q: 2, d: 0.012, g: 0.12, a: 0.001 }); tone(bus.self, { f: 900, f2: 600, d: 0.025, g: 0.05, type: 'triangle' }); burst(bus.self, { t: 0.07, f: 1500, q: 1.5, d: 0.02, g: 0.07 }); break
       case 'step': {
         const g = 0.5 + Math.random() * 0.5
@@ -610,12 +655,21 @@ function buildEngine(ctx, opts = {}) {
   function announce(name, left, level) {
     const notes = [587.3, 740, 880]
     for (let i = 0; i < 3; i++) { const t = i * 0.34; tone(bus.saloon, { t, f: notes[i], a: 0.008, hold: 0.05, d: 0.9, g: 0.1 * level }); tone(bus.saloon, { t, f: notes[i] * 2, a: 0.006, d: 0.4, g: 0.024 * level }); tone(bus.saloon, { t, f: notes[i] * 3.01, a: 0.004, d: 0.2, g: 0.01 * level }) }
-    if (!opts.speech || mem.outV <= 0.01) return
-    const synth = window.speechSynthesis, voices = synth.getVoices(), voice = voices.find(q => /^de[-_]AT/i.test(q.lang)) || voices.find(q => /^de/i.test(q.lang))
-    if (!voice) return
-    const u = new SpeechSynthesisUtterance(`N\u00e4chster Halt: ${name}. Ausstieg in Fahrtrichtung ${left ? 'links' : 'rechts'}.`)
-    u.voice = voice; u.lang = voice.lang; u.rate = 0.92; u.volume = clamp(0.6 * mem.outV * level, 0, 1)
-    setTimeout(() => { if (mem.wasCoach) synth.speak(u) }, 1700)
+    say([`N\u00e4chster Halt: ${name}. Ausstieg in Fahrtrichtung ${left ? 'links' : 'rechts'}.`, null], { rate: 0.92, volume: 0.6 * level, delay: 1700, coachOnly: true, austrian: true })
+  }
+  /** Speak with the browser's voice: texts = [German, English or null]. Returns false when there is no voice (or speech is off). */
+  function say(texts, o) {
+    if (!opts.speech || mem.outV <= 0.01) return false
+    const synth = window.speechSynthesis, voices = synth.getVoices()
+    const fem = q => !/male|markus|martin|yannick|viktor|stefan|hans|daniel|reed|eddy|rocko|grandpa|ralph|fred|albert|bruce|junior|tom|alex|aaron|arthur|gordon/i.test(q.name) || /female/i.test(q.name)
+    const pick = re => { const l = voices.filter(q => re.test(q.lang)); return (o.female && l.find(fem)) || l[0] }
+    let voice = (o.austrian && pick(/^de[-_]AT/i)) || pick(/^de/i), text = texts[0]
+    if (!voice && texts[1]) { voice = pick(/^en/i); text = texts[1] }
+    if (!voice) return false
+    const u = new SpeechSynthesisUtterance(text)
+    u.voice = voice; u.lang = voice.lang; u.rate = o.rate || 1; u.pitch = o.pitch || 1; u.volume = clamp((o.volume ?? 0.7) * mem.outV, 0, 1)
+    if (o.delay) setTimeout(() => { if (!o.coachOnly || mem.wasCoach) synth.speak(u) }, o.delay); else synth.speak(u)
+    return true
   }
   if (opts.speech) { try { window.speechSynthesis.getVoices() } catch (e) { opts.speech = false } } // voices load lazily: ask once now
   /** Transformer inrush: for a few supply periods the core saturates one way round: a strong 16.7 Hz-based buzz dying away. */
@@ -832,6 +886,7 @@ function buildEngine(ctx, opts = {}) {
       to(hvac.g, on ? 0.055 : 0, 0.9); to(hvac.hum, on ? 0.0045 : 0, 0.9)
       if (wash.tapT > 0) wash.tapT -= dt; if (wash.dryT > 0) wash.dryT -= dt
       to(wash.tap, wash.tapT > 0 ? 0.08 : 0, 0.05); to(wash.dry, wash.dryT > 0 ? 0.2 : 0, wash.dryT > 0 ? 0.12 : 0.25); to(wash.dryF, wash.dryT > 0 ? 430 : 120, wash.dryT > 0 ? 0.15 : 0.4)
+      to(purr.g, purr.on && inside === 'coach' ? 0.13 : 0, 0.1)
       const pa = state.passengerAlarm; to(palarm.g, pa && pa !== 'braking' ? 0.075 : 0, 0.02)
       const stn = state.station, coach = inside === 'coach'
       if (stn && stn.id) {

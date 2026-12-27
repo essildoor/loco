@@ -82,7 +82,9 @@ electrified branch in wild country, autumn forest, distant mountains, low aftern
 | `src/loco/cab.js` (+ `src/loco/cab/*`) | **cab** | `createCab(cabNo)` |
 | `src/loco/systems.js`, `src/view/xray.js` (+ `src/loco/systems/*`) | **systems** | `createSystems()`, `createXray(ctx)` |
 | `src/audio/*`, `src/ui/*` | **audio-ui** | `createAudio()`, `createHud(ctx)` |
-| `src/main.js`, `src/render/*`, `src/view/player.js`, `src/view/interact.js`, `index.html` | coordinator | |
+| `src/world/scenery.js` (+ `src/world/scenery/*`) | **scenery** | `createScenery(ctx)`, pure `layout.js` |
+| `src/train/coaches.js` (+ `src/train/coaches/*`) | **coaches** | `createCoaches()` |
+| `src/main.js`, `src/render/*`, `src/view/*` (except `xray.js`), `src/world/plan.js`, `index.html` | coordinator | |
 
 All `create*` may be async. All return `{ group, update(state, dt, ctx), ... }` where `state` is `sim.state`.
 
@@ -205,4 +207,18 @@ The coordinator keeps this section current.
 - Known deviations from the real locomotive, for a later round: the cab door sits about 0.4 m too far back and the cab
   is shorter than the real one; lamp clusters sit on a 45 degree corner facet; four displays where the photographed
   desks have two plus lamps; no gradients, signals or train protection beyond Sifa.
+- 2026-12-27, second round (owner's requests): the main line is a closed loop with two tunnels, two bridges, a rock
+  passage and gallery, two level crossings, four stations (`STATIONS`), a village, farms and a sawmill
+  (`src/world/scenery.js`, owner **scenery**: `createScenery({ scene, renderer, groundHeight, onProgress })`; its
+  `src/world/scenery/layout.js` is pure and gives `roadDistance`, `builtDistance`, `CLEARINGS` to the landscape), the
+  five-coach rake (`src/train/coaches.js`), coupling, doors, station stops, a line map in the HUD. Sim: 67 tests.
+  Additions to the contract: `state.rake.gap`, `state.doors.trackLeft / trackRight / openFor` (physical sides: coaches
+  animate from these), events `couple`, `uncouple`, `doorsRelease`, `doorsClosing`, `doorsClosed`, `points` with
+  `auto` / `forced`; procedures `coupleTrain`, `stationStop`, `PROCEDURE_NEXT`, `stepValue` (a step's `value` may be a
+  function of the state); `hud.setProcedure(name)`; `landscape.setDaylight(k)` (tunnels); `audio.update` takes
+  `tunnel` (0..1), `bridge` ('truss' | 'arch' | null), `crossing` (0..1); the points return to 'main' by themselves;
+  the locomotive starts at spur s = 215 with the rake behind it; `PLAN` in `src/world/plan.js` (coordinator) places
+  the river, lake, sites and open country for landscape, railway and scenery.
+- **Every dev page and the main page import `src/render/canvas2d.js` first** (it keeps 2D canvases in main memory):
+  without it Chrome loses the WebGL context during loading about every second time.
 - Not yet done by anybody: listening to the sound; playing in a real (non-headless) browser at Retina size.

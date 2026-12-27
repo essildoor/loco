@@ -81,7 +81,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     // running towards a stop: say how far it is, and only call for the brake when it is time (0.6 m/s2 plus a margin)
     if (step.control === 'trainBrake' && step.value === undefined && watch && state.station && player.cabHere()) {
       const v = Math.abs(state.speed || 0), d = state.station.distance
-      if (d > v * v / 1.2 + 120 + v * 5) return { text: `${watch}. Limit ${Math.round(state.speedLimit)} km/h`, key: null }
+      if (d > v * v / 1.2 + 120 + v * 5) return { text: `Run to ${state.station.name}: keep to ${Math.round(state.speedLimit)} km/h`, key: null }
       return { text: `Brake now: ${watch}`, key: player.mode === 'seated' ? KEY.trainBrake ?? 'D / A' : null }
     }
     // which cab holds the control

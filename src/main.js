@@ -135,18 +135,32 @@ async function start() {
   const doorAt = (x, z) => doorList.find(d => d.x === Math.sign(x) && d.z === Math.sign(z))
   const locoApi = {
     root: locoRoot,
-    colliders: exterior.colliders?.length ? exterior.colliders : [{ min: [-1.55, 0, -9.5], max: [1.55, 4.3, 9.5] }],
+    colliders: [...(exterior.colliders?.length ? exterior.colliders : [{ min: [-1.55, 0, -9.5], max: [1.55, 4.3, 9.5] }]), { min: [-1.74, -0.6, -9.3], max: [1.74, 1.0, 9.3] }],
     rects, seats,
     doorOpen: (cab, side, x = (cab === 1) === (side === 'L') ? 1 : -1, z = cab === 1 ? 1 : -1) => { const d = doorAt(x, z); return !d || (d.obj.userData.open ?? 0) > 0.5 },
     speed: () => state.speed || 0,
     barriers: () => bulkheads,
-    others: rake.coaches.map((c, i) => ({ root: c.group, colliders: rake.colliders?.length ? [rake.colliders[Math.min(i, rake.colliders.length - 1)]] : [{ min: [-1.45, 0, -13.2], max: [1.45, 4.1, 13.2] }] })),
+    // each coach: its body, and a skirt out to the platform edge so that nobody drops into the slot between the two
+    others: rake.coaches.map((c, i) => ({ root: c.group, colliders: [rake.colliders?.[Math.min(i, rake.colliders.length - 1)] ?? { min: [-1.45, 0, -13.2], max: [1.45, 4.1, 13.2] }, { min: [-1.74, -0.6, -13.2], max: [1.74, 1.0, 13.2] }] })),
   }
   const bulkheads = []
 
   // ---- player and interaction ----------------------------------------------------------------------------------
   const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || []), ...(scenery.colliders || [])], floors: [...(railway.floors || []), ...(scenery.floors || [])] }
-  const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi })
+  // the coaches as places to walk (contract v3); a plain floor plan stands in for a coach that does not give one yet
+  const standInWalk = (i, n) => {
+    const e = i > 0 ? 13.2 : 12.7, w = i < n - 1 ? -13.2 : -12.7
+    return { floorY: 1.25, rects: [{ min: [-0.27, w], max: [0.27, e] }, { min: [-1.05, 11.5], max: [1.05, 12.58] }, { min: [-1.05, -12.58], max: [1.05, -11.5] }],
+      doors: [[1, 12.04], [-1, 12.04], [1, -12.04], [-1, -12.04]].map(([side, z]) => ({ side, z, width: 1.06 })), barriers: [] }
+  }
+  const coachVehs = rake.coaches.map((c, i, all) => ({
+    root: c.group, index: i, label: c.label ?? `Coach ${21 + i}`,
+    get walk() { return c.walk ?? (c._standIn ??= standInWalk(i, all.length)) },
+    doorOpen: side => (side > 0 ? state.doors?.trackLeft : state.doors?.trackRight) ?? 0,
+    speed: () => state.rake?.speed ?? state.speed ?? 0,
+  }))
+  const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi, coaches: coachVehs })
+  rake.onEvent = (type, data) => audio.event?.(type, data)
   const toast = text => { guide.refused(text); if (hud.toast) hud.toast(text, 'warn'); else console.log('[loco]', text) }
   const interact = createInteract({
     camera, dom: canvas, sim, getCab: () => player.cabHere(),
@@ -156,10 +170,16 @@ async function start() {
         door.userData.open = (door.userData.open ?? (id.startsWith('door:bulkhead') ? 1 : 0)) > 0.5 ? 0 : 1
         audio.door?.(door.userData.open)
       },
-      seat(cab) { if (player.mode === 'seated') player.stand(); else if (player.mode === 'aboard') player.sit(cab) },
+      seat(cab, o) {
+        if (player.mode === 'seated') return player.stand()
+        const st = o?.userData.seat
+        if (st) { if (player.sitAt(st.coach, st.eye, st.yaw ?? 0)) rake.onEvent?.('seat', { sit: true }) }
+        else if (player.mode === 'aboard' && cab) player.sit(cab)
+      },
       points() { const r = sim.setPoints(state.points === 'spur' ? 'main' : 'spur'); if (r && r.ok === false) toast(r.reason) },
       refused: toast,
-      custom(c) {
+      custom(c, o, dir) {
+        if (c.id.startsWith('coach:')) { rake.operate?.(o, dir); return true }
         if (c.id !== 'coupling') return false
         const r = sim.set('coupling', state.rake?.coupled ? 0 : 1, player.cabHere() || undefined)
         if (r && r.ok === false && r.reason) toast(r.reason)
@@ -253,7 +273,7 @@ async function start() {
     if (e.code === 'KeyE' && !e.repeat) { if (!player.interactKey() && player.mode === 'seated') player.stand(); return }
     if (e.code === 'F9') { if (player.mode === 'free') player.placeWorld(camera.position.x, camera.position.z, player.yaw); else { player.pos.copy(camera.position); player.yaw = player.worldYaw(); player.mode = 'free' } return }
     if (momentary[e.code] && cabNow()) { if (!e.repeat) sim.press(momentary[e.code], cabNow()); e.preventDefault(); return }
-    const seated = player.mode === 'seated'
+    const seated = player.mode === 'seated' && !!player.cab
     if (!seated && !(player.mode === 'aboard' && cabNow())) return
     if (!seated && ['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(e.code)) return   // those walk while standing
     switch (e.code) {
@@ -329,6 +349,8 @@ async function start() {
     player.placeAboard(seats[n].eye.x, seats[n].eye.z); player.sit(n)
     if (Q.has('yaw')) player.yaw += num('yaw') * Math.PI / 180
     if (Q.has('pitch')) player.pitch = num('pitch') * Math.PI / 180
+  } else if (Q.has('coach')) {   // ?coach=<index>,<x>,<z>,<yaw deg>: stand in a coach
+    const a = vec('coach'); poseLoco(); player.placeInCoach(a[0] | 0, a[1] ?? 0, a[2] ?? 0, (a[3] ?? 0) * Math.PI / 180)
   } else if (Q.has('aboard')) {
     const a = vec('aboard'); player.placeAboard(a[0], a[1], (a[2] ?? 180) * Math.PI / 180)
   }
@@ -338,6 +360,7 @@ async function start() {
   let time = 0, frames = 0, fpsT = 0, fps = 0, lastCalls = 0, lastTris = 0, cpuMs = 0
   let daylight = 1
   let procDone = 0
+  const inCoach = { coach: -1, x: 0, z: 0, seated: false }
   // resolution follows the GPU so that the frame rate holds (`?scale=<0.5 ... 1>` fixes it instead)
   const governor = createGovernor({
     min: 0.6, max: 1, start: +(localStorage.getItem('loco.scale') || 1),
@@ -347,7 +370,7 @@ async function start() {
   if (governor.scale !== 1) { renderer.setPixelRatio(pixelRatio * governor.scale); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale) }
   if (Q.has('scale')) { governor.enabled = false; governor.scale = num('scale'); renderer.setPixelRatio(pixelRatio * governor.scale); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale) }
   const sunBase = landscape.sun?.intensity ?? 3, envBase = scene.environmentIntensity ?? 1
-  const audioCtx = { inside: null, distance: 0, side: 1, speedOfListener: 0, tunnel: 0, bridge: null, crossing: 0 }
+  const audioCtx = { inside: null, coachPos: 0, distance: 0, side: 1, speedOfListener: 0, tunnel: 0, bridge: null, crossing: 0 }
   const bridgeKind = Object.fromEntries(BRIDGES.map(b => [b.id, b.kind]))
   const crossingPts = CROSSINGS.map(c => ({ s: c.s, ...trackPose('main', c.s) }))
   const loopGap = (a, b) => { const d = Math.abs(a - b) % MAIN_LENGTH; return Math.min(d, MAIN_LENGTH - d) }
@@ -372,15 +395,16 @@ async function start() {
     systems.update?.(state, dt)
     // daylight falls away inside a tunnel (the camera's own depth, not the locomotive's)
     let depth = 0
-    if (player.mode === 'aboard' || player.mode === 'seated') depth = state.pos.edge === 'main' ? tunnelDepth('main', state.pos.s + (player.mode === 'seated' ? seats[player.cab].eye.z : player.pos.z)) : 0
-    else if (player.mode === 'free' || xray.active) { const n = nearestTrack(camera.position.x, camera.position.z); depth = n.dist < 5 && camera.position.y < 7 ? tunnelDepth(n.edge, n.s) : 0 }
+    if ((player.mode === 'aboard' || player.mode === 'seated') && player.coachHere() < 0) depth = state.pos.edge === 'main' ? tunnelDepth('main', state.pos.s + player.localZ()) : 0
+    else if (player.mode !== 'walk' || xray.active) { const n = nearestTrack(camera.position.x, camera.position.z); depth = n.dist < 5 && camera.position.y < 7 ? tunnelDepth(n.edge, n.s) : 0 }
     const dk = Math.min(1, depth / 140), target = 1 - 0.985 * dk * dk * (3 - 2 * dk)
     daylight += (target - daylight) * Math.min(1, dt * 6)
     if (landscape.setDaylight) landscape.setDaylight(daylight)
     else { if (landscape.sun) landscape.sun.intensity = sunBase * daylight; scene.environmentIntensity = envBase * daylight }
     railway.update?.(state, dt, { camera, daylight })
     scenery.update?.(state, dt, { camera, time, daylight })
-    rake.update?.(state, dt, { camera, daylight, leftIsPlusX: (state.activeCab || 1) === 1 })
+    inCoach.coach = player.coachHere(); inCoach.x = player.pos.x; inCoach.z = inCoach.coach < 0 ? 0 : player.localZ(); inCoach.seated = player.mode === 'seated'
+    rake.update?.(state, dt, { camera, daylight, leftIsPlusX: (state.activeCab || 1) === 1, player: inCoach })
     player.update(dt)
     const cam = xray.active ? (xray.camera || camera) : camera
     landscape.update?.(state, dt, { camera: cam, time })
@@ -402,11 +426,11 @@ async function start() {
     if (procDone > 4) { hud.setProcedure?.(nx); procDone = 0 }
     let crossing = 0
     if (state.pos.edge === 'main') for (const c of crossingPts) if (loopGap(state.pos.s, c.s) < 350) crossing = Math.max(crossing, 1 - Math.hypot(camera.position.x - c.x, camera.position.z - c.z) / 160)
-    audioCtx.inside = player.where(); audioCtx.distance = dist; audioCtx.side = Math.sign(locoRoot.worldToLocal(_tmp.copy(camera.position)).z) || 1
+    audioCtx.inside = player.where(); audioCtx.coachPos = inCoach.z; audioCtx.distance = dist; audioCtx.side = Math.sign(locoRoot.worldToLocal(_tmp.copy(camera.position)).z) || 1
     audioCtx.speedOfListener = player.where() ? Math.abs(state.speed || 0) : 0
     audioCtx.tunnel = Math.min(1, depth / 60); audioCtx.bridge = state.onBridge ? bridgeKind[state.onBridge] ?? null : null; audioCtx.crossing = Math.max(0, crossing)
     audio.update?.(state, dt, audioCtx)
-    hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
+    hud.update?.(state, dt, { inside: player.where(), coachLabel: inCoach.coach < 0 ? null : coachVehs[inCoach.coach].label, mode: xray.active ? 'xray' : player.mode === 'seated' && player.cab ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
     post.setCamera(cam)
     const ri = renderer.info.render; lastCalls = ri.calls; lastTris = ri.triangles; renderer.info.reset()
     post.render(dt)

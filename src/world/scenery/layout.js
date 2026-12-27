@@ -157,5 +157,21 @@ export function roadDistance(x, z) {
   return best
 }
 
-/** Places off the roads where the forest should stand back: [{ x, z, r }] (filled in by the site builders' plans). */
+/**
+ * Places off the roads where the forest should stand back so that something can be seen from the train:
+ * [{ id, x, z, r }]. The first ones are pure (known from the plan alone); the alpine hut's is added when the scenery
+ * is built, because its place is searched on the terrain as it is (unless the plan has a site 'alphuette').
+ */
 export const CLEARINGS = []
+/** The alpine hut: on the slope above Hirschbach, in the village frame (u, v); seen from the cab along the station straight. */
+export const ALP_UV = [40, 430]
+export const ALP = (() => { const p = VILLAGE.p(ALP_UV[0], ALP_UV[1]); return { x: p[0], z: p[1], s: VILLAGE.s } })()
+{
+  const c = site('chapel'), f = site('forsthaus')
+  // the slope between the line and the chapel on its knoll: without it the chapel stands behind a wall of trees
+  if (c && CHAPEL) for (const v of [28, 62, 96]) { const p = CHAPEL.p(-8, v); CLEARINGS.push({ id: 'chapel-slope', x: p[0], z: p[1], r: 42 }) }
+  // the alp above the village with the hut on it: an open pasture on the slope, or the hut stands unseen in the forest
+  for (const dv of [-170, -115, -60, -8]) { const p = VILLAGE.p(ALP_UV[0], ALP_UV[1] + dv); CLEARINGS.push({ id: 'alp', x: p[0], z: p[1], r: dv > -30 ? 50 : 65 }) }
+  // a gap in the trees between the line and the forester's lodge
+  if (f && FORSTHAUS) { const p = FORSTHAUS.p(2, 34); CLEARINGS.push({ id: 'forsthaus-gap', x: p[0], z: p[1], r: 20 }) }
+}

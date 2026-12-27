@@ -104,7 +104,7 @@ export async function createForest({ renderer, onProgress }) {
   // ---- models: three mesh levels and an impostor atlas each -------------------------------------------------------
   const models = []
   for (const [i, def] of MODELS.entries()) {
-    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3, 0.08] } : def.kind === 0 ? { detail: 0.26, resolution: 256, meshlets: false, levels: [0.092, 0.028] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [0.2, 0.06] })
+    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3, 0.08] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [0.2, 0.06] })
     const height = tree.bounds.max.y
     if (!def.rock) tree.updateWind(0, 0.4)
     const atlas = bakeImpostor(renderer, tree, { system: 'depth', grid: 5, tile: def.kind >= 2 ? 96 : 192, leafMask: !def.rock, backlight: def.rock ? 0 : 0.5, depthMode: 'plane', parallax: 'none' })

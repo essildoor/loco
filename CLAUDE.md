@@ -163,4 +163,13 @@ roof and interior linings carry `userData.shell = true` (they fade in a system v
 
 ## Where things stand
 The coordinator keeps this section current.
-- 2026-12-27: project start; contract v1; all modules in progress.
+- 2026-12-27: project start; contract v1. By the evening every module exists and runs together in `src/main.js`
+  (sim with 46 tests, landscape, railway, exterior, two cabs, machine room and six system views, sound, checklist with
+  tutorial hints, first-person walking and boarding). Additions to the contract since v1: `src/view/guide.js`
+  (coordinator: the tutorial ring and hint line), procedure steps carry `watch`, `where`, `value`; the HUD has
+  `procedure`, `hintsOn`, `setSystemView`; `createXray` takes `onEnter` / `onExit`; horn keys are C / B; the depot road
+  limit is 20 km/h; emergency brake cylinder pressure is 4.9 bar; `LIMITS` are buffer-face positions.
+- The post chain (`src/render/post.js`) leaves alpha-tested, transparent and shader-material meshes out of the ambient
+  occlusion pass (`post.scan()`); mark a solid custom-shader mesh with `material.userData.solid = true` to keep it in.
+- Open: the exterior is being reshaped from reference photos (side wall and cant rail, front); the cab's A-pillar
+  linings; nobody has yet listened to the sound or played it in a real (non-headless) browser at Retina size.

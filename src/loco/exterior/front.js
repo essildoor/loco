@@ -1,0 +1,304 @@
+// Underframe, buffer beams, buffers, draw gear, air hoses, snowploughs, steps, handrails, lamps, wipers, mirrors,
+// horns. Built for the cab 1 end (+z) and repeated for cab 2 turned by 180 degrees (the loco is rotationally symmetric).
+import * as THREE from 'three'
+import { Geo, mat4, tag, shell, lerp } from './geo.js'
+import { C, makeLens, makeGlow } from './materials.js'
+import { B, frontAt } from './body.js'
+
+const W = B.W
+const BEAM_Z = 8.87          // front face of the buffer beam
+const BUF_X = 0.875, BUF_Y = 1.06, BUF_FACE = 9.49
+export const LAMP = { x: 0.86, y: 1.67, head: 0.96, tail: 0.765, topY: 3.615, topZ: 8.50 }
+
+function slab(g, p, tv, col, rough, metal) {
+  // p: four corners of the front face (ccw seen from the front), tv: thickness vector pointing to the back
+  const q = p.map(a => [a[0] + tv[0], a[1] + tv[1], a[2] + tv[2]]), n = [-tv[0], -tv[1], -tv[2]]
+  g.quadTo(p[0], p[1], p[2], p[3], n, col, rough, metal); g.quadTo(q[0], q[1], q[2], q[3], tv, col, rough, metal)
+  for (let k = 0; k < 4; k++) {
+    const a = p[k], b = p[(k + 1) % 4], c = p[(k + 2) % 4]
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]
+    g.quadTo(a, b, q[(k + 1) % 4], q[k], [mid[0] - c[0], mid[1] - c[1], mid[2] - c[2]], col, rough, metal)
+  }
+}
+
+function underframe(g) {
+  const dn = [0, -1, 0], col = C.sill, r = 0.75
+  // floor pan: low between the bogies and under the cabs, raised over the bogies
+  g.quadTo([-1.47, 1.05, -2.95], [1.47, 1.05, -2.95], [1.47, 1.05, 2.95], [-1.47, 1.05, 2.95], dn, col, r, 0)
+  for (const e of [1, -1]) {
+    g.quadTo([-1.47, 1.30, e * 2.95], [1.47, 1.30, e * 2.95], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], dn, col, r, 0)
+    g.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.05, e * 8.62], [-1.47, 1.05, e * 8.62], dn, col, r, 0)
+    g.quadTo([-1.47, 1.05, e * 2.95], [1.47, 1.05, e * 2.95], [1.47, 1.30, e * 2.95], [-1.47, 1.30, e * 2.95], [0, 0, e], col, r, 0)
+    g.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], [0, 0, -e], col, r, 0)
+    // bolsters carrying the secondary springs, yaw damper brackets, traction rod bracket
+    for (const s of [1, -1]) {
+      g.box(0.40, 0.25, 1.15, s * 1.04, 1.175, e * 4.95, col, r, 0, { r: 0.01 })
+      g.box(0.10, 0.30, 0.16, s * 1.30, 0.96, e * 3.42, col, r, 0, { r: 0.008 })
+    }
+    g.box(0.30, 0.86, 0.13, 0, 0.635, e * 3.005, col, r, 0, { r: 0.012 })
+  }
+  // side sill bottom flange, full length
+  for (const s of [1, -1]) g.box(0.11, 0.055, 17.3, s * 1.452, 1.076, 0, col, r, 0, { r: 0.008 })
+}
+
+function endFittings(g, steel, e) {
+  // everything below is in cab-1 coordinates; the caller has pushed the end rotation
+  const col = C.sill
+  // buffer beam with the cover over the draw gear pocket
+  g.box(2.74, 0.56, 0.25, 0, 1.11, BEAM_Z - 0.125, col, 0.7, 0, { r: 0.012 })
+  g.quadTo([-1.16, 1.385, BEAM_Z], [1.16, 1.385, BEAM_Z], [1.16, 1.385, 9.29], [-1.16, 1.385, 9.29], [0, -1, 0], col, 0.8, 0)
+  for (const s of [1, -1]) g.quadTo([s * 1.145, 1.08, BEAM_Z], [s * 1.145, 1.39, BEAM_Z], [s * 1.145, 1.39, 9.22], [s * 1.145, 1.08, 9.20], [-s, 0, 0], col, 0.8, 0)
+  // longitudinal members from the beam back to the cab floor pan, coupler pocket
+  g.box(0.36, 0.30, 0.10, 0, 1.05, BEAM_Z + 0.03, col, 0.7, 0, { r: 0.01 })
+  // shunter's steps at the corners with their hangers
+  for (const s of [1, -1]) {
+    steel.box(0.30, 0.028, 0.22, s * 1.30, 0.60, 8.97, 0x6e7275, 0.6, 0.8, { r: 0.004 })
+    steel.box(0.30, 0.03, 0.012, s * 1.30, 0.602, 9.08, C.yellow, 0.6, 0, { r: 0.003 })
+    for (const dx of [-0.14, 0.14]) steel.box(0.014, 0.30, 0.05, s * 1.30 + dx, 0.74, 8.90, col, 0.7, 0.3, { r: 0.003 })
+    // corner handrail on the nose facet
+    steel.tube([[s * 1.335, 1.50, 9.02], [s * 1.385, 1.54, 9.05], [s * 1.385, 2.00, 9.05], [s * 1.335, 2.04, 9.02]], 0.015, C.stainless, 0.3, 1, { radial: 8, seg: 20 })
+  }
+  // handrail under the windscreen
+  const hy = 2.13, hz = frontAt(0, hy) + 0.055
+  steel.tube([[-0.80, hy, hz - 0.055], [-0.76, hy, hz], [0.76, hy, hz], [0.80, hy, hz - 0.055]], 0.014, C.stainless, 0.3, 1, { radial: 8, seg: 24 })
+  for (const x of [-0.25, 0.25]) steel.cylAB([x, hy, hz - 0.05], [x, hy, hz], 0.009, 0.009, C.stainless, 0.3, 1, 8)
+}
+
+function buffer(s) {
+  const g = new Geo(), x = s * BUF_X, y = BUF_Y
+  g.box(0.34, 0.34, 0.03, x, y, BEAM_Z + 0.015, C.sill, 0.7, 0.2, { r: 0.006 })
+  for (const dx of [-0.13, 0.13]) for (const dy of [-0.13, 0.13]) g.cyl(0.016, 0.02, 'z', x + dx, y + dy, BEAM_Z + 0.04, C.steelDark, 0.5, 0.9, 6)
+  g.lathe([[0.135, 0], [0.135, 0.05], [0.118, 0.07], [0.118, 0.33], [0.124, 0.33], [0.124, 0.36], [0.10, 0.36]], 28, C.sill, 0.6, 0.3, mat4(x, y, BEAM_Z + 0.03, Math.PI / 2, 0, 0))
+  g.lathe([[0.098, 0], [0.098, 0.28], [0.13, 0.30]], 28, 0x3b3d3f, 0.32, 1, mat4(x, y, BEAM_Z + 0.33, Math.PI / 2, 0, 0))
+  // head plate: rectangular with rounded corners, slightly convex, greasy face
+  g.box(0.52, 0.34, 0.036, x, y, BUF_FACE - 0.020, 0x35373a, 0.5, 0.9, { r: 0.016, seg: 2 })
+  g.add(new THREE.SphereGeometry(1.6, 16, 6, 0, Math.PI * 2, 0, 0.105), 0x2a2b2d, 0.28, 1, mat4(x, y, BUF_FACE - 1.6 - 0.001, Math.PI / 2, 0, 0, 1.52, 1, 1))
+  return g
+}
+
+function coupler() {
+  const g = new Geo()
+  const lm = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)).setPosition(0.03, 0, 0)
+  const z0 = BEAM_Z - 0.02
+  const hook = [[z0, 0.985], [9.03, 0.985], [9.10, 0.968], [9.155, 0.99], [9.185, 1.045], [9.175, 1.11], [9.14, 1.155], [9.115, 1.135], [9.125, 1.09], [9.11, 1.062], [9.075, 1.058], [9.045, 1.085], [9.02, 1.118], [z0, 1.118]]
+  g.extrude(hook, 0.06, 0x2b2c2e, 0.5, 0.9, lm, { bevel: 0.008 })
+  g.box(0.24, 0.26, 0.035, 0, 1.05, BEAM_Z + 0.017, C.sill, 0.7, 0.3, { r: 0.006 })
+  // screw coupling hung up: links, trunnion nuts, screw with its weighted handle, shackle on the rest hook
+  const st = 0x333537
+  g.cyl(0.024, 0.16, 'x', 0, 1.03, 9.0, st, 0.45, 0.9, 12)
+  for (const s of [1, -1]) g.box(0.018, 0.25, 0.055, s * 0.055, 0.925, 9.012, st, 0.5, 0.9, { r: 0.006, rx: -0.1 })
+  g.cyl(0.034, 0.15, 'x', 0, 0.825, 9.025, st, 0.45, 0.9, 12)
+  g.cylAB([0, 0.86, 9.025], [0, 0.60, 9.03], 0.021, 0.021, 0x47494b, 0.38, 1, 12)
+  g.cyl(0.034, 0.15, 'x', 0, 0.635, 9.03, st, 0.45, 0.9, 12)
+  g.cylAB([0, 0.73, 9.027], [0.19, 0.69, 9.027], 0.012, 0.012, st, 0.45, 0.9, 8); g.sphere(0.03, 0.20, 0.688, 9.027, st, 0.45, 0.9, 10)
+  g.tube([[0.075, 0.635, 9.03], [0.085, 0.72, 9.075], [0.07, 0.85, 9.10], [0, 0.895, 9.105], [-0.07, 0.85, 9.10], [-0.085, 0.72, 9.075], [-0.075, 0.635, 9.03]], 0.02, st, 0.45, 0.9, { radial: 8, seg: 28 })
+  g.tube([[0, 0.90, BEAM_Z], [0, 0.875, 9.06], [0, 0.865, 9.115], [0, 0.90, 9.125]], 0.014, C.sill, 0.6, 0.5, { radial: 8, seg: 12 })
+  return g
+}
+
+/** one hose with its end cock. x: position, dir: which way the hose swings to its dummy coupling, col: handle colour */
+function hose(g, x, dir, col) {
+  const y = 0.94
+  g.cylAB([x, y, BEAM_Z - 0.01], [x, y, BEAM_Z + 0.06], 0.02, 0.02, C.steelDark, 0.5, 0.9, 10)
+  g.sphere(0.036, x, y, BEAM_Z + 0.075, C.steelDark, 0.45, 0.9, 12)
+  g.box(0.02, 0.13, 0.026, x + dir * 0.04, y + 0.035, BEAM_Z + 0.075, col, 0.5, 0.1, { r: 0.005, rz: -dir * 0.5 })
+  g.cylAB([x, y - 0.02, BEAM_Z + 0.09], [x, y - 0.07, BEAM_Z + 0.115], 0.024, 0.024, C.steelDark, 0.5, 0.9, 10)
+  g.tube([[x, y - 0.07, BEAM_Z + 0.115], [x, 0.76, BEAM_Z + 0.16], [x + dir * 0.04, 0.635, BEAM_Z + 0.15], [x + dir * 0.105, 0.70, BEAM_Z + 0.10], [x + dir * 0.125, 0.80, BEAM_Z + 0.07]], 0.026, C.rubber, 0.75, 0, { radial: 10, seg: 24 })
+  for (const p of [[x, y - 0.085, BEAM_Z + 0.123], [x + dir * 0.122, 0.785, BEAM_Z + 0.075]]) g.sphere(0.031, ...p, C.steel, 0.4, 1, 10)
+  g.cyl(0.036, 0.05, 'y', x + dir * 0.127, 0.83, BEAM_Z + 0.062, 0x8b2a1a, 0.6, 0.6, 12)
+  g.box(0.03, 0.05, 0.07, x + dir * 0.127, 0.865, BEAM_Z + 0.03, C.sill, 0.7, 0.3, { r: 0.004 })
+}
+
+function plough() {
+  const g = new Geo(), col = 0x151618, r = 0.6, y0 = 0.16, th = 0.02
+  // plan line of the lower edge: blunt centre, two swept wings each side; the blade is concave in section
+  const line = [[-1.38, 8.76], [-0.80, 9.00], [-0.30, 9.17], [0.30, 9.17], [0.80, 9.00], [1.38, 8.76]]
+  const sec = [[0.16, 0], [0.30, 0.052], [0.46, 0.078], [0.64, 0.062]]      // (height, set-back)
+  for (let k = 0; k < line.length - 1; k++) {
+    const a = line[k], b = line[k + 1]
+    let nx = -(b[1] - a[1]), nz = b[0] - a[0]; const l = Math.hypot(nx, nz); nx /= l; nz /= l   // forward normal of the segment in plan
+    const P = (q, i) => [q[0] - nx * sec[i][1], sec[i][0], q[1] - nz * sec[i][1]]
+    for (let i = 0; i < sec.length - 1; i++) slab(g, [P(a, i), P(b, i), P(b, i + 1), P(a, i + 1)], [-nx * th, 0, -nz * th], col, r, 0.2)
+    // wear strip along the lower edge, flange along the top
+    const F = (q, y, f) => [q[0] + nx * f, y, q[1] + nz * f]
+    slab(g, [F(a, y0 - 0.018, 0.012), F(b, y0 - 0.018, 0.012), F(b, y0 + 0.05, 0.0), F(a, y0 + 0.05, 0.0)], [-nx * 0.014, 0, -nz * 0.014], 0x2c2d2f, 0.45, 0.7)
+    const top = sec[sec.length - 1]
+    slab(g, [F(a, top[0], -top[1]), F(b, top[0], -top[1]), F(b, top[0], -top[1] - 0.10), F(a, top[0], -top[1] - 0.10)], [0, -0.02, 0], col, r, 0.2)
+    const nb = k === 2 ? 4 : 5
+    for (let i = 0; i < nb; i++) { const t = (i + 0.5) / nb, q = [lerp(a[0], b[0], t), lerp(a[1], b[1], t)]; g.cylAB(F(q, 0.58, -0.07), F(q, 0.58, -0.054), 0.013, 0.013, 0x3a3b3d, 0.5, 0.8, 6) }
+  }
+  // struts up to the buffer beam and back to the underframe
+  for (const x of [-1.10, -0.50, 0.50, 1.10]) {
+    const z = Math.abs(x) > 0.80 ? lerp(9.00, 8.76, (Math.abs(x) - 0.80) / 0.58) - 0.12 : lerp(9.17, 9.00, (Math.abs(x) - 0.30) / 0.50) - 0.12
+    g.box(0.05, 0.34, 0.10, x, 0.74, z - 0.04, col, r, 0.2, { r: 0.006, rx: 0.25 })
+    g.box(0.04, 0.05, 0.40, x, 0.44, z - 0.22, col, r, 0.2, { r: 0.006, rx: -0.5 })
+  }
+  g.box(2.5, 0.07, 0.09, 0, 0.86, 8.68, col, r, 0.2, { r: 0.008 })
+  return g
+}
+
+function lampHousings(g) {
+  for (const s of [1, -1]) {
+    const x = s * LAMP.x, y = LAMP.y, z = frontAt(x, y), ry = s * 0.072
+    g.with(mat4(x, y, z, 0, ry, 0), q => {
+      q.box(0.47, 0.215, 0.03, 0, 0, 0.004, C.black, 0.3, 0.1, { r: 0.012, seg: 2 })
+      for (const [lx, r] of [[s * (LAMP.head - LAMP.x), 0.078], [s * (LAMP.tail - LAMP.x), 0.062]]) {
+        q.torus(r + 0.006, 0.007, 'z', lx, 0, 0.021, 0x9a9da0, 0.25, 1, 28, 6)
+        q.cyl(r, 0.012, 'z', lx, 0, 0.012, 0x1c1c1e, 0.3, 0.8, 28)
+      }
+    })
+  }
+  // top lamp in the forehead
+  g.with(mat4(0, LAMP.topY, LAMP.topZ - 0.05, -0.30, 0, 0), q => {
+    q.box(0.30, 0.13, 0.13, 0, 0, 0, C.black, 0.3, 0.1, { r: 0.02, seg: 2 })
+    q.torus(0.05, 0.006, 'z', 0, 0, 0.066, 0x9a9da0, 0.25, 1, 24, 6)
+  })
+}
+
+/** lens discs. which: 'white' (two headlamps + top lamp) or 'red' (two tail lamps); cab-1 coordinates */
+function lenses(which) {
+  const g = new Geo()
+  const dome = (r) => new THREE.SphereGeometry(r * 2.2, 20, 5, 0, Math.PI * 2, 0, Math.asin(1 / 2.2))
+  if (which === 'white') {
+    for (const s of [1, -1]) g.with(mat4(s * LAMP.x, LAMP.y, frontAt(s * LAMP.x, LAMP.y), 0, s * 0.072, 0), q => q.add(dome(0.074), 0xffffff, 1, 1, mat4(s * (LAMP.head - LAMP.x), 0, 0.022 - 0.074 * 2.2 * Math.cos(Math.asin(1 / 2.2)), Math.PI / 2, 0, 0)))
+    g.with(mat4(0, LAMP.topY, LAMP.topZ - 0.05, -0.30, 0, 0), q => q.add(dome(0.047), 0xffffff, 1, 1, mat4(0, 0, 0.068 - 0.047 * 2.2 * Math.cos(Math.asin(1 / 2.2)), Math.PI / 2, 0, 0)))
+  } else {
+    for (const s of [1, -1]) g.with(mat4(s * LAMP.x, LAMP.y, frontAt(s * LAMP.x, LAMP.y), 0, s * 0.072, 0), q => q.add(dome(0.058), 0xffffff, 1, 1, mat4(s * (LAMP.tail - LAMP.x), 0, 0.022 - 0.058 * 2.2 * Math.cos(Math.asin(1 / 2.2)), Math.PI / 2, 0, 0)))
+  }
+  return g
+}
+function glowMesh(points, mat) {
+  // points: [[x,y,z, size]] in the frame of the parent
+  const n = points.length, pos = [], corner = [], dir = [], idx = []
+  points.forEach((p, k) => {
+    for (const c of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(p[0], p[1], p[2]); corner.push(c[0] * p[3], c[1] * p[3]); dir.push(0, 0, 1) }
+    idx.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3)
+  })
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(corner, 2)); g.setAttribute('dir', new THREE.Float32BufferAttribute(dir, 3))
+  g.setIndex(idx); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.4, 9.2), 3)
+  const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 5; m.visible = false
+  return m
+}
+
+function wiperGeo() {
+  // local frame: origin on the pivot, +Y up the glass, +Z out of the glass
+  const g = new Geo(), bk = 0x0e0e0f
+  g.cyl(0.022, 0.05, 'z', 0, 0, 0.0, bk, 0.5, 0.3, 12)
+  g.box(0.022, 0.50, 0.012, -0.018, 0.25, 0.028, bk, 0.45, 0.4, { r: 0.004 }); g.box(0.022, 0.50, 0.012, 0.018, 0.25, 0.028, bk, 0.45, 0.4, { r: 0.004 })
+  g.box(0.07, 0.03, 0.02, 0, 0.50, 0.024, bk, 0.45, 0.4, { r: 0.005 })
+  g.box(0.016, 0.72, 0.014, 0, 0.50, 0.012, bk, 0.5, 0.2, { r: 0.004 })
+  g.box(0.008, 0.72, 0.012, 0, 0.50, 0.0, C.rubber, 0.8, 0, { r: 0.002 })
+  return g
+}
+
+export function buildFront(group, mats) {
+  const uf = new Geo(), steel = new Geo(), trim = new Geo()
+  underframe(uf)
+  const ends = [mat4(), mat4(0, 0, 0, 0, Math.PI, 0)]
+  const lights = [], wipers = []
+  ends.forEach((R, ei) => {
+    const e = ei + 1
+    for (const g of [uf, steel, trim]) g.push(R)
+    endFittings(uf, steel, e)
+    lampHousings(trim)
+    // door steps and handrails, mirrors
+    for (const s of [1, -1]) {
+      for (const y of [0.42, 0.78]) {
+        steel.box(0.24, 0.026, 0.52, s * 1.39, y, 7.30, 0x6e7275, 0.6, 0.8, { r: 0.004 })
+        steel.box(0.012, 0.03, 0.52, s * 1.508, y + 0.002, 7.30, C.yellow, 0.6, 0, { r: 0.003 })
+      }
+      for (const z of [7.035, 7.565]) { steel.box(0.05, 0.72, 0.014, s * 1.47, 0.745, z, C.sill, 0.7, 0.3, { r: 0.003 }); steel.box(0.22, 0.04, 0.014, s * 1.39, 0.42, z, C.sill, 0.7, 0.3, { r: 0.003 }) }
+      for (const z of [6.925, 7.685]) steel.tube([[s * W, 1.28, z], [s * (W + 0.05), 1.33, z], [s * (W + 0.05), 2.52, z], [s * W, 2.57, z]], 0.016, C.stainless, 0.28, 1, { radial: 8, seg: 24 })
+      // rear-view camera pod above the side window
+      trim.box(0.045, 0.05, 0.15, s * (W + 0.02), 3.30, 8.02, C.black, 0.35, 0.1, { r: 0.016, seg: 2 })
+      trim.cyl(0.014, 0.01, 'z', s * (W + 0.024), 3.30, 7.943, 0x23262a, 0.1, 0.6, 10)
+      // UIC cable sockets on the beam
+      const us = new Geo(); us.push(R)
+      us.cyl(0.058, 0.07, 'z', s * 0.60, 1.27, BEAM_Z + 0.035, 0x3f4245, 0.5, 0.8, 16); us.cyl(0.064, 0.014, 'z', s * 0.60, 1.27, BEAM_Z + 0.075, 0x8d9093, 0.45, 0.9, 16)
+      us.box(0.03, 0.03, 0.03, s * 0.60, 1.335, BEAM_Z + 0.07, 0x3f4245, 0.5, 0.8, { r: 0.004 })
+      group.add(tag(us.mesh(mats.multi), 'aux', `uicSocket${e}${s > 0 ? 'L' : 'R'}`))
+    }
+    for (const g of [uf, steel, trim]) g.pop()
+    // parts that are their own tagged objects
+    const add = (geo, system, part) => { const m = geo.mesh(mats.multi); m.applyMatrix4(R); group.add(tag(m, system, part)); return m }
+    add(buffer(1), 'mech', `buffer${ei * 2 + 1}`); add(buffer(-1), 'mech', `buffer${ei * 2 + 2}`)
+    add(coupler(), 'mech', `coupler${e}`)
+    add(plough(), 'mech', `snowplough${e}`)
+    const bp = new Geo(), mr = new Geo()
+    hose(bp, 0.33, 1, C.hoseRed); hose(bp, -0.33, -1, C.hoseRed)
+    hose(mr, 0.54, 1, C.yellow); hose(mr, -0.54, -1, C.yellow)
+    add(bp, 'air', `brakePipeEnd${e}`); add(mr, 'air', `mainResPipeEnd${e}`)
+    // horns: two trumpets on the cab roof
+    const hg = new Geo()
+    for (const [s, len] of [[1, 0.34], [-1, 0.27]]) {
+      hg.lathe([[0.018, 0], [0.02, len * 0.55], [0.032, len * 0.8], [0.062, len], [0.066, len + 0.004]], 16, 0x2c2e31, 0.4, 0.6, mat4(s * 0.62, B.YT + 0.07, 7.36, Math.PI / 2, 0, 0))
+      hg.cyl(0.036, 0.05, 'z', s * 0.62, B.YT + 0.07, 7.345, C.steelDark, 0.5, 0.8, 12)
+      hg.box(0.03, 0.06, 0.04, s * 0.62, B.YT + 0.03, 7.40, C.steelDark, 0.6, 0.6, { r: 0.004 })
+    }
+    add(hg, 'air', `horn${e}`)
+    // lamps
+    const white = shell(lenses('white').mesh(makeLens(0xfff1d8), `lampsWhite${e}`)), red = shell(lenses('red').mesh(makeLens(0xff1408), `lampsRed${e}`))
+    white.applyMatrix4(R); red.applyMatrix4(R); white.castShadow = red.castShadow = false
+    const gw = makeGlow(), gr = makeGlow(); gw.uniforms.uColor.value.set(1.0, 0.93, 0.80); gr.uniforms.uColor.value.set(1.0, 0.05, 0.02)
+    const fz = frontAt(LAMP.head, LAMP.y) + 0.03, tz = frontAt(LAMP.tail, LAMP.y) + 0.03
+    const glowW = glowMesh([[LAMP.head, LAMP.y, fz, 1], [-LAMP.head, LAMP.y, fz, 1], [0, LAMP.topY + 0.005, LAMP.topZ + 0.03, 0.8]], gw)
+    const glowR = glowMesh([[LAMP.tail, LAMP.y, tz, 1], [-LAMP.tail, LAMP.y, tz, 1]], gr)
+    glowW.applyMatrix4(R); glowR.applyMatrix4(R)
+    group.add(white, red, glowW, glowR)
+    lights.push({ white, red, glowW, glowR })
+    // wipers
+    const rake = Math.atan2(0.67, 1.22)
+    for (const s of [1, -1]) {
+      const mount = new THREE.Group(), arm = wiperGeo().mesh(mats.multi, `wiper${e}${s > 0 ? 'L' : 'R'}`)
+      mount.position.set(s * 0.40, 2.262, frontAt(s * 0.40, 2.262) + 0.012); mount.rotation.x = -rake
+      mount.add(arm); shell(arm)
+      const holder = new THREE.Group(); holder.applyMatrix4(R); holder.add(mount); group.add(holder)
+      wipers.push({ arm, s, end: e })
+    }
+  })
+  group.add(tag(uf.mesh(mats.multi), 'mech', 'underframe'))
+  group.add(shell(steel.mesh(mats.multi, 'stepsAndRails')))
+  group.add(shell(trim.mesh(mats.multi, 'frontTrim')))
+
+  // headlamp beams: three spot lights, moved to whichever end leads
+  const spots = []
+  for (const [x, y, z] of [[LAMP.head, LAMP.y, 9.32], [-LAMP.head, LAMP.y, 9.32], [0, LAMP.topY, LAMP.topZ + 0.05]]) {
+    const sp = new THREE.SpotLight(0xfff0d6, 0, 160, 0.42, 0.7, 1.6)
+    sp.userData.home = [x, y, z]; sp.position.set(x, y, z); sp.target.position.set(x * 0.6, 0.2, z + 45)
+    sp.castShadow = false
+    group.add(sp, sp.target); spots.push(sp)
+  }
+
+  let wt = 0
+  function update(state, dt) {
+    const head = state.lights?.head ?? 0
+    const lead = state.direction ? state.direction : state.activeCab === 1 ? 1 : state.activeCab === 2 ? -1 : 0
+    for (let k = 0; k < 2; k++) {
+      const L = lights[k], endSign = k === 0 ? 1 : -1
+      const isLead = lead === 0 ? true : lead === endSign
+      const w = head > 0 && isLead ? (head > 1 ? 1 : 0.45) : 0, r = head > 0 && lead !== 0 && !isLead ? 1 : 0
+      L.white.material.emissiveIntensity = w * 60; L.red.material.emissiveIntensity = r * 9
+      L.glowW.visible = w > 0; L.glowW.material.uniforms.uPower.value = w * 1.6; L.glowW.material.uniforms.uSize.value = 0.30 + 0.5 * w
+      L.glowR.visible = r > 0; L.glowR.material.uniforms.uPower.value = r * 0.9; L.glowR.material.uniforms.uSize.value = 0.30
+    }
+    const sgn = lead < 0 ? -1 : 1, on = head > 0 && lead !== 0
+    for (let k = 0; k < 3; k++) {
+      const sp = spots[k], h = sp.userData.home
+      sp.position.set(sgn * h[0], h[1], sgn * h[2]); sp.target.position.set(sgn * h[0] * 0.6, k === 2 ? 0.4 : 0.1, sgn * (h[2] + (k === 2 ? 70 : 45)))
+      sp.intensity = on ? (head > 1 ? (k === 2 ? 2200 : 3800) : (k === 2 ? 120 : 260)) : 0
+    }
+    // wipers of the active cab
+    const wmode = state.wiper ?? 0
+    wt = wmode ? wt + dt : 0
+    for (const w of wipers) {
+      let f = 0
+      if (wmode && (state.activeCab === w.end || !state.activeCab)) {
+        const period = wmode === 2 ? 1.5 : 4.5, ph = (wt % period) / 1.5
+        f = ph < 1 ? 0.5 - 0.5 * Math.cos(ph * Math.PI * 2) : 0
+      }
+      w.arm.rotation.z = -w.s * (0.10 + 1.05 * f)
+    }
+  }
+  return { update }
+}

@@ -1,0 +1,109 @@
+<!doctype html><meta charset="utf-8"><title>exterior</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}#i{position:fixed;left:8px;top:6px;color:#fff;font:12px monospace;text-shadow:0 0 3px #000;pointer-events:none}</style>
+<div id="i"></div>
+<script type="module">
+// Dev page of the exterior. URL params:
+//   cam=x,y,z  look=x,y,z  fov=50      camera (loco frame; rail top y = 0)
+//   panto=0|1|2|3   which pantographs are up (bit 1 = panto 1, bit 2 = panto 2)   ph=0..1 raise fraction
+//   lights=0|1|2    dir=1|-1|0    cab=0|1|2    doors=0..1    wiper=0|1|2
+//   speed=m/s (wheels turn)   wa=rad (fixed wheel angle)   bogie=rad (bogie rotation)   fans=0..1
+//   night=1   ao=0   xray=<system>|shell (fade the shell, optionally keep only one system)   wire=5.5
+import * as THREE from 'three'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { createExterior } from '/src/loco/exterior.js'
+
+const q = new URLSearchParams(location.search)
+const num = (k, d) => q.has(k) ? +q.get(k) : d, vec = (k, d) => (q.get(k) || d).split(',').map(Number)
+const night = num('night', 0)
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement)
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = night ? 0.9 : 0.55; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 50), innerWidth / innerHeight, 0.05, 5000)
+cam.position.set(...vec('cam', '6,1.7,21.5')); const look = new THREE.Vector3(...vec('look', '0,2.0,2'))
+const ctl = new OrbitControls(cam, r.domElement); ctl.target.copy(look); ctl.update()
+
+// sky, environment, sun (low, from the left-front quarter)
+const sky = new Sky(); sky.scale.setScalar(4000)
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(num('sunel', 64)), THREE.MathUtils.degToRad(num('sunaz', 55)))
+Object.assign(sky.material.uniforms.turbidity, { value: 6 }); sky.material.uniforms.rayleigh.value = 1.6; sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.sunPosition.value.copy(sunDir)
+const pm = new THREE.PMREMGenerator(r)
+{
+  // environment: the sky plus a dark ground half so the underside does not glow
+  const es = new THREE.Scene(); es.add(sky.clone())
+  const gd = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4a4034, side: THREE.BackSide })); es.add(gd)
+  s.environment = pm.fromScene(es).texture
+}
+if (night) { s.background = new THREE.Color(0x05070b); s.environmentIntensity = 0.035 } else { s.add(sky); s.environmentIntensity = 0.6 }
+const sun = new THREE.DirectionalLight(night ? 0x8fa6ff : 0xffe2b8, night ? 0.06 : 4); sun.position.copy(sunDir).multiplyScalar(60); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096)
+Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 14, bottom: -14, near: 1, far: 150 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.012; s.add(sun)
+
+// ground, ballast, sleepers, rails (UIC 60-ish section), contact wire
+const gy = -0.55
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: 0x6a5d4a, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.position.y = gy; ground.receiveShadow = true; s.add(ground)
+{
+  const sh = new THREE.Shape([[-2.6, gy], [2.6, gy], [1.75, -0.2], [-1.75, -0.2]].map(p => new THREE.Vector2(p[0], p[1])))
+  const bal = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 120, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x57524b, roughness: 1 })); bal.position.z = -60; bal.receiveShadow = true; s.add(bal)
+  const sl = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.2, 0.26), new THREE.MeshStandardMaterial({ color: 0x8b8a84, roughness: 0.9 }), 200); const m = new THREE.Matrix4()
+  for (let k = 0; k < 200; k++) { m.makeTranslation(0, -0.272, -60 + k * 0.6); sl.setMatrixAt(k, m) } sl.receiveShadow = sl.castShadow = true; s.add(sl)
+  const rp = [[-0.075, -0.172], [0.075, -0.172], [0.075, -0.16], [0.012, -0.14], [0.008, -0.05], [0.036, -0.037], [0.036, -0.004], [0.028, 0], [-0.028, 0], [-0.036, -0.004], [-0.036, -0.037], [-0.008, -0.05], [-0.012, -0.14], [-0.075, -0.16]]
+  const rg = new THREE.ExtrudeGeometry(new THREE.Shape(rp.map(p => new THREE.Vector2(p[0], p[1]))), { depth: 120, bevelEnabled: false })
+  const rm = new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.75, metalness: 0.6 }), rt = new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.2, metalness: 1 })
+  for (const sx of [1, -1]) {
+    const rail = new THREE.Mesh(rg, rm); rail.position.set(sx * 0.7535, 0, -60); rail.castShadow = rail.receiveShadow = true; s.add(rail)
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 120), rt); top.rotation.x = -Math.PI / 2; top.position.set(sx * 0.7535 - sx * 0.006, 0.0008, 0); top.receiveShadow = true; s.add(top)
+  }
+  const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 120, 6), new THREE.MeshStandardMaterial({ color: 0x7a4a32, roughness: 0.5, metalness: 1 })); wire.rotation.x = Math.PI / 2; wire.position.y = num('wire', 5.5) + 0.006; s.add(wire)
+}
+
+const ext = await createExterior(); s.add(ext.group)
+if (num('cabdummy', 1)) {
+  // stand-in for the cab interiors (another module): dark surfaces so the glazing can be judged
+  const dm = new THREE.MeshStandardMaterial({ color: 0x1b1d1f, roughness: 0.9 })
+  for (const e of [1, -1]) for (const [sx, sy, sz, x, y, z] of [[2.7, 2.0, 0.04, 0, 2.5, 6.92], [2.7, 0.04, 2.2, 0, 1.5, 8.0], [2.3, 0.75, 0.8, 0, 1.88, 8.55], [0.5, 1.2, 0.5, 0.45, 2.1, 7.5]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), dm); b.position.set(e * x, y, e * z); s.add(b) }
+}
+const pb = num('panto', 0), ph = num('ph', 1)
+const state = {
+  t: 0, wheelAngle: num('wa', 0), panto: [{ h: pb & 1 ? ph : 0 }, { h: pb & 2 ? ph : 0 }], lights: { head: num('lights', 0) }, direction: num('dir', 0), activeCab: num('cab', 0),
+  wiper: num('wiper', 0), fans: { cooling: num('fans', 0) },
+}
+for (const d of ext.doors) d.userData.open = num('doors', 0)
+ext.bogies[0].rotation.y = num('bogie', 0); ext.bogies[1].rotation.y = -num('bogie', 0)
+const xr = q.get('xray')
+if (xr) ext.group.traverse(o => {
+  if (!o.isMesh) return
+  let sys = null, isShell = false; for (let p = o; p; p = p.parent) { if (p.userData.shell) isShell = true; if (p.userData.system && !sys) sys = p.userData.system }
+  if (isShell) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.08; o.material.depthWrite = false; o.castShadow = false }
+  else if (xr !== 'shell' && sys !== xr) o.visible = false
+  if (!isShell && !sys) console.warn('untagged', o.name)
+})
+
+const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }))
+comp.addPass(new RenderPass(s, cam))
+if (num('ao', 1)) { const ao = new GTAOPass(s, cam, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.2, scale: 1.1, samples: 16 }); comp.addPass(ao) }
+comp.addPass(new OutputPass())
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); comp.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix() })
+
+const speed = num('speed', 0), clock = new THREE.Clock(); let n = 0, tt = performance.now()
+// settle the doors and the pantographs before the first frame (screenshots)
+for (let k = 0; k < 40; k++) ext.update(state, 0.05, { wireHeight: num('wire', 5.5) })
+function loop() {
+  const dt = Math.min(0.05, clock.getDelta()); state.t += dt; state.wheelAngle += speed / 0.625 * dt
+  ext.update(state, dt, { wireHeight: num('wire', 5.5) })
+  ctl.update(); comp.render()
+  if (++n === 20) {
+    // draw calls and triangles of the exterior alone, in one plain render with shadows
+    r.info.autoReset = false; r.info.reset(); r.render(s, cam)
+    let meshes = 0, tris = 0; ext.group.traverse(o => { if (o.isMesh && o.visible) { meshes++; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 } })
+    window.__info = { drawCalls: r.info.render.calls, triangles: r.info.render.triangles, meshes, exteriorTriangles: Math.round(tris), fps: Math.round(20000 / (performance.now() - tt)) }
+    r.info.autoReset = true
+    document.getElementById('i').textContent = q.has('hud') ? JSON.stringify(window.__info) : ''
+    window.__ext = ext; window.__state = state; window.__ready = true
+  }
+  requestAnimationFrame(loop)
+}
+loop()
+</script>

@@ -34,7 +34,7 @@ export function label(cx, frame, lines, x = 0, y = 0, opt) {
   cx.batch.add('aux/labels', decal(cx.atlas.text(lines, opt), x, y, opt?.lift ?? 0.0006, 1, opt?.rot ?? 0), frame)
 }
 /** Two-line engraving: the German-practice abbreviation, the English name under it. */
-export const twoLine = (cx, frame, de, en, x, y, big = 3.6) => label(cx, frame, en ? [[de, big], [en, 2.5, '#c9c9c4', 500]] : [[de, big]], x, y)
+export const twoLine = (cx, frame, de, en, x, y, big = 3.6) => label(cx, frame, en ? [[de, big, '#f2f2ec', 700], [en, Math.max(2.5, big * 0.52), '#c9c9c4', 500]] : [[de, big, '#f2f2ec', 700]], x, y)
 export function screw(cx, frame, x, y, tag = 'aux', r = 0.003) {
   cx.batch.add(`${tag}/darkSteel`, cached('screw' + r, () => merged([[cylZ(r, r * 0.9, 0.0012, 10)], [box(r * 1.5, r * 0.28, 0.0004), M(0, 0, 0.0013)]])), mul(frame, M(x, y, 0, 0, 0, (x * 977 + y * 613) % 3)))
 }
@@ -50,11 +50,11 @@ export function button(cx, frame, o) {
   const r = o.big ? 0.0165 : 0.012, f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux'
   cx.batch.add(`${tag}/steel`, cached('bz' + r, () => latheZ([[r + 0.0045, 0], [r + 0.0045, 0.002], [r + 0.0035, 0.0036], [r + 0.0008, 0.0036], [r + 0.0008, 0]], 28)), f)
   const [dark, glow] = LENS[o.color ?? 'white']
-  const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.32, envMapIntensity: 1 })
+  const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.32 })
   const cap = new THREE.Mesh(cached('cap' + r, () => latheZ([[r, 0], [r, 0.0058], [r * 0.93, 0.0072], [r * 0.6, 0.0079], [0.0001, 0.0081]], 24)), mat)
   const g = ctlGroup(cx, tag, f, o.control, [Math.max(0.036, r * 2 + 0.014), Math.max(0.036, r * 2 + 0.014), 0.03])
   g.add(cap)
-  if (o.de) twoLine(cx, f, o.de, o.en, 0, (o.labelBelow ? -1 : 1) * (r + 0.0045 + (o.en ? 0.0085 : 0.006)), o.big ? 3.4 : 3.1)
+  if (o.de) twoLine(cx, f, o.de, o.en, 0, (o.labelBelow ? -1 : 1) * (r + 0.0045 + (o.en ? 0.0105 : 0.007)), 5.6)
   const id = o.control.id, kind = o.control.kind, dim = o.color === 'black' ? 0 : 0.22
   let last, pressT = 0, z = 0
   cx.anim.push((s, c, live, dt, bl) => {
@@ -127,8 +127,8 @@ export function scalePlate(cx, frame, key, x, y, wMm, lMm, marks, side = 1, pivo
       g.beginPath(); g.moveTo(x0, py); g.lineTo(x0 + side * (m.text ? 3.6 : 2.2) * k, py); g.stroke()
       if (!m.text) continue
       g.fillStyle = col; g.textAlign = side > 0 ? 'left' : 'right'
-      g.font = `700 ${Math.round(3.3 / 0.72 * k)}px ${FONT}`; g.fillText(m.text, x0 + side * 4.8 * k, py + (m.sub ? 0.2 : 1.6) * k)
-      if (m.sub) { g.font = `500 ${Math.round(2.3 / 0.72 * k)}px ${FONT}`; g.fillStyle = m.color ?? '#c9c9c4'; g.fillText(m.sub, x0 + side * 4.8 * k, py + 3.3 * k) }
+      g.font = `700 ${Math.round(4.3 / 0.72 * k)}px ${FONT}`; g.fillText(m.text, x0 + side * 4.8 * k, py + (m.sub ? 0.4 : 2.1) * k)
+      if (m.sub) { g.font = `500 ${Math.round(2.7 / 0.72 * k)}px ${FONT}`; g.fillStyle = m.color ?? '#c9c9c4'; g.fillText(m.sub, x0 + side * 4.8 * k, py + 4.2 * k) }
     }
   })
   cx.batch.add('aux/labels', decal(pic, x, y), frame)
@@ -142,8 +142,8 @@ export function dialPic(cx, key, marks, rMm = 21, sizeMm = 72) {
       const a = (m.deg - 90) * D2R, c = Math.cos(a), s = Math.sin(a), col = m.color ?? '#e9e9e4'
       g.strokeStyle = col; g.lineWidth = 0.7 * k
       g.beginPath(); g.moveTo(w / 2 + c * rMm * k, h / 2 + s * rMm * k); g.lineTo(w / 2 + c * (rMm + 3) * k, h / 2 + s * (rMm + 3) * k); g.stroke()
-      g.fillStyle = col; g.font = `700 ${Math.round(3.2 / 0.72 * k)}px ${FONT}`; g.textAlign = 'center'
-      g.fillText(m.text, w / 2 + c * (rMm + 8.5) * k, h / 2 + s * (rMm + 7.5) * k + 1.6 * k)
+      g.fillStyle = col; g.font = `700 ${Math.round(4.2 / 0.72 * k)}px ${FONT}`; g.textAlign = 'center'
+      g.fillText(m.text, w / 2 + c * (rMm + 10) * k, h / 2 + s * (rMm + 8.5) * k + 2.1 * k)
     }
   })
 }
@@ -153,8 +153,8 @@ export function dialPic(cx, key, marks, rMm = 21, sizeMm = 72) {
 export function rotary(cx, frame, o) {
   const f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux', kind = o.kind ?? 'knob'
   const rr = kind === 'battery' ? 34 : kind === 'key' ? 15 : 20
-  if (o.marks) cx.batch.add('aux/labels', decal(dialPic(cx, o.key, o.marks, rr, rr * 2 + 34), 0, 0), f)
-  if (o.de) twoLine(cx, f, o.de, o.en, 0, -(rr + 16) / 1000 - 0.004, 3.4)
+  if (o.marks) cx.batch.add('aux/labels', decal(dialPic(cx, o.key, o.marks, rr, rr * 2 + 46), 0, 0), f)
+  if (o.de) twoLine(cx, f, o.de, o.en, 0, -(rr + 19) / 1000 - 0.004, 4.6)
   const g = ctlGroup(cx, tag, f, o.control, kind === 'battery' ? [0.11, 0.11, 0.06] : [0.05, 0.05, 0.045])
   const rot = new THREE.Group(); g.add(rot)
   if (kind === 'battery') {
@@ -206,11 +206,11 @@ export function lampBlock(cx, frame, x, y, cols, lamps) {
   lamps.forEach((l, i) => {
     const lx = x + (i % cols - (cols - 1) / 2) * px, ly = y + ((rows - 1) / 2 - Math.floor(i / cols)) * py + 0.009
     const [dark, glow] = LENS[l.color]
-    const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.3, envMapIntensity: 1 })
+    const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.3 })
     const m = new THREE.Mesh(geo, mat); m.applyMatrix4(mul(frame, M(lx, ly, 0.0065))); m.name = 'lamp-' + l.en
     m.userData.system = 'aux'; m.userData.part = `desk${cx.cabNo}`
     cx.groups.aux.add(m)
-    label(cx, mul(frame, M(0, 0, 0.006)), [[l.de, 2.5], [l.en, 1.9, '#c9c9c4', 500]], lx, ly - 0.0205)
+    label(cx, mul(frame, M(0, 0, 0.006)), [[l.de, 3.3, '#f2f2ec', 700], [l.en, 2.3, '#c9c9c4', 500]], lx, ly - 0.0212, { pad: 0.6 })
     cx.anim.push((s, c, live) => { mat.emissiveIntensity = l.lit(s, c, live) * 2.6 })
   })
 }

@@ -153,3 +153,20 @@ export function quad(a, b, c, d, facing) {
   g.computeVertexNormals()
   return g
 }
+
+/** A surface through rows of points (each row the same length, [x, y, z]); wound so its normals point along `facing`. */
+export function loft(rows, facing) {
+  const nr = rows.length, nc = rows[0].length, pos = [], idx = []
+  for (const r of rows) for (const q of r) pos.push(q[0], q[1], q[2])
+  const a = V3(...rows[0][0]), b = V3(...rows[0][1]), c = V3(...rows[1][0])
+  const flip = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).dot(V3(...facing)) < 0
+  for (let i = 0; i < nr - 1; i++) for (let j = 0; j < nc - 1; j++) {
+    const p0 = i * nc + j, p1 = p0 + 1, p2 = p0 + nc, p3 = p2 + 1
+    if (flip) idx.push(p0, p2, p1, p1, p2, p3); else idx.push(p0, p1, p2, p1, p3, p2)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pos.length / 3 * 2), 2))
+  g.setIndex(idx); g.computeVertexNormals()
+  return g
+}

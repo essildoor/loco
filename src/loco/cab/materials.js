@@ -93,9 +93,11 @@ export function cabMaterials() {
   const ns = v => new THREE.Vector2(v, v)
   cache = {
     // desk: matte dark grey mouldings, anthracite inset plates, satin black bezels
-    deskDark: bx(new S({ color: 0x2c2e31, roughness: 0.78, normalMap: grainN, normalScale: ns(0.35) }), 22),
-    deskPanel: bx(new S({ color: 0x1d1e20, roughness: 0.62, normalMap: grainN, normalScale: ns(0.15) }), 30),
-    pedestal: bx(new S({ color: 0x2f3134, roughness: 0.7, normalMap: grainN, normalScale: ns(0.3) }), 18),
+    // the desk moulding of the real machine is blue, its control plates black, the dash cover silver grey
+    deskDark: bx(new S({ color: 0x245a96, roughness: 0.7, normalMap: grainN, normalScale: ns(0.35) }), 22),
+    dashTop: bx(new S({ color: 0x9da1a3, roughness: 0.62, normalMap: grainN, normalScale: ns(0.3) }), 22),
+    deskPanel: bx(new S({ color: 0x18191b, roughness: 0.6, normalMap: grainN, normalScale: ns(0.15) }), 30),
+    pedestal: bx(new S({ color: 0x1f4f86, roughness: 0.7, normalMap: grainN, normalScale: ns(0.3) }), 18),
     bezel: new S({ color: 0x0c0c0d, roughness: 0.36 }),
     rubber: new S({ color: 0x101011, roughness: 0.9 }),
     knob: new S({ color: 0x121213, roughness: 0.48 }),
@@ -108,7 +110,7 @@ export function cabMaterials() {
     green: new S({ color: 0x177a3c, roughness: 0.5 }),
     // room
     floor: bx(new S({ map: floorC, color: 0xffffff, roughness: 0.86, normalMap: floorN, normalScale: ns(0.55) }), 3.2),
-    lining: bx(new S({ color: 0xc6c8c4, roughness: 0.72, normalMap: grainN, normalScale: ns(0.25) }), 14),
+    lining: bx(new S({ color: 0xd3d4cf, roughness: 0.72, normalMap: grainN, normalScale: ns(0.25) }), 14),
     liningMid: bx(new S({ color: 0x8d9092, roughness: 0.7, normalMap: grainN, normalScale: ns(0.25) }), 14),
     cabinet: bx(new S({ color: 0xb4b7b6, roughness: 0.55, normalMap: grainN, normalScale: ns(0.1) }), 10),
     seam: new S({ color: 0x1a1b1c, roughness: 0.9 }),
@@ -118,8 +120,7 @@ export function cabMaterials() {
     glass: new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.28, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     hit: new THREE.MeshBasicMaterial({ visible: false }),
   }
-  // one place to scale how much the sky environment lights the cab (1 = as the scene has it; the body shell does
-  // not occlude image-based light, so the coordinator may want less by day or a fill light instead)
-  for (const k in cache) { cache[k].name = 'cab-' + k; if ('envMapIntensity' in cache[k]) cache[k].envMapIntensity = k === 'glass' ? 0.12 : 1 }
+  for (const k in cache) cache[k].name = 'cab-' + k
+  cache.glass.userData.envShare = 0.5
   return cache
 }

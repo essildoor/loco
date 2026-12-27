@@ -9,8 +9,10 @@
 //   direct brake, emergency stop, horn, radio.  front edge: push-button row.  footrest: Sifa pedal.
 //   rear wall, driver's side: switch cabinet with the battery main switch (cab 1 only) and Sifa isolating switch.
 //
-// ASSUMPTION: the bulkhead door to the machine room is not a control in the contract, so its leaf is built standing
-//   open (swung 96 degrees into the aisle, against the aisle wall at x = +0.31 ... +0.36, z = 6.23 ... 6.87).
+// The bulkhead door to the machine room is a control: id 'door:bulkhead:<cabNo>' (toggle); the coordinator sets
+//   leaf.userData.open (0 | 1, default 1) and update() swings the leaf (open: against the aisle wall, x = +0.31 ... +0.36).
+// KNOWN DEVIATION: on the real Vectron the driver sits on the RIGHT of the cab (wall at the right elbow, second man's
+//   console and radio to the left). This model has the mirror arrangement (seat at x = +0.45, the left side).
 // ASSUMPTION: desk lamps and button lamps are live only in the active cab (state.activeCab === cabNo, battery on);
 //   the displays also boot while no cab is active yet, so the boot sequence is seen whatever the sim's order is.
 // ASSUMPTION: momentary controls read as truthy in sim.controls[id] while held (horn, sander, Sifa pedal).
@@ -26,18 +28,19 @@ import { buildDesk, DX, DZ } from './cab/desk.js'
 import { buildRoom } from './cab/room.js'
 
 export const SEAT_EYE = [DX, 2.75, DZ]
+const ENV_SHARE = 0.22      // how much of the scene's sky light reaches the cab's surfaces
 
 let atlas = null, signsMat = null
 
 export function createCab(cabNo = 1) {
   const shared = cabMaterials()
   atlas ??= new Atlas()
-  signsMat ??= new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 1, name: 'cab-signs' })
+  signsMat ??= new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, name: 'cab-signs' })
   const mats = Object.create(shared)
   mats.signs = signsMat
   // engraved desk labels: backlit when the desk light is on
   mats.labels = new THREE.MeshStandardMaterial({
-    map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 1,
+    map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     emissive: 0xffe2b0, emissiveMap: atlas.texture, emissiveIntensity: 0, name: `cab${cabNo}-labels`,
   })
   mats.lightPanel = new THREE.MeshStandardMaterial({ color: 0xe9ebe8, roughness: 0.4, emissive: 0xfff3e0, emissiveIntensity: 0, name: `cab${cabNo}-lightPanel` })
@@ -52,7 +55,7 @@ export function createCab(cabNo = 1) {
   const displays = createDisplays(cabNo)
   const cx = { cabNo, batch: new Batch(), atlas, mats, groups, controls: [], anim: [] }
   buildDesk(cx, displays.textures)
-  const { seat, lightPanel } = buildRoom(cx)
+  const { seat, lightPanel, door } = buildRoom(cx)
   const tris = cx.batch.build(groups, mats, cabNo)
   group.traverse(o => {
     if (o.isMesh) {
@@ -66,12 +69,32 @@ export function createCab(cabNo = 1) {
   lamp.position.set(0, 3.36, 7.52); lamp.name = `cabLamp${cabNo}`
   group.add(lamp)
 
+  // Image-based light: since three r163 material.envMapIntensity only scales a material's own envMap, and the body
+  // shell does not occlude scene.environment. So every cab material gets the scene's environment map explicitly, at a
+  // fraction (an enclosed room sees the sky only through the windscreen).
+  const envMats = new Set()
+  group.traverse(o => { if (o.isMesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m.isMeshStandardMaterial) envMats.add(m) })
+  let envSeen, envK = -1
+  function syncEnv() {
+    let sc = group; while (sc.parent) sc = sc.parent
+    if (!sc.isScene) return
+    const env = sc.environment ?? null, k = (sc.environmentIntensity ?? 1) * ENV_SHARE
+    if (env === envSeen && k === envK) return
+    for (const m of envMats) {
+      if ((m.envMap ?? null) !== env) { m.envMap = env; m.needsUpdate = true }
+      m.envMapIntensity = k * (m.userData.envShare ?? 1)
+      if (sc.environmentRotation && m.envMapRotation) m.envMapRotation.copy(sc.environmentRotation)
+    }
+    envSeen = env; envK = k
+  }
+
   const anim = cx.anim, n = anim.length
   let cabLevel = 0
   const NONE = {}
   /** update(sim, dt): reads sim.state and sim.controls. (Also takes (state, dt, ctx) with ctx.sim, as the other modules do.) */
   function update(sim, dt = 0.016, ctx) {
     const s = sim.state ?? sim, c = sim.controls ?? ctx?.sim?.controls ?? ctx?.controls ?? NONE
+    syncEnv()
     const batt = !!s.batteryOn, live = batt && s.activeCab === cabNo
     displays.update(s, c, batt && (live || !s.activeCab), dt)
     const bl = live && s.lights && s.lights.desk ? 1 : 0
@@ -94,8 +117,9 @@ export function createCab(cabNo = 1) {
       { min: [-0.72, 7.30], max: [0.08, 7.58] },      // beside the driver's seat (the way into the seat)
       { min: [0.93, 7.08], max: [1.24, 7.56] },       // inside the left door
     ],
+    door,                             // the bulkhead door leaf (userData.open 0 | 1)
     controls: cx.controls,            // every Object3D that carries userData.control (for tests and the coordinator)
-    displays, lightPanel, tris,
+    displays, lightPanel, tris, atlas,
     update,
   }
 }

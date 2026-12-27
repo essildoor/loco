@@ -5,7 +5,7 @@ const FONT = '"Helvetica Neue", "Arial Narrow", Arial, sans-serif'
 export const PX_PER_MM = 4.6
 
 export class Atlas {
-  constructor(width = 4096, height = 2048) {
+  constructor(width = 4096, height = 3072) {
     this.size = width; this.height = height
     this.canvas = document.createElement('canvas'); this.canvas.width = width; this.canvas.height = height
     this.ctx = this.canvas.getContext('2d')

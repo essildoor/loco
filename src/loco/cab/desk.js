@@ -32,8 +32,18 @@ export function buildDesk(cx, displayTextures) {
   b.add('aux/seam', extrudePlan(BODY.map(p => [p[0], p[1] + 0.012, p[2]]), FLOOR, FLOOR + 0.09))          // recessed kick strip
   // instrument band: riser, back shell, hood, end cheeks
   b.add('aux/deskDark', extrudePlan(arcBand(0.80, 0.95, -ARC, ARC), DESK_Y - 0.005, 2.352, { bevel: 0.004 }))
-  b.add('aux/deskDark', extrudePlan(arcBand(0.905, 0.95, -ARC, ARC), 2.34, 2.562))
-  b.add('aux/deskDark', extrudePlan(arcBand(0.832, 0.957, -ARC - 0.6, ARC + 0.6, 36), 2.556, 2.582, { bevel: 0.009 }))
+  b.add('aux/dashTop', extrudePlan(arcBand(0.905, 0.95, -ARC, ARC), 2.34, 2.562))
+  b.add('aux/dashTop', extrudePlan(arcBand(0.832, 0.957, -ARC - 0.6, ARC + 0.6, 36), 2.556, 2.582, { bevel: 0.009 }))
+  // silver dash cover from the instrument band to the windscreen, with the demister slots
+  {
+    const pts = [[1.38, 8.34]]
+    for (let i = 0; i <= 22; i++) { const a = (55 - 110 * i / 22) * D2R; pts.push([DX + Math.sin(a) * 0.953, DZ + Math.cos(a) * 0.953]) }
+    pts.push([-0.40, 8.53], [-1.38, 8.53], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70])
+    b.add('aux/dashTop', extrudePlan(pts, DESK_Y - 0.002, DESK_Y + 0.007, { bevel: 0.003 }))
+  }
+  // black control plate of the centre section
+  b.add('aux/deskPanel', extrudePlan([[0.728, 8.148, 0.012], [0.172, 8.148, 0.012], [0.172, 8.468, 0.006], [0.31, 8.512], [0.45, 8.526], [0.59, 8.512], [0.728, 8.468, 0.006]], DESK_Y - 0.001, DESK_Y + 0.0021))
+  for (const [x, z] of [[0.716, 8.16], [0.184, 8.16], [0.184, 8.455], [0.716, 8.455], [0.45, 8.512]]) screw(cx, frameFlat(x, DESK_Y + 0.0021, z), 0, 0)
   for (const s of [-1, 1]) b.add('aux/deskDark', rbox(0.014, 0.262, 0.15, 0.004, 1), M(DX + Math.sin(s * ARC * D2R) * 0.875, 2.43, DZ + Math.cos(s * ARC * D2R) * 0.875, 0, s * ARC * D2R, 0))
   // facet backing plates
   const fw = { lamps: 0.30, gauges: 0.30 }
@@ -69,7 +79,7 @@ export function buildDesk(cx, displayTextures) {
   // ---- indicator lamps (left facet) -----------------------------------------------------------------------------
   {
     const f = facet(FACETS.lamps), fault = s => !!(s.mcbTrip || (s.messages && s.messages[0] && s.messages[0].level === 'fault' && s.t - s.messages[0].t < 20))
-    label(cx, f, [['LEUCHTMELDER', 2.8], ['Indicator lamps', 2.1, '#c9c9c4', 500]], 0, 0.094)
+    label(cx, f, [['LEUCHTMELDER', 3.4], ['Indicator lamps', 2.6, '#c9c9c4', 500]], 0, 0.092)
     lampBlock(cx, f, 0, 0.012, 4, [
       { de: 'SIFA', en: 'Vigilance', color: 'white', lit: (s, c, live) => live && s.sifa && s.sifa.stage >= 1 ? (s.sifa.stage >= 2 ? blink(s.t, 2) : 1) : 0 },
       { de: 'HS AUS', en: 'MCB open', color: 'yellow', lit: (s, c, live) => live && !s.mcbClosed ? 1 : 0 },
@@ -89,15 +99,14 @@ export function buildDesk(cx, displayTextures) {
       needles: [{ color: 0xd8281c, value: s => s.mainRes }, { color: 0xe8b818, value: s => s.brakePipe }] })
     gauge(cx, f, { x: 0.066, y: 0.018, r: 0.053, key: 'gaugeC', max: 6, step: 1, band: [0, 3.8, '#9a9a94'], legend: [['C', '#f0f0ea']],
       needles: [{ color: 0xe6e6e0, value: s => s.brakeCyl }] })
-    twoLine(cx, f, 'HBL / HL', 'Main reservoir (red) · brake pipe (yellow)', -0.066, -0.066, 3)
-    twoLine(cx, f, 'C', 'Brake cylinder', 0.066, -0.066, 3)
+    twoLine(cx, f, 'HBL / HL', 'Main res. (red) · brake pipe', -0.066, -0.07, 4.6)
+    twoLine(cx, f, 'C', 'Brake cylinder', 0.066, -0.07, 4.6)
     for (const [sx, sy] of [[-0.14, -0.1], [0.14, -0.1], [-0.14, 0.1], [0.14, 0.1]]) screw(cx, f, sx, sy)
   }
 
   // ---- centre section: button row along the front edge ----------------------------------------------------------
   {
     const f = top(DX, 8.172), set = (id, value, lab) => ({ id, kind: 'set', value, label: lab })
-    plate(cx, f, 0, 0.008, 0.575, 0.064)
     const f2 = mul(f, M(0, 0, 0.0021)), up = s => !!(s.panto && (s.panto[0].contact || s.panto[1].contact))
     // seen from the seat, left to right (panel x = -(loco x - DX))
     const row = [
@@ -106,10 +115,10 @@ export function buildDesk(cx, displayTextures) {
       [-0.148, set('mcb', 1, 'Main circuit breaker on'), 'green', 'HS EIN', 'MCB on', (s, c, live) => live && s.mcbClosed ? 1 : 0],
       [-0.098, set('mcb', 0, 'Main circuit breaker off'), 'yellow', 'HS AUS', 'MCB off', (s, c, live) => live && !s.mcbClosed ? 0.45 : 0],
       [-0.030, { id: 'sander', kind: 'momentary', label: 'Sander' }, 'blue', 'SANDEN', 'Sander', (s, c, live) => live && s.sanding ? 1 : 0],
-      [0.038, set('parkingBrake', 1, 'Parking brake apply'), 'red', 'FSPBR ANL.', 'Park. brake on', (s, c, live) => live && s.parkingBrakeApplied ? 1 : 0],
-      [0.090, set('parkingBrake', 0, 'Parking brake release'), 'green', 'FSPBR LÖSEN', 'Park. brake off', (s, c, live) => live && !s.parkingBrakeApplied ? 0.6 : 0],
-      [0.158, { id: 'cabLight', kind: 'toggle', label: 'Cab light' }, 'white', 'FST-LICHT', 'Cab light', s => s.batteryOn && s.lights && s.lights.cab ? 1 : 0],
-      [0.208, { id: 'deskLight', kind: 'toggle', label: 'Desk light' }, 'white', 'PULTLICHT', 'Desk light', s => s.batteryOn && s.lights && s.lights.desk ? 1 : 0],
+      [0.038, set('parkingBrake', 1, 'Parking brake apply'), 'red', 'FSP AN', 'Park. brake on', (s, c, live) => live && s.parkingBrakeApplied ? 1 : 0],
+      [0.090, set('parkingBrake', 0, 'Parking brake release'), 'green', 'FSP LÖS', 'Park. brake off', (s, c, live) => live && !s.parkingBrakeApplied ? 0.6 : 0],
+      [0.158, { id: 'cabLight', kind: 'toggle', label: 'Cab light' }, 'white', 'LICHT', 'Cab light', s => s.batteryOn && s.lights && s.lights.cab ? 1 : 0],
+      [0.208, { id: 'deskLight', kind: 'toggle', label: 'Desk light' }, 'white', 'PULT', 'Desk light', s => s.batteryOn && s.lights && s.lights.desk ? 1 : 0],
       [0.258, { id: 'sifaPedal', kind: 'momentary', label: 'Sifa button (vigilance)' }, 'white', 'SIFA', 'Vigilance', (s, c, live) => live && s.sifa && s.sifa.stage >= 1 ? blink(s.t, 2) : 0],
     ]
     for (const [x, control, color, de, en, lit] of row) button(cx, f2, { x, y: 0, control, color, de, en, lit })
@@ -117,10 +126,10 @@ export function buildDesk(cx, displayTextures) {
   // timetable mat in front of the driver, signal light and wiper switches behind it on the right
   {
     const f = top(DX, 8.33)
-    b.add('aux/deskPanel', rbox(0.30, 0.215, 0.003, 0.004, 1), mul(f, M(-0.045, -0.002, 0.0008)))
-    rotary(cx, top(0.262, 8.39), { x: 0, y: 0, key: 'dialHead', control: { id: 'headlights', kind: 'multi', values: [0, 1, 2], label: 'Signal lights' },
+    b.add('aux/rubber', rbox(0.30, 0.2, 0.0016, 0.0006, 1), mul(f, M(-0.045, 0.008, 0.0029)))            // timetable mat
+    rotary(cx, mul(top(0.262, 8.39), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialHead', control: { id: 'headlights', kind: 'multi', values: [0, 1, 2], label: 'Signal lights' },
       marks: [{ deg: -45, text: '0' }, { deg: 0, text: 'SIG' }, { deg: 45, text: 'FERN' }], deg: c => ((c.headlights ?? 0) - 1) * 45, de: 'SIGNALLICHT', en: 'Signal lights / full beam' })
-    rotary(cx, top(0.262, 8.265), { x: 0, y: 0, key: 'dialWiper', control: { id: 'wiper', kind: 'multi', values: [0, 1, 2], label: 'Windscreen wiper' },
+    rotary(cx, mul(top(0.262, 8.265), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialWiper', control: { id: 'wiper', kind: 'multi', values: [0, 1, 2], label: 'Windscreen wiper' },
       marks: [{ deg: -45, text: '0' }, { deg: 0, text: 'INT' }, { deg: 45, text: 'EIN' }], deg: c => ((c.wiper ?? 0) - 1) * 45, de: 'WISCHER', en: 'Wiper' })
   }
 
@@ -133,21 +142,21 @@ export function buildDesk(cx, displayTextures) {
     scalePlate(cx, f2, 'scaleThrottle', 0.04 + 0.047, 0, 36, 130, [
       { a: A, text: '100', sub: 'Z  power', bold: 1 }, { a: A * 0.75 }, { a: A * 0.5, text: '50' }, { a: A * 0.25 }, { a: 0, text: '0', bold: 1 },
       { a: -A * 0.25, color: '#f2a23a' }, { a: -A * 0.5, text: '50', color: '#f2a23a' }, { a: -A * 0.75, color: '#f2a23a' }, { a: -A, text: '100', sub: 'E  el. brake', color: '#f2a23a', bold: 1 }])
-    twoLine(cx, f2, 'FAHREN / BREMSEN', 'Power / el. brake', 0.05, 0.112, 3.2)
+    twoLine(cx, f2, 'FAHREN / BREMSEN', 'Power / el. brake', 0.04, 0.112, 4.6)
     const B = 24 * D2R
     lever(cx, f2, { x: -0.085, y: -0.035, len: 0.085, knob: 'ball', gateW: 0.044, gateL: 0.146, control: { id: 'afbSpeed', kind: 'lever', min: 0, max: 160, step: 5, label: 'AFB speed setter' }, angle: c => ((c.afbSpeed ?? 0) / 160 * 2 - 1) * B })
     scalePlate(cx, f2, 'scaleAfb', -0.085 + 0.044, -0.035, 34, 110, [0, 20, 40, 60, 80, 100, 120, 140, 160].map(v => ({ a: (v / 160 * 2 - 1) * B, text: v % 40 === 0 ? (v ? String(v) : 'AUS') : '', bold: v % 40 === 0 })))
-    twoLine(cx, f2, 'AFB  km/h', 'Speed setter', -0.075, 0.062, 3.2)
+    twoLine(cx, f2, 'AFB  km/h', 'Speed setter', -0.082, 0.064, 4.6)
     // direction switch and the driver's key, on the inner end of the wing
     const fr = top(0.81, 8.275), R = 22 * D2R
-    plate(cx, fr, 0, 0.005, 0.115, 0.20)
+    plate(cx, fr, 0, 0.012, 0.115, 0.215)
     const fr2 = mul(fr, M(0, 0, 0.0021))
     lever(cx, fr2, { x: -0.02, y: -0.035, len: 0.05, knob: 'small', pivot: 0.06, gateW: 0.034, gateL: 0.09, rate: 22, control: { id: 'reverser', kind: 'multi', values: [-1, 0, 1], label: 'Direction switch' }, angle: c => (c.reverser ?? 0) * R })
     scalePlate(cx, fr2, 'scaleRev', -0.02 + 0.036, -0.035, 26, 76, [{ a: R, text: 'V', sub: 'forward', bold: 1 }, { a: 0, text: '0', bold: 1 }, { a: -R, text: 'R', sub: 'reverse', bold: 1 }], 1, 0.06)
-    twoLine(cx, fr2, 'RICHTUNG', 'Direction', 0.0, 0.022, 3)
+    twoLine(cx, fr2, 'RICHTUNG', 'Direction', 0.0, 0.021, 4)
     rotary(cx, fr2, { x: 0.0, y: 0.064, kind: 'key', key: 'dialKey', control: { id: 'deskKey', kind: 'toggle', label: "Driver's key (desk on / off)" },
       marks: [{ deg: -50, text: '0' }, { deg: 50, text: 'I' }], deg: c => ((c.deskKeyCab !== undefined ? c.deskKeyCab === cx.cabNo : c.deskKey) ? 50 : -50) })
-    label(cx, fr2, [['FST  EIN', 2.6], ['Desk key', 2.0, '#c9c9c4', 500]], 0.0, 0.039)
+    label(cx, fr2, [['FST  EIN', 3.6], ['Desk key', 2.6, '#c9c9c4', 500]], 0.0, 0.092)
   }
 
   // ---- right wing: driver's brake valve, direct brake, emergency stop, horn, radio handset ----------------------
@@ -160,18 +169,18 @@ export function buildDesk(cx, displayTextures) {
     scalePlate(cx, f2, 'scaleTB', -0.04 - 0.052, 0, 42, 124, [
       { a: tb(0), text: 'FA', sub: 'release / run', bold: 1 }, { a: tb(0.125), text: '1A' }, { a: tb(0.25) }, { a: tb(0.375) }, { a: tb(0.5), text: '' }, { a: tb(0.625) }, { a: tb(0.75) }, { a: tb(0.875) },
       { a: tb(1), text: 'VB', sub: 'full service', bold: 1 }, { a: tb(1.25), text: 'SB', sub: 'emergency', color: '#ff4a38', bold: 1 }], -1)
-    twoLine(cx, f2, 'FÜHRERBREMSVENTIL', "Driver's brake valve", -0.055, 0.114, 3.2)
+    twoLine(cx, f2, 'FÜHRERBREMSVENTIL', "Driver's brake valve", -0.04, 0.114, 4.4)
     const lb = v => (20 - v * 40) * D2R
     lever(cx, f2, { x: 0.085, y: -0.03, tag: 'air', len: 0.08, knob: 'ball', gateW: 0.044, gateL: 0.128, control: { id: 'locoBrake', kind: 'lever', min: 0, max: 1, step: 0.1, label: 'Direct brake' }, angle: c => lb(c.locoBrake ?? 0) })
     scalePlate(cx, f2, 'scaleLB', 0.085 + 0.044, -0.03, 34, 96, [{ a: lb(0), text: 'LÖSEN', sub: 'release', bold: 1 }, { a: lb(0.25) }, { a: lb(0.5) }, { a: lb(0.75) }, { a: lb(1), text: 'BREMSEN', sub: 'apply', bold: 1 }])
-    twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.095, 0.058, 3.2)
+    twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.1, 0.06, 4.4)
     // emergency stop, between the brake valve and the centre section
     mushroom(cx, top(0.075, 8.31), { x: 0, y: 0, control: { id: 'emergencyStop', kind: 'toggle', label: 'Emergency stop' } })
     // horn buttons at the outer front corner
     const fh = top(-0.365, 7.905)
-    plate(cx, fh, 0, 0.004, 0.13, 0.075)
+    plate(cx, fh, 0, 0.008, 0.14, 0.094)
     const fh2 = mul(fh, M(0, 0, 0.0021))
-    button(cx, fh2, { x: -0.03, y: -0.006, big: true, color: 'black', control: { id: 'hornHigh', kind: 'momentary', label: 'Horn, high tone' }, de: 'MAKROFON HOCH', en: 'Horn high' })
+    button(cx, fh2, { x: -0.03, y: -0.006, big: true, color: 'black', control: { id: 'hornHigh', kind: 'momentary', label: 'Horn, high tone' }, de: 'HOCH', en: 'Horn high' })
     button(cx, fh2, { x: 0.032, y: -0.006, big: true, color: 'black', control: { id: 'hornLow', kind: 'momentary', label: 'Horn, low tone' }, de: 'TIEF', en: 'Horn low' })
   }
 
@@ -198,28 +207,27 @@ export function buildDesk(cx, displayTextures) {
     const pts = []
     for (let i = 0; i <= 90; i++) { const t = i / 90, a = t * Math.PI * 2 * 11; pts.push(new THREE.Vector3(Math.cos(a) * 0.006 + t * t * 0.03, 0.105 + t * 0.09, 0.012 + Math.sin(a) * 0.006 + 0.004 - t * 0.004)) }
     b.add('aux/rubber', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 180, 0.0016, 5), fh)
-    twoLine(cx, top(-0.365, 8.195), 'ZUGFUNK', 'Radio', 0, 0, 2.8)
+    twoLine(cx, top(-0.365, 8.195), 'FUNK', 'Radio', 0, 0, 3.6)
   }
 
   // ---- side table (second man's side): document tray, 110 V cabinet below ---------------------------------------
   b.add('aux/rubber', rbox(0.36, 0.003, 0.26, 0.001, 1), M(-1.08, DESK_Y + 0.0008, 8.36))
   for (const x of [-0.64, 0.0, 0.64]) {        // demister slots along the windscreen base
-    b.add('aux/seam', rbox(0.52, 0.002, 0.03, 0.0008, 1), M(x, DESK_Y + 0.0006, 8.975))
-    for (let i = 0; i < 10; i++) b.add('aux/bezel', box(0.004, 0.003, 0.026), M(x - 0.225 + i * 0.05, DESK_Y + 0.0015, 8.975))
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 12; i++) b.add('aux/seam', rbox(0.007, 0.002, 0.05, 0.0008, 1), M(x - 0.2 + i * 0.036 + r * 0.012, DESK_Y + 0.0066, 8.80 + r * 0.075, 0, 0.5, 0))
   }
   {
     const f = frameFacing(-0.925, 1.88, 8.21, 0, 0)     // pedestal front under the side table, faces the cab
     b.add('aux/seam', rbox(0.474, 0.564, 0.002, 0.001, 1), mul(f, M(0.17, 0.02, 0)))
-    b.add('aux/pedestal', rbox(0.468, 0.558, 0.012, 0.004, 1), mul(f, M(0.17, 0.02, 0.002)))
+    b.add('aux/deskPanel', rbox(0.468, 0.558, 0.012, 0.004, 1), mul(f, M(0.17, 0.02, 0.002)))
     b.add('aux/steel', rbox(0.014, 0.16, 0.012, 0.004, 2), mul(f, M(-0.03, 0.05, 0.016)))
     b.add('aux/seam', rbox(0.30, 0.20, 0.002, 0.001, 1), mul(f, M(-0.26, -0.12, 0)))
-    for (let i = 0; i < 9; i++) b.add('aux/pedestal', box(0.29, 0.012, 0.006), mul(f, M(-0.26, -0.20 + i * 0.02, 0.003, 0.5, 0, 0)))
+    for (let i = 0; i < 9; i++) b.add('aux/deskPanel', box(0.29, 0.012, 0.006), mul(f, M(-0.26, -0.20 + i * 0.02, 0.003, 0.5, 0, 0)))
     twoLine(cx, f, 'KÜHLFACH', 'Cool box', 0.17, 0.27, 2.8)
     twoLine(cx, f, 'HEIZUNG', 'Heater', -0.26, 0.0, 2.8)
   }
   // seams of the access covers on the driver's pedestals
   b.add('aux/seam', box(0.002, 0.52, 0.30), M(-0.471, 1.92, 8.0))
-  b.add('aux/pedestal', rbox(0.006, 0.50, 0.28, 0.002, 1), M(-0.472, 1.92, 8.0))
+  b.add('aux/deskPanel', rbox(0.006, 0.50, 0.28, 0.002, 1), M(-0.472, 1.92, 8.0))
 
   // ---- knee space: footrest with the Sifa pedal -----------------------------------------------------------------
   {

@@ -1,7 +1,7 @@
 // The cab room of cab 1 (loco frame): floor, wall and ceiling linings, door and window surrounds, the rear wall with
 // its switch cabinet (battery main switch, Sifa isolating switch), bulkhead door, seats, blinds, lights, extinguisher.
 import * as THREE from 'three'
-import { M, mul, rbox, box, cylZ, latheZ, extrudePlan, extrudeSide, extrudeFront, frameFacing, merged, quad } from './util.js'
+import { M, mul, rbox, box, cylZ, latheZ, extrudePlan, extrudeSide, extrudeFront, frameFacing, merged, quad, loft } from './util.js'
 import { decal } from './labels.js'
 import { rotary, twoLine, label, screw, ctlGroup } from './controls.js'
 import { DX, FLOOR } from './desk.js'
@@ -18,19 +18,27 @@ export function buildRoom(cx) {
   // ---- floor, ceiling, side linings -----------------------------------------------------------------------------
   // ASSUMPTION (from the exterior's body.js as it stood): the nose is a trapezoid in plan. The side wall runs forward
   // to z = 8.92 at the floor, 8.77 at y = 2.20, 8.05 at the ceiling; from there a corner facet (the A-pillar) runs in
-  // to the windscreen (inner half width 1.06 at y = 2.20, 0.92 at the top); the side window's front edge is raked
-  // parallel to it (z = 8.535 at y = 2.35, 8.082 at y = 3.20). The linings follow that so nothing pokes through the shell.
+  // to the windscreen edge (half width 0.99 at y = 2.20, 0.85 at the top). No cab side windows (as on the real
+  // machine): the wall between the pillar and the door is one moulded lining.
   b.add('shell/floor', extrudePlan([[1.40, 6.88], [-1.40, 6.88], [-1.40, 8.88], [-1.18, 9.12], [1.18, 9.12], [1.40, 8.88]], FLOOR - 0.03, FLOOR))
   b.add('shell/lining', extrudePlan([[1.405, 6.88], [-1.405, 6.88], [-1.405, 8.04], [-0.86, 8.43], [0.86, 8.43], [1.405, 8.04]], CEIL, CEIL + 0.03))
   b.add('shell/seam', box(2.76, 0.003, 0.005), M(0, CEIL - 0.0005, 7.66))
   b.add('shell/seam', box(0.005, 0.003, 1.2), M(0.0, CEIL - 0.0005, 7.50))
-  const side = [[6.88, 1.50], [6.98, 1.50], [6.98, 3.40], [7.62, 3.40], [7.62, 1.50], [8.92, 1.50], [8.90, 1.95], [8.77, 2.20], [8.05, 3.50], [6.88, 3.50]]
-  const win = [[7.75, 2.35], [8.535, 2.35], [8.082, 3.20], [7.75, 3.20]]
-  const rake = Math.atan((8.535 - 8.082) / 0.85), rakeL = Math.hypot(8.535 - 8.082, 0.85)
+  const K = 0.72 / 1.30, zS = y => 8.765 - (y - 2.20) * K                    // where the side wall meets the corner facet
+  const side = [[6.88, 1.50], [6.98, 1.50], [6.98, 3.40], [7.62, 3.40], [7.62, 1.50], [8.92, 1.50], [8.90, 1.95], [8.77, 2.20], [zS(2.20) - 0.22, 2.20], [zS(3.50) - 0.22, 3.50], [6.88, 3.50]]
   for (const s of [-1, 1]) {
-    b.add('shell/lining', extrudeSide(side.map(p => [...p]), s * 1.38, s * 1.405, [win]))
-    // A-pillar lining on the corner facet, from the side wall to the edge of the windscreen
-    b.add('shell/lining', quad([s * 1.385, 2.20, 8.765], [s * 0.99, 2.20, 9.115], [s * 0.85, 3.50, 8.405], [s * 1.385, 3.50, 8.045], [-s, 0, -1]))
+    b.add('shell/lining', extrudeSide(side.map(p => [...p]), s * 1.38, s * 1.405))
+    // moulded A-pillar lining: sweeps round from the side wall on to the corner facet and in to the windscreen edge
+    const rows = []
+    for (let i = 0; i <= 8; i++) {
+      const y = 2.20 + 1.30 * i / 8, t = i / 8, p0 = [1.38, zS(y) - 0.225], p1 = [1.385, zS(y) + 0.04], p2 = [0.99 - 0.14 * t, 9.115 - 0.71 * t], row = []
+      for (let j = 0; j <= 12; j++) { const u = j / 12, v = 1 - u; row.push([s * (v * v * p0[0] + 2 * u * v * p1[0] + u * u * p2[0]), y, v * v * p0[1] + 2 * u * v * p1[1] + u * u * p2[1]]) }
+      rows.push(row)
+    }
+    b.add('shell/lining', loft(rows, [-s, 0, -1]))
+    // glazing bead along the windscreen edge, the joint between pillar and side lining, two fixing caps
+    b.add('shell/rubber', quad([s * 0.995, 2.20, 9.108], [s * 0.965, 2.20, 9.108], [s * 0.825, 3.50, 8.398], [s * 0.855, 3.50, 8.398], [0, 0, -1]))
+    for (const [y, z] of [[2.62, 8.18], [3.22, 7.86]]) b.add('shell/liningMid', (() => { const c = new THREE.CylinderGeometry(0.011, 0.012, 0.005, 14); c.rotateZ(Math.PI / 2); return c })(), M(s * 1.377, y, z))
     const X = s * 1.43
     // door surround: jambs, head, seal, threshold; hinge side is the rear edge (the door itself is the exterior's)
     b.add('shell/liningMid', box(0.10, 1.92, 0.022), M(X, 2.46, 6.969))
@@ -41,23 +49,39 @@ export function buildRoom(cx) {
     b.add('shell/rubber', box(0.012, 0.012, 0.64), M(s * 1.386, 3.396, 7.30))
     b.add('shell/anod', box(0.14, 0.006, 0.64), M(s * 1.40, FLOOR + 0.002, 7.30))
     for (let i = 0; i < 7; i++) b.add('shell/darkSteel', box(0.13, 0.002, 0.012), M(s * 1.40, FLOOR + 0.006, 7.03 + i * 0.09))
-    // window surround (a trapezoid, front edge raked): reveal, rubber seal, blind cassette
-    b.add('shell/liningMid', box(0.10, 0.02, 0.81), M(X, 2.34, 8.14)); b.add('shell/liningMid', box(0.10, 0.02, 0.36), M(X, 3.21, 7.915))
-    b.add('shell/liningMid', box(0.10, 0.89, 0.02), M(X, 2.775, 7.74)); b.add('shell/liningMid', box(0.10, rakeL + 0.03, 0.02), M(X, 2.775, 8.3185, -rake, 0, 0))
-    b.add('shell/rubber', box(0.012, 0.014, 0.775), M(s * 1.386, 2.357, 8.14)); b.add('shell/rubber', box(0.012, 0.014, 0.33), M(s * 1.386, 3.193, 7.915))
-    b.add('shell/rubber', box(0.012, 0.85, 0.014), M(s * 1.386, 2.775, 7.757)); b.add('shell/rubber', box(0.012, rakeL, 0.014), M(s * 1.386, 2.775, 8.3015, -rake, 0, 0))
-    b.add('aux/liningMid', rbox(0.045, 0.05, 0.40, 0.012, 2), M(s * 1.355, 3.262, 7.915))
-    b.add('aux/blind', new THREE.PlaneGeometry(0.33, 0.10), M(s * 1.365, 3.19, 7.915, 0, Math.PI / 2, 0))
-    b.add('aux/anod', rbox(0.012, 0.012, 0.34, 0.004, 1), M(s * 1.365, 3.138, 7.915))
-    // grab rail on the pillar between the door and the window
+    // grab rail beside the door
     b.add('aux/steel', new THREE.CylinderGeometry(0.0125, 0.0125, 0.62, 14), M(s * 1.335, 2.66, 7.685))
     for (const y of [2.39, 2.93]) b.add('aux/steel', (() => { const c = new THREE.CylinderGeometry(0.008, 0.008, 0.05, 10); c.rotateZ(Math.PI / 2); return c })(), M(s * 1.36, y, 7.685))
     // dark skirting
     b.add('shell/seam', box(0.006, 0.09, 0.16), M(s * 1.377, FLOOR + 0.045, 7.70))
   }
-  // document pocket under the right window
+  // driver's side wall above the desk wing: a moulded side console with the 230 V socket; at the foot of the pillar a
+  // service pod on the dash with the gooseneck reading lamp (as on the real desk's wall side)
+  {
+    b.add('shell/lining', rbox(0.06, 0.36, 0.76, 0.026, 3), M(1.362, 2.45, 8.10))
+    b.add('shell/seam', box(0.004, 0.004, 0.70), M(1.331, 2.30, 8.10))
+    const f = frameFacing(1.3315, 2.47, 7.96, Math.PI / 2, 0)          // +X = towards the windscreen, +Z = into the cab
+    b.add('aux/bezel', rbox(0.085, 0.085, 0.008, 0.006, 2), mul(f, M(0, 0, 0.004)))
+    b.add('aux/signs', decal(cx.atlas.picture('socket', 80, 80, (g, w, h, k, FONT) => {
+      g.fillStyle = '#0c0c0d'; g.fillRect(0, 0, w, h); g.fillStyle = '#1d1e20'; g.beginPath(); g.arc(w / 2, h * 0.44, 24 * k, 0, 6.2832); g.fill()
+      g.fillStyle = '#000'; for (const sx of [-1, 1]) { g.beginPath(); g.arc(w / 2 + sx * 9.5 * k, h * 0.44, 2.6 * k, 0, 6.2832); g.fill() }
+      g.fillStyle = '#e9e9e4'; g.font = `700 ${Math.round(7.5 * k)}px ${FONT}`; g.fillText('230 V ~', w / 2, 74 * k)
+    }, 3), 0, 0, 0.0084), f)
+    const pod = frameFacing(1.225, 2.405, 8.475, 46 * D2R, 8 * D2R)
+    b.add('aux/dashTop', rbox(0.25, 0.21, 0.15, 0.03, 3), mul(pod, M(0, 0, -0.075)))
+    b.add('aux/deskPanel', rbox(0.19, 0.13, 0.004, 0.004, 1), mul(pod, M(0, -0.005, 0.001)))
+    for (const [sx, sy] of [[-0.085, -0.06], [0.085, -0.06], [-0.085, 0.05], [0.085, 0.05]]) screw(cx, mul(pod, M(0, 0, 0.003)), sx, sy)
+    b.add('aux/bezel', rbox(0.05, 0.05, 0.006, 0.004, 1), mul(pod, M(-0.05, -0.01, 0.005)))
+    b.add('aux/knob', cylZ(0.008, 0.008, 0.012, 12), mul(pod, M(-0.05, -0.01, 0.008)))
+    twoLine(cx, mul(pod, M(0, 0, 0.003)), 'LESELAMPE', 'Reading lamp', -0.05, -0.052, 2.8)
+    const neck = []
+    for (let i = 0; i <= 12; i++) { const t = i / 12; neck.push(new THREE.Vector3(0.05 + 0.03 * Math.sin(t * 3.1), 0.03 + 0.26 * t * (1 - 0.3 * t), 0.006 + 0.13 * t * t)) }
+    b.add('aux/knob', merged([[cylZ(0.02, 0.016, 0.012, 18), M(0.05, 0.03, 0.003)], [new THREE.TubeGeometry(new THREE.CatmullRomCurve3(neck), 28, 0.0048, 8)], [new THREE.CylinderGeometry(0.019, 0.013, 0.05, 14), M(0.052, 0.222, 0.155, 1.0, 0, 0)]]), pod)
+  }
+  // second man's side wall: document pocket and cup holder
   b.add('aux/liningMid', rbox(0.03, 0.24, 0.34, 0.008, 2), M(-1.362, 2.05, 7.96))
   b.add('aux/seam', box(0.02, 0.006, 0.32), M(-1.358, 2.172, 7.96))
+  b.add('aux/knob', merged([[new THREE.CylinderGeometry(0.046, 0.042, 0.075, 20, 1, true), M(-1.32, 2.50, 7.86)], [box(0.06, 0.05, 0.03), M(-1.36, 2.50, 7.86)]]))
 
   // ---- windscreen header, sun blinds ----------------------------------------------------------------------------
   {
@@ -90,18 +114,30 @@ export function buildRoom(cx) {
   for (const s of [-1, 1]) b.add('shell/liningMid', rbox(0.05, 1.93, 0.06, 0.008, 1), M(s * 0.356, 2.465, 6.895))
   b.add('shell/liningMid', rbox(0.762, 0.05, 0.06, 0.008, 1), M(0, 3.426, 6.895))
   b.add('shell/anod', box(0.66, 0.008, 0.07), M(0, FLOOR + 0.003, 6.89))
-  // bulkhead door, standing open against the aisle wall of the machine room   (ASSUMPTION, see cab.js)
+  // bulkhead door to the machine room: a control (id door:bulkhead:<cabNo>); the coordinator toggles userData.open,
+  // cab.js swings the leaf (hinge at x = +0.325; open = 1: against the aisle wall of the machine room)
+  const door = new THREE.Group()
+  door.position.set(0.325, 0, 6.87); door.rotation.y = 96 * D2R
+  door.name = `bulkheadDoor${cx.cabNo}`
+  door.userData.control = { id: `door:bulkhead:${cx.cabNo}`, kind: 'toggle', label: 'Machine room door' }
+  door.userData.cab = cx.cabNo; door.userData.open = 1; door.userData.shell = true
   {
-    const f = M(0.325, 0, 6.87, 0, 96 * D2R, 0)     // leaf local +X runs from the hinge towards -Z
-    b.add('shell/cabinet', rbox(0.64, 1.88, 0.036, 0.006, 1), mul(f, M(0.325, 2.45, 0)))
+    const dpart = (list, mat) => { const m = new THREE.Mesh(merged(list), cx.mats[mat]); m.userData.control = door.userData.control; m.userData.cab = cx.cabNo; m.userData.shell = true; m.receiveShadow = true; door.add(m) }
+    const steel = [], dark = [[new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 1.80, 0)], [new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 2.45, 0)], [new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 3.10, 0)]], glass = []
     for (const sz of [-1, 1]) {
-      b.add('shell/darkSteel', box(0.60, 0.22, 0.002), mul(f, M(0.325, 1.66, sz * 0.019)))
-      b.add('shell/bezel', cylZ(0.11, 0.11, 0.003, 32), mul(f, M(0.325, 3.0, sz * 0.0165, sz < 0 ? Math.PI : 0, 0, 0)))
-      b.add('shell/steel', rbox(0.11, 0.02, 0.02, 0.008, 2), mul(f, M(0.55, 2.52, sz * 0.045)))
-      b.add('shell/steel', cylZ(0.011, 0.011, 0.03, 12), mul(f, M(0.595, 2.52, sz < 0 ? -0.048 : 0.018)))
+      dark.push([box(0.60, 0.22, 0.002), M(0.325, 1.66, sz * 0.019)])
+      glass.push([cylZ(0.11, 0.11, 0.003, 32), M(0.325, 3.0, sz * 0.0165, sz < 0 ? Math.PI : 0, 0, 0)])
+      steel.push([rbox(0.11, 0.02, 0.02, 0.008, 2), M(0.55, 2.52, sz * 0.045)], [cylZ(0.011, 0.011, 0.03, 12), M(0.595, 2.52, sz < 0 ? -0.048 : 0.018)])
     }
-    for (const y of [1.80, 2.45, 3.10]) b.add('shell/darkSteel', (() => new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10))(), mul(f, M(0, y, 0)))
+    dpart([[rbox(0.64, 1.88, 0.036, 0.006, 1), M(0.325, 2.45, 0)]], 'cabinet'); dpart(dark, 'darkSteel'); dpart(glass, 'bezel'); dpart(steel, 'steel')
   }
+  cx.groups.shell.add(door); cx.controls.push(door)
+  let doorA = 96 * D2R
+  cx.anim.push((s, c, live, dt) => {
+    const t = (180 - Math.max(0, Math.min(1, door.userData.open ?? 1)) * 84) * D2R
+    if (Math.abs(t - doorA) < 1e-4) return
+    doorA += Math.sign(t - doorA) * Math.min(Math.abs(t - doorA), dt * 2.2); door.rotation.y = doorA
+  })
   const R = (x, y) => frameFacing(x, y, 6.90, Math.PI, 0)      // rear-wall frame: +X = loco +X, +Z into the cab
   // switch cabinet, driver's side
   {
@@ -237,5 +273,5 @@ export function buildRoom(cx) {
   }
   cx.groups.aux.add(seat); cx.controls.push(seat)
   void ctlGroup; void screw
-  return { seat, lightPanel }
+  return { seat, lightPanel, door }
 }

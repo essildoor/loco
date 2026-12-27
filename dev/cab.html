@@ -48,7 +48,6 @@ if (!night) {
   const facet = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.8, side: THREE.DoubleSide })
   for (const sx of [-1, 1]) {
     const sh = new THREE.Shape(); [[6.2, 1.1], [8.9, 1.1], [8.88, 1.95], [8.745, 2.2], [8.08, 3.45], [8.08, 3.6], [6.2, 3.6]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]))
-    const h = new THREE.Path(); [[7.75, 2.35], [8.535, 2.35], [8.082, 3.20], [7.75, 3.20]].forEach((p, i) => i ? h.lineTo(p[0], p[1]) : h.moveTo(p[0], p[1])); sh.holes.push(h)
     const g = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: false }); g.rotateY(-Math.PI / 2)
     add(g, body, sx > 0 ? 1.505 : -1.465, 0, 0)
     // corner facet (A-pillar) from the side wall to the windscreen edge, and the nose corner below it
@@ -72,6 +71,7 @@ if (!night) {
   for (let i = 0; i < 160; i++) { const sx = rnd() < 0.5 ? -1 : 1, x = sx * (9 + rnd() * 60), z = 15 + rnd() * 500, h = 9 + rnd() * 10; const t = add(new THREE.ConeGeometry(2 + rnd() * 2, h, 7), tree, x, h / 2 - 0.3, z); t.material = tree.clone(); t.material.color.setHSL(0.06 + rnd() * 0.09, 0.6, 0.22 + rnd() * 0.12) }
 }
 
+if (!night) for (const p of [[0, 3.25, 8.35], [0, 3.3, 7.35]]) { const l = new THREE.PointLight(0xfff4e6, num('fill', 2.2), 5, 1.6); l.position.set(...p); s.add(l) }   // daylight fill, as the main page has
 // ---- the cab --------------------------------------------------------------------------------------------------------
 const cab = await createCab(cabNo)
 s.add(cab.group)
@@ -128,7 +128,7 @@ function mockSim() {
 let sim = null
 if (!num('mock', 0)) { try { const m = await import('/src/sim/loco.js'); if (m.LocoSim) sim = new m.LocoSim() } catch (e) { console.info('no LocoSim yet, using the stand-in') } }
 sim ??= mockSim()
-window.sim = sim; window.cab = cab; window.__THREE = THREE
+window.sim = sim; window.cab = cab; window.__THREE = THREE; window.__atlasY = cab.atlas.y + cab.atlas.rowH
 
 // state from the URL: operate the controls, then run the sim for a while
 const P = [['battery', 'battery'], ['key', 'deskKey'], ['panto', 'panto'], ['mcb', 'mcb'], ['rev', 'reverser'], ['park', 'parkingBrake'], ['brake', 'trainBrake'], ['loco', 'locoBrake'], ['throttle', 'throttle'],
@@ -163,6 +163,7 @@ const pick = () => { ray.setFromCamera(centre, cam); ray.far = 4; for (const h o
 const operate = (o, dir) => {
   const c = o.userData.control, cur = c.id === 'deskKey' && sim.controls.deskKeyCab !== undefined ? +(sim.controls.deskKeyCab === cabNo) : sim.controls[c.id] ?? 0
   if (c.id.startsWith('seat')) return
+  if (c.id.startsWith('door:')) { o.userData.open = o.userData.open ? 0 : 1; return }
   if (c.kind === 'momentary') return
   if (c.kind === 'set') return sim.set(c.id, c.value, cabNo)
   if (c.kind === 'toggle') return sim.set(c.id, cur ? 0 : 1, cabNo)

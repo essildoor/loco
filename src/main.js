@@ -30,6 +30,7 @@ const pixelRatio = Math.min(window.devicePixelRatio, num('pr', quality === 'low'
 renderer.setPixelRatio(pixelRatio)
 renderer.setSize(innerWidth, innerHeight)
 renderer.shadowMap.enabled = true
+renderer.info.autoReset = false
 renderer.shadowMap.type = THREE.PCFShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 0.6
@@ -246,6 +247,8 @@ async function start() {
       for (let t = 0; t < seconds; t += 5) { sim.press('sifaPedal', 1); ff(0.3); sim.release('sifaPedal', 1); ff(4.7) }
     },
   }
+  post.scan()
+  try { landscape.warmUp?.(post.composer.readBuffer) } catch (e) { console.warn('[loco] warm-up skipped:', e.message) }
   window.__loco = { guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
 
   if (Q.has('scenario')) { const [n, ...a] = Q.get('scenario').split(':'); scenarios[n]?.(...a.map(Number)) }
@@ -274,7 +277,7 @@ async function start() {
 
   // ---- the frame -----------------------------------------------------------------------------------------------
   let last = performance.now()
-  let time = 0, frames = 0, fpsT = 0, fps = 0
+  let time = 0, frames = 0, fpsT = 0, fps = 0, lastCalls = 0, lastTris = 0, cpuMs = 0
   const paused = Q.has('pause')
   function frame() {
     requestAnimationFrame(frame)
@@ -304,9 +307,11 @@ async function start() {
     audio.update?.(state, dt, { inside: player.where(), distance: dist, side: Math.sign(locoRoot.worldToLocal(camera.position.clone()).z) || 1, speedOfListener: player.where() ? Math.abs(state.speed || 0) : 0 })
     hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
     post.setCamera(cam)
+    const ri = renderer.info.render; lastCalls = ri.calls; lastTris = ri.triangles; renderer.info.reset()
     post.render(dt)
+    cpuMs += (performance.now() - now - cpuMs) * 0.1
     frames++; fpsT += dt
-    if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { fps: Math.round(fps), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, missing } }
+    if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { fps: Math.round(fps), calls: lastCalls, tris: lastTris, ms: Math.round(cpuMs * 10) / 10, missing } }
   }
 
   progress(1, 'ready')

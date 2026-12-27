@@ -20,11 +20,26 @@ export function createPost(renderer, scene, camera, { quality = 'high' } = {}) {
     gtao.blendIntensity = 0.9
     composer.addPass(gtao)
   }
+  // The occlusion pass draws the scene with one override material, which knows nothing of alpha-tested leaves,
+  // impostor cards or glass: they would count as solid rectangles. They are left out of that pass instead.
+  let aoHidden = []
+  if (gtao) gtao._overrideVisibility = function () { for (const o of aoHidden) if (o.visible) { o.visible = false; this._visibilityCache.push(o) } }
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.16, 0.6, 1.0)
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
   return {
     composer, gtao, bloom,
+    /** Re-collect what the occlusion pass must skip (call after the scene changes). */
+    scan() {
+      aoHidden = []
+      scene.traverse(o => {
+        if (o.isPoints || o.isLine || o.isLine2 || o.isSprite) return aoHidden.push(o)
+        if (!o.isMesh) return
+        const ms = Array.isArray(o.material) ? o.material : [o.material]
+        if (o.userData.noAO || ms.some(m => m && (m.alphaTest > 0 || m.transparent || m.alphaToCoverage || m.alphaHash || (m.isShaderMaterial && !m.userData?.solid) || m.depthWrite === false || m.colorWrite === false))) aoHidden.push(o)
+      })
+      return aoHidden.length
+    },
     setCamera(cam) { render.camera = cam; if (gtao) gtao.camera = cam },
     setSize(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h) },
     render(dt) { composer.render(dt) },

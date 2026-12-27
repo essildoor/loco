@@ -314,7 +314,8 @@ export class Batch {
 
 /** Axis-aligned world boxes covering a rotated rectangle (centre wx, wz; half sizes hx along heading h, hz across). */
 export function rectColliders(out, wx, wz, h, hx, hz, y0, y1, cell = 3.2) {
-  const c = Math.cos(h), s = Math.sin(h)
+  const c = Math.cos(h), s = Math.sin(h);
+  (out.rects ||= []).push([wx, wz, h, hx, hz])                // the oriented footprint, for the pure "built" mask (layout.js)
   const ang = Math.abs(((h % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2))
   if (Math.min(ang, Math.PI / 2 - ang) < 0.06) {
     const ex = Math.abs(c) * hx + Math.abs(s) * hz, ez = Math.abs(s) * hx + Math.abs(c) * hz

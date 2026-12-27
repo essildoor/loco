@@ -1,7 +1,8 @@
 // Where the human landscape is: site frames, the road network, clearings. PURE (no three.js, no DOM), so the terrain
 // builder can import it too: `roadDistance(x, z)` for keeping trees and grass off the roads, `CLEARINGS` for the
 // solitary things in the forest. Everything is derived from the track model and the plan, never from remembered numbers.
-import { trackPose, CROSSINGS, PLACES, HALT_END_S } from '../../sim/track.js'
+import { trackPose, CROSSINGS, PLACES, MAIN_LENGTH } from '../../sim/track.js'
+import { FOOT } from './footprints.gen.js'
 import { PLAN } from '../plan.js'
 
 /**
@@ -152,6 +153,70 @@ export function roadDistance(x, z) {
     const s = l[i], dx = s[2] - s[0], dz = s[3] - s[1], q = dx * dx + dz * dz
     let t = q > 0 ? ((x - s[0]) * dx + (z - s[1]) * dz) / q : 0; t = t < 0 ? 0 : t > 1 ? 1 : t
     const d = Math.hypot(x - s[0] - dx * t, z - s[1] - dz * t) - s[4]
+    if (d < best) best = d
+  }
+  return best
+}
+
+// ---- what is built: the footprints of buildings and other solid things -----------------------------------------------
+/** The frame of the lake shore at the boathouse: u = out towards the middle of the lake, v = along the shore to the right. */
+const SHORE = BOATHOUSE && (() => {
+  const dx = LAKE.x - BOATHOUSE.x, dz = LAKE.z - BOATHOUSE.z, l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, ox = BOATHOUSE.x, oz = BOATHOUSE.z
+  return { x: ox, z: oz, p: (u, v) => [ox + ux * u - uz * v, oz + uz * u + ux * v], inv: (x, z) => [(x - ox) * ux + (z - oz) * uz, -(x - ox) * uz + (z - oz) * ux] }
+})()
+const NAMED = { hirschbach: VILLAGE, alphuette: VILLAGE, lindenhof: LINDENHOF, sonnhof: SONNHOF, saegewerk: SAWMILL, chapel: CHAPEL, forsthaus: FORSTHAUS, boathouse: SHORE }
+/** The frame a site's footprints are kept in: by name for the planned sites, else 's:<chainage>:<side>' beside the line. */
+export function footFrame(key) {
+  if (NAMED[key]) return NAMED[key]
+  const m = /^s:(-?[\d.]+):(-?1)$/.exec(key)
+  return m ? frameAt(+m[1], +m[2]) : null
+}
+/** The key of the frame for a site (used when the table is generated). */
+export function footKey(siteId, x, z) {
+  if (NAMED[siteId]) return siteId
+  let bs = 0, bd = 1e9
+  for (let s = 0; s < MAIN_LENGTH; s += 10) { const t = trackPose('main', s), d = Math.hypot(t.x - x, t.z - z); if (d < bd) { bd = d; bs = s } }
+  return `s:${bs}:1`
+}
+/**
+ * Every building and solid structure as an oriented rectangle in the world: { site, x, z, ax, az (unit axis of its
+ * hx side), hx, hz (half sizes) }: houses, outbuildings, church (nave, tower, choir), inn, station building, barns,
+ * sheds, stacks, heaps, the fountain, parked vehicles. Thin things (walls, fences, signs) and trees are left out.
+ * The table (footprints.gen.js) is GENERATED from the scenery as built and kept in site frames, so it follows the
+ * track and the plan; createScenery() checks it against what it builds and warns if the two have drifted apart
+ * (then run `node out/scenery/genfoot.mjs`).
+ */
+export const FOOTPRINTS = []
+for (const key of Object.keys(FOOT)) {
+  const F = footFrame(key); if (!F) continue
+  for (const [u, v, au, av, hx, hz] of FOOT[key]) {
+    const p = F.p(u, v), q = F.p(u + au, v + av), ax = q[0] - p[0], az = q[1] - p[1], l = Math.hypot(ax, az) || 1
+    FOOTPRINTS.push({ site: key, x: p[0], z: p[1], ax: ax / l, az: az / l, hx, hz })
+  }
+}
+let _fgrid = null
+function buildFootGrid() {
+  _fgrid = new Map()
+  for (const f of FOOTPRINTS) {
+    const ex = Math.abs(f.ax) * f.hx + Math.abs(f.az) * f.hz + 30, ez = Math.abs(f.az) * f.hx + Math.abs(f.ax) * f.hz + 30
+    const x0 = Math.floor((f.x - ex) / CELL), x1 = Math.floor((f.x + ex) / CELL), z0 = Math.floor((f.z - ez) / CELL), z1 = Math.floor((f.z + ez) / CELL)
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const k = cx * 100003 + cz; let l = _fgrid.get(k); if (!l) _fgrid.set(k, l = []); l.push(f) }
+  }
+}
+/**
+ * Distance (m) from a world point to the nearest road, paved area OR building / structure footprint (negative or 0
+ * inside one; 30 = nothing within reach). Pure and allocation free, for the terrain builder: no grass at or below
+ * ~0.6, no shrubs below ~1.5, no tree trunks below ~4 (crowns over roofs: more).
+ */
+export function builtDistance(x, z) {
+  let best = roadDistance(x, z)
+  if (!_fgrid) buildFootGrid()
+  const l = _fgrid.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL))
+  if (!l) return best
+  for (let i = 0; i < l.length; i++) {
+    const f = l[i], dx = x - f.x, dz = z - f.z
+    const a = Math.abs(dx * f.ax + dz * f.az) - f.hx, c = Math.abs(dz * f.ax - dx * f.az) - f.hz
+    const d = a > 0 && c > 0 ? Math.hypot(a, c) : (a > c ? a : c)
     if (d < best) best = d
   }
   return best

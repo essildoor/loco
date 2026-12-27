@@ -16,7 +16,8 @@ import { makeVane } from './scenery/landmarks.js'
 import { buildLineside, powerLine } from './scenery/lineside.js'
 import { plantTrees } from './scenery/trees.js'
 
-export { roadDistance, ROADS, CLEARINGS } from './scenery/layout.js'
+import { builtDistance, footKey, footFrame } from './scenery/layout.js'
+export { roadDistance, builtDistance, FOOTPRINTS, ROADS, CLEARINGS } from './scenery/layout.js'
 
 const NEAR = 1300, FAR = 7000        // full detail inside NEAR (+ the site's reach), stand-in out to FAR, then nothing
 
@@ -39,12 +40,14 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
     ['forsthaus', "forester's lodge", (S) => buildForsthaus(S)],
   ]
   const stats = { sites: {}, triangles: 0 }
+  const rects = []                    // [site id, site x, site z, x, z, heading, hx, hz] of every solid footprint built
   const vanes = []
   const finish = (S, info) => {
     group.add(S.build(M))
     stats.sites[S.id] = { ...(info || {}), ...(S.info || {}), triangles: S.triangles }; stats.triangles += S.triangles
     for (const c of S.colliders) colliders.push(c)
     for (const f of S.floors) floors.push(f)
+    for (const r of S.colliders.rects ?? []) if (Math.min(r[3], r[4]) >= 0.45) rects.push([S.id, S.x, S.z, ...r])
     for (const kind of Object.keys(S.trees ?? {})) for (const m of plantTrees(kind, S.trees[kind], S.x, S.z)) S.detail.add(m)
     if (S.vane) { const v = makeVane(M.gloss); v.position.set(S.vane[0] - S.x, S.vane[1], S.vane[2] - S.z); S.detail.add(v); vanes.push(v) }
     sites.push(S)
@@ -64,6 +67,10 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
     buildLineside((id, x, z, r) => { const S = new Site(id, x, z, r, gh, 5000 + minis.length * 31); minis.push(S); return S }, gh)
     for (const S of minis) finish(S)
   } catch (e) { console.error('scenery: lineside failed', e) }
+  // the pure mask (layout.js: FOOTPRINTS, builtDistance) is a generated table: check it against what was built
+  stats.footprints = rects.length
+  stats.maskMisses = rects.filter(r => builtDistance(r[3], r[4]) > 0.5).map(r => r[0])
+  if (stats.maskMisses.length) console.warn(`scenery: ${stats.maskMisses.length} of ${rects.length} footprints are not in the built mask (${[...new Set(stats.maskMisses)].join(', ')}): run node out/scenery/genfoot.mjs`)
   stats.buildMs = Math.round(performance.now() - t0)
   stats.colliders = colliders.length
   if (scene) scene.add(group)
@@ -73,6 +80,15 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
   let lit = -1
   return {
     group, colliders, floors, stats, materials: M, sites,
+    /** The footprints as built, in their site frames: the content of footprints.gen.js. */
+    footprintTable() {
+      const out = {}, r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000
+      for (const [id, sx, sz, x, z, h, hx, hz] of rects) {
+        const key = footKey(id, sx, sz), F = footFrame(key), p = F.inv(x, z), q = F.inv(x + Math.cos(h), z + Math.sin(h));
+        (out[key] ||= []).push([r2(p[0]), r2(p[1]), r3(q[0] - p[0]), r3(q[1] - p[1]), r2(hx), r2(hz)])
+      }
+      return out
+    },
     update(state, dt, ctx) {
       const camera = ctx?.camera
       M.smoke.uniforms.uTime.value = ctx?.time ?? 0

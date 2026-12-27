@@ -77,6 +77,7 @@ if (q.get('rail') === '1') {   // the railway too (track, platforms, crossings),
 const t1 = performance.now()
 const scenery = await createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => { hud.textContent = `scenery ${l} ${(f * 100) | 0}%` } })
 info.buildMs = Math.round(performance.now() - t1); info.scenery = scenery.stats
+window.__footprints = () => scenery.footprintTable()      // -> out/scenery/genfoot.mjs writes src/world/scenery/footprints.gen.js
 if (q.has('demo')) {
   // a row of single things on flat ground 40 m above the world, for looking at models up close: ?demo=cow,car,tractor...
   const { Site } = await import('/src/world/scenery/site.js')

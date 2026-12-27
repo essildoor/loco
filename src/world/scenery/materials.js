@@ -4,17 +4,18 @@ import * as THREE from 'three'
 import { rgb } from './kit.js'
 
 const TEX = '/tex/'
+const NORMAL_SIZE = 512
 /** asset, tile size in metres, mean linear colour of the diffuse map (so a vertex tint gives a chosen average colour).
- *  All maps are 1k files; nor: 512 = the normal map goes to the graphics card at 512 px (roofs, road surfaces). */
+ *  All maps are 1k files; the normal maps go to the graphics card at 512 px (4 mm a pixel at worst: enough for relief). */
 const PHOTO = {
   plaster: { asset: 'painted_plaster_wall', tile: 2.6, mean: [0.401, 0.366, 0.346], rough: 0.92, nScale: 0.6 },
   wood: { asset: 'weathered_planks', tile: 1.5, mean: [0.080, 0.058, 0.043], rough: 0.86, nScale: 1.0 },
-  roof: { asset: 'roof_09', tile: 1.9, mean: [0.251, 0.184, 0.128], rough: 0.8, nScale: 1.3, nor: 512 },
-  shingle: { asset: 'roof_slates_02', tile: 2.6, mean: [0.285, 0.244, 0.184], rough: 0.9, nScale: 1.2, nor: 512 },
+  roof: { asset: 'roof_09', tile: 1.9, mean: [0.251, 0.184, 0.128], rough: 0.8, nScale: 1.3 },
+  shingle: { asset: 'roof_slates_02', tile: 2.6, mean: [0.285, 0.244, 0.184], rough: 0.9, nScale: 1.2 },
   stone: { asset: 'stone_wall_04', tile: 2.0, mean: [0.169, 0.148, 0.125], rough: 0.93, nScale: 1.2 },
-  cobble: { asset: 'cobblestone_floor_08', tile: 1.5, mean: [0.297, 0.271, 0.226], rough: 0.85, nScale: 1.2, nor: 512 },
-  asphalt: { asset: 'asphalt_02', tile: 5.0, mean: [0.104, 0.102, 0.090], rough: 0.9, nScale: 0.8, ground: true, nor: 512 },
-  gravel: { file: 'rocky_trail', tile: 3.0, mean: [0.291, 0.220, 0.146], rough: 0.95, nScale: 1.0, ground: true, nor: 512 },
+  cobble: { asset: 'cobblestone_floor_08', tile: 1.5, mean: [0.297, 0.271, 0.226], rough: 0.85, nScale: 1.2 },
+  asphalt: { asset: 'asphalt_02', tile: 5.0, mean: [0.104, 0.102, 0.090], rough: 0.9, nScale: 0.8, ground: true },
+  gravel: { file: 'rocky_trail', tile: 3.0, mean: [0.291, 0.220, 0.146], rough: 0.95, nScale: 1.0, ground: true },
 }
 
 /** Vertex tint that makes the material `name` come out with the average colour `hex` (times k). */
@@ -269,7 +270,7 @@ export async function createMaterials(renderer) {
   await Promise.all(Object.entries(PHOTO).map(async ([name, d]) => {
     const [map, normalMap] = await Promise.all([
       load(loader, d.file ? `${d.file}/diff_1k.jpg` : `${d.asset}/${d.asset}_diff_1k.jpg`, true, aniso),
-      load(loader, d.file ? `${d.file}/nor_gl_1k.jpg` : `${d.asset}/${d.asset}_nor_gl_1k.jpg`, false, aniso, d.nor ?? 0),
+      load(loader, d.file ? `${d.file}/nor_gl_1k.jpg` : `${d.asset}/${d.asset}_nor_gl_1k.jpg`, false, aniso, NORMAL_SIZE),
     ])
     for (const t of [map, normalMap]) if (t) t.repeat.set(1 / d.tile, 1 / d.tile)
     const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: d.rough, metalness: 0, vertexColors: true })

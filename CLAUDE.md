@@ -168,7 +168,7 @@ conditioning), `mech` (bogie frames, suspension, traction links, couplers, buffe
 roof and interior linings carry `userData.shell = true` (they fade in a system view).
 
 ## The passenger train, stations and the map (owner, 2026-12-27; contract v2)
-- **Stations:** `STATIONS` in track.js (Tannwald by the depot, Hirschbach, Hirschsee, Sonnhof): platform s0 ... s1, side,
+- **Stations:** `STATIONS` in track.js (Tannwald by the depot, Hirschbach, Hirschsee, Rabenhalde): platform s0 ... s1, side,
   stop boards 5 m inside each end. `stationAt`, `loopDistance`.
 - **The rake:** five Austrian (OeBB) long-distance coaches, `RAKE` in track.js (26.4 m each, bogie centres 19.0 m, 52 t).
   Module `src/train/coaches.js` (owner: **coaches**): `createCoaches()` -> `{ group, coaches: [{ group, bogies: [a, b] }],

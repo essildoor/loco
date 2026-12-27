@@ -121,7 +121,7 @@ export const STATIONS = [
   { id: 'tannwald', name: 'Tannwald', s0: 150, s1: 330, side: -1 },                        // beside the depot, just out of the turning tunnel
   { id: 'hirschbach', name: 'Hirschbach', s0: HALT_END_S - 250, s1: HALT_END_S - 20, side: -1 },   // the village
   { id: 'hirschsee', name: 'Hirschsee', s0: 8080, s1: 8260, side: 1 },                     // the lake shore
-  { id: 'sonnhof', name: 'Sonnhof', s0: 10620, s1: 10800, side: -1 },                      // the hill farms, before the Rabenstein tunnel
+  { id: 'rabenhalde', name: 'Rabenhalde', s0: 10620, s1: 10800, side: -1 },                // in the fields before the Rabenstein tunnel
 ]
 /** The station whose platform a main position is alongside, or null. */
 export const stationAt = (edge, s) => { if (edge !== 'main') return null; const q = wrap(s); return STATIONS.find(t => q >= t.s0 && q <= t.s1) ?? null }

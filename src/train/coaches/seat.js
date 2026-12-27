@@ -89,11 +89,12 @@ export function seatGeo(cls, lod = false) {
   const k = w / 0.445
   panel([0.43, 0.455, 0.62, 0.80, 0.96, 1.085, 1.11], y => k * (0.178 - 0.07 * ss(0.5, 1.1, y)), 0.013, L.shell, 0.5)
   panel([0.455, 0.47, 0.60, 0.635], () => k * 0.15, 0.021, 0x1b1c1e, 0.95)
-  { const b = backAt(1.0, W), c = put(0, 1.0, backZ(b, 0) - 0.016, sc); g.cyl(0.022, 0.008, 'z', c[0], c[1], c[2], 0x44484c, 0.4, 0, 14) }
+  { const b = backAt(1.0, W), c = put(0, 1.0, backZ(b, 0) - 0.016, sc); g.cyl(0.022, 0.008, 'z', c[0], c[1], c[2], 0x44484c, 0.4, 0, 8) }
   // armrests, their posts, the pedestal with its beam and the foot bar
   const aw = cls === 1 ? 0.062 : 0.042
   for (const s of [1, -1]) {
-    g.box(aw, 0.05, 0.36, s * (w / 2 - aw / 2 + 0.004), 0.645, 0.215, L.arm, 0.55, 0, { r: 0.016 })
+    const ax = s * (w / 2 - aw / 2 + 0.004)
+    bx(g, aw, 0.05, 0.33, ax, 0.645, 0.20, L.arm, 0.55); g.cyl(0.025, aw, 'x', ax, 0.645, 0.365, L.arm, 0.55, 0, 8)
     bx(g, aw * 0.6, 0.22, 0.07, s * (w / 2 - aw / 2 + 0.004), 0.52, 0.06, cls === 1 ? L.shell : L.arm, 0.6)
   }
   bx(g, w - 0.04, 0.05, 0.36, 0, 0.275, 0.22, 0x3a3d40, 0.5)
@@ -105,9 +106,9 @@ export function seatGeo(cls, lod = false) {
 /** the fold-down table on a seat back: hinge along X through the origin, stowed = standing up along +Y */
 export function trayGeo(cls) {
   const L = SEATLOOK[cls], g = new Geo(), w = cls === 1 ? 0.40 : 0.345
-  g.box(w, 0.265, 0.016, 0, 0.14, -0.008, L.tray, 0.5, 0, { r: 0.006 })
+  bx(g, w, 0.265, 0.016, 0, 0.14, -0.008, L.tray, 0.5)
   bx(g, w - 0.05, 0.19, 0.003, 0, 0.14, 0.0015, 0x8d9296, 0.6)
-  g.cyl(0.035, 0.004, 'z', w / 2 - 0.07, 0.20, 0.002, 0x70757a, 0.5, 0, 14)
+  g.cyl(0.035, 0.004, 'z', w / 2 - 0.07, 0.20, 0.002, 0x70757a, 0.5, 0, 10)
   bx(g, 0.05, 0.016, 0.012, 0, 0.262, -0.02, 0x4b4f53, 0.5)
   return g
 }

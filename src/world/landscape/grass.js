@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { groundInfo, lineDistance, rockiness, pondE, POND, FORMATION_HALF } from './height.js'
 import { hash2 } from './noise.js'
 
-const CELL = 48, LAT = 6, NL = CELL / LAT + 1, STEP = 0.8, REACH = 2, FAR = 70
+const CELL = 48, LAT = 6, NL = CELL / LAT + 1, STEP = 0.8, FAR = 70
 
 function tuftTexture() {
   const W = 512, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H
@@ -92,12 +92,13 @@ export function createGrass() {
       const lerp = (arr) => arr[k] * (1 - u) * (1 - v) + arr[k + 1] * u * (1 - v) + arr[k + NL] * (1 - u) * v + arr[k + NL + 1] * u * v
       const forest = lerp(lf), D = lerp(lD)
       // thin on the formation's edge, thick on verge and meadow, thinning again under the trees
-      const p = (D < 5.2 ? 0 : D < FORMATION_HALF ? 0.5 * (D - 5.2) / (FORMATION_HALF - 5.2) : 1) * (1 - Math.min(1, forest * 1.2))
+      // (out in the open meadows fewer and bigger tufts do: nobody walks there, and the eye is on the view)
+      const p = (D < 5.2 ? 0 : D < FORMATION_HALF ? 0.5 * (D - 5.2) / (FORMATION_HALF - 5.2) : D < 22 ? 1 : D < 40 ? 1 - 0.55 * (D - 22) / 18 : 0.45) * (1 - Math.min(1, forest * 1.2))
       const r = hash2(gi, gj, 33)
       if (r >= p * 0.92) continue
       const h = lerp(lh)
       if (h < POND.level + 0.15 && pondE(x0 + fx, z0 + fz) < 1.6) continue
-      const size = 0.25 + 0.75 * hash2(gi, gj, 34) * (D < FORMATION_HALF ? 0.6 : 1)
+      const size = Math.min(0.999, (0.25 + 0.75 * hash2(gi, gj, 34) * (D < FORMATION_HALF ? 0.6 : 1)) * (D > 40 ? 1.25 : 1))
       out.push(x0 + fx, h - 0.03, z0 + fz, Math.floor(hash2(gi, gj, 35) * 1000) + Math.min(0.999, size))
       const br = 0.72 + 0.4 * hash2(gi, gj, 36), wm = hash2(gi, gj, 37)
       tint.push(br * (1.0 + 0.12 * wm), br, br * (0.9 - 0.2 * wm))
@@ -113,7 +114,7 @@ export function createGrass() {
     mesh.visible = false; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'grass-cell'
     group.add(mesh); cells.set(key(ci, cj), mesh); total += out.length / 4
   }
-  const shown = new Array((2 * REACH + 1) ** 2).fill(null)
+  const shown = new Array(16).fill(null)
   let lastI = 1e9, lastJ = 1e9
   return {
     group,
@@ -129,12 +130,12 @@ export function createGrass() {
     },
     update(camPos, time) {
       uTime.value = time
-      const ci = Math.floor(camPos.x / CELL), cj = Math.floor(camPos.z / CELL)
+      const ci = Math.round(camPos.x / CELL), cj = Math.round(camPos.z / CELL)       // the 4 x 4 cells about the nearest cell corner: 72 m or more every way
       if (ci === lastI && cj === lastJ) return
       lastI = ci; lastJ = cj
       for (let k = 0; k < shown.length; k++) if (shown[k]) { shown[k].visible = false; shown[k] = null }
       let k = 0
-      for (let j = -REACH; j <= REACH; j++) for (let i = -REACH; i <= REACH; i++) {
+      for (let j = -2; j <= 1; j++) for (let i = -2; i <= 1; i++) {
         const m = cells.get(key(ci + i, cj + j))
         if (m) { m.visible = true; shown[k++] = m }
       }

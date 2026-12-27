@@ -6,12 +6,12 @@
 //       + the set pieces of the scenery plan (src/world/plan.js): the turning-tunnel massif in the west, the Rabenstein
 //       spur, the rock passage ledge, the Hirschsee basin and its meadow, the mill pond, the level pads of the building
 //       sites and the chapel knoll, and last the valley of the river Wildbach carved through everything.
-//   Earthworks: within the formation half width of an open track (9.25 m; 5.5 / 6.0 m in the rock passage; 19.75 m on
+//   Earthworks: within the formation half width of an open track (9.25 m; 6.9 / 6.0 m in the rock passage; 19.75 m on
 //       the platform side of a station), on the depot yard, the ground is y = -0.60 exactly. Outside it may rise by at
 //       most 0.65 m per metre (cut slope; up to 6 m per metre at the rock wall, after a fillet of scree) and fall by 0.55 m per metre (embankment;
 //       0.9 on the ledge, 1.5 at bridge abutments). Tunnels and bridges are not "open track": behind a portal wall and
 //       inside a bridge span the ground is let go of within 2 m.
-import { trackPose, MAIN_LENGTH, SPUR_LENGTH, TUNNELS, BRIDGES, STATIONS } from '../../sim/track.js'
+import { trackPose, MAIN_LENGTH, SPUR_LENGTH, TUNNELS, BRIDGES, STATIONS, GALLERIES } from '../../sim/track.js'
 import { PLAN } from '../plan.js'
 import { noise2, fbm2, ridged2, sstep } from './noise.js'
 
@@ -36,6 +36,8 @@ export const SUN_CLEARING = [-520, -90, 60, 128]
 /** The valley floor between the two portals of the turning tunnel: hills stay low here. */
 const DEPOT_VALLEY = [-650, 250, -40, 640]
 const RP = PLAN.rockPassage
+/** Rock passage: the wall side is flat to this far from the track centre (the terrain mesh, 1 m quads there, then stays clear of l = 5.4). */
+export const RP_WALL = 6.9
 /** River channel half width (m): the bed is 25 m wide. */
 export const RIVER_HALF = 12.5
 
@@ -105,8 +107,8 @@ function build() {
   for (const b of BRIDGES) { end(b.s0, 1, false); end(b.s1, -1, false) }
   ENDS = new Float64Array(ends)
   const br = []
-  for (const b of BRIDGES) for (let s = b.s0; s < b.s1 - 1; s += 20) {
-    const a = trackPose('main', s), c = trackPose('main', Math.min(b.s1, s + 20)), len = Math.hypot(c.x - a.x, c.z - a.z)
+  for (const b of BRIDGES) for (let s = b.s0 - 6; s < b.s1 + 5; s += 20) {
+    const a = trackPose('main', s), c = trackPose('main', Math.min(b.s1 + 6, s + 20)), len = Math.hypot(c.x - a.x, c.z - a.z)
     br.push(a.x, a.z, (c.x - a.x) / len, (c.z - a.z) / len, len)
   }
   BR = new Float64Array(br)
@@ -205,14 +207,14 @@ export function bridgeDistance(x, z) {
 }
 
 // what the last railDistance() call found about the earthworks allowed here
-let rHalf = FORMATION_HALF, rUp = 0.65, rDn = 0.55
+let rHalf = FORMATION_HALF, rUp = 0.65, rDn = 0.55, rToe = 1
 /**
  * Effective distance (m) to railway land: <= the formation half width means formation. Exact up to 60 m, >= 60 beyond.
  * Leaves the nearest-track data in the scratch record (see lastTrackHit()).
  */
 export function railDistance(x, z) {
   let d = nearTrack(x, z)
-  rHalf = FORMATION_HALF; rUp = 0.65; rDn = 0.55
+  rHalf = FORMATION_HALF; rUp = 0.65; rDn = 0.55; rToe = 1
   if (d < 1e8) {
     if (Q.edge === 0) {
       const s = Q.s
@@ -224,7 +226,11 @@ export function railDistance(x, z) {
       // the rock passage: a ledge, the wall close on one side, the drop close on the other
       if (s > RP.s0 - 50 && s < RP.s1 + 50) {
         const w = sstep(RP.s0 - 50, RP.s0, s) * (1 - sstep(RP.s1, RP.s1 + 50, s))
-        if (Q.side === RP.wallSide) { rHalf += (5.5 - rHalf) * w; rUp += (6 - rUp) * w } else { rHalf += (6 - rHalf) * w; rDn += (0.9 - rDn) * w }
+        if (Q.side === RP.wallSide) {
+          rHalf += (RP_WALL - rHalf) * w; rUp += (7 - rUp) * w
+          // behind a rockfall gallery the wall stands straight up from its foot, so the rock meets the roof
+          for (let i = 0; i < GALLERIES.length; i++) { const g = GALLERIES[i]; rToe = Math.min(rToe, 1 - sstep(g.s0 - 25, g.s0 - 5, s) * (1 - sstep(g.s1 + 5, g.s1 + 25, s))) }
+        } else { rHalf += (6 - rHalf) * w; rDn += (0.9 - rDn) * w }
       }
     }
     // behind a portal wall the line is underground, inside a bridge span it is in the air: let go of the ground
@@ -233,7 +239,7 @@ export function railDistance(x, z) {
       if (ax > 90 || ax < -90 || az > 90 || az < -90) continue
       const along = ax * ENDS[o + 2] + az * ENDS[o + 3]
       if (ENDS[o + 4] === 1) { if (along > 1) d += 60 * (along - 1) }
-      else { if (along > 0.3) d += 40 * (along - 0.3); rDn += (1.5 - rDn) * (1 - sstep(25, 70, Math.sqrt(ax * ax + az * az))) }
+      else { if (along > 0) d += 100 * along; rDn += (1.5 - rDn) * (1 - sstep(25, 70, Math.sqrt(ax * ax + az * az))) }
     }
   }
   for (let i = 0; i < FLATS.length; i++) {
@@ -287,10 +293,10 @@ function buildFeatures() {
   x0 = 1e9; x1 = -1e9; z0 = 1e9; z1 = -1e9
   for (let o = 0; o < RV.length; o += 6) { x0 = Math.min(x0, RV[o]); x1 = Math.max(x1, RV[o]); z0 = Math.min(z0, RV[o + 1]); z1 = Math.max(z1, RV[o + 1]) }
   RVBOX = [x0 - 1500, x1 + 1500, z0 - 1500, z1 + 1500]
-  // at each bridge the top of the valley wall (2 m below the formation, a 7 m rock shelf) passes through the nearer abutment
+  // at each bridge the top of the valley wall (3.8 m below the formation: y = -4.4, a 7 m rock shelf) passes through the nearer abutment
   for (const [bi, ni] of [[0, 4], [1, 7]]) {
     const b = BRIDGES[bi]
-    RV[ni * 6 + 4] = FORMATION_Y - 2 - RV[ni * 6 + 2]
+    RV[ni * 6 + 4] = FORMATION_Y - 3.8 - RV[ni * 6 + 2]
     for (let it = 0; it < 5; it++) {
       let m = 1e9
       for (const s of [b.s0, b.s1]) { const p = trackPose('main', s), r = riverQuery(p.x, p.z); m = Math.min(m, r - RQ.rim) }
@@ -399,6 +405,9 @@ export const pondE = (x, z) => { const a = (x - POND.x) / POND.rx, b = (z - POND
 /** Radial coordinate of the Hirschsee: the shore is where this equals LAKE.radius. */
 export const lakeR = (x, z) => { const dx = x - LAKE.x, dz = z - LAKE.z; return Math.sqrt(dx * dx + dz * dz) - 18 * noise2(x / 150 + 2.6, z / 150 - 7.3) }
 
+// 1 on the sides of the lake the line runs round (north, east, south: open meadow), 0 on the far, western shore (forest)
+const lakeEast = (x, z) => sstep(LAKE.x - 330, LAKE.x - 180, x + 0.45 * Math.max(0, z - LAKE.z))
+
 // ---- natural relief -----------------------------------------------------------------------------------------------------
 function natural(x, z, raw) {
   const dF = lineDistance(x, z)
@@ -467,7 +476,7 @@ function natural(x, z, raw) {
       let t, wL
       if (l > 0) {
         const W = 24 + 6 * noise2(s / 70 + 2.3, 0.7)
-        t = W * sstep(3.5, 11.5, l) + 0.5 * Math.max(0, Math.min(l, 130) - 11.5) + 0.12 * Math.max(0, l - 130)
+        t = W * sstep(5.5, 11.5, l) + 0.5 * Math.max(0, Math.min(l, 130) - 11.5) + 0.12 * Math.max(0, l - 130)
           + (2.2 * noise2(x / 23, z / 23) + 0.9 * noise2(x / 7, z / 7)) * sstep(7, 26, l)
         wL = 1 - sstep(130, 300, l)
       } else {
@@ -490,7 +499,7 @@ function natural(x, z, raw) {
   if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
     const rl = lakeR(x, z)
     if (rl < 720) {
-      const o = rl - LAKE.radius, west = 1 - sstep(LAKE.x - 330, LAKE.x - 180, x)
+      const o = rl - LAKE.radius, west = 1 - lakeEast(x, z)
       lakeO = o
       const p = o < 0 ? LAKE.level - 0.02 - 5 * (1 - sstep(-90, 0, o))
         : LAKE.level + 0.22 * sstep(0, 5, o) + Math.min(o, 185) * 0.0145 + Math.max(0, o - 185) * 0.005 + (0.45 * noise2(x / 48, z / 48) + 0.15 * noise2(x / 13, z / 13)) * sstep(6, 50, o)
@@ -523,12 +532,14 @@ function natural(x, z, raw) {
       const ax = x - VB[0].x, az = z - VB[0].z, bx = x - VB[1].x, bz = z - VB[1].z
       rim += 3 * noise2(x / 55 + 9.9, z / 55 + 0.4) * sstep(110, 260, Math.sqrt(Math.min(ax * ax + az * az, bx * bx + bz * bz)))
     }
-    const steep = 1.3 - 0.3 * sstep(4.3, 6, RQ.t)                       // 52 degrees in the gorge, 45 at the viaduct
-    const rf = Math.max(RIVER_HALF + 6, rim - (RQ.rimH - 3.3) / steep)
+    // the walls stand at 52 degrees; the floor rises 3.3 m from the stream to their foot, but under the viaduct it is
+    // all but level (0.9 m), so the piers' plinths at -22.6 stand clear of it
+    const steep = 1.3, rise = 3.3 - 2.4 * (1 - sstep(0.06, 0.5, Math.abs(RQ.t - 7))), fk = rise / 3.3
+    const rf = Math.max(RIVER_HALF + 6, rim - (RQ.rimH - rise) / steep)
     let p
     if (r <= RIVER_HALF) p = zb - 1.3 * (1 - (r / RIVER_HALF) * (r / RIVER_HALF)) + 0.22 * noise2(x / 5, z / 5) * (1 - r / RIVER_HALF)
-    else if (r <= rf) p = zb + 3.3 * Math.pow((r - RIVER_HALF) / (rf - RIVER_HALF), 1.5) + 0.35 * noise2(x / 9, z / 9) * sstep(RIVER_HALF, RIVER_HALF + 5, r)
-    else if (r <= rim) p = zb + 3.3 + (RQ.rimH - 3.3) * (r - rf) / (rim - rf)
+    else if (r <= rf) p = zb + rise * Math.pow((r - RIVER_HALF) / (rf - RIVER_HALF), 1.5) + fk * ((0.35 * noise2(x / 9, z / 9) + 0.2) * sstep(RIVER_HALF, RIVER_HALF + 3, r) + 0.8 * noise2(x / 27 + 3.3, z / 41) * sstep(RIVER_HALF + 3, RIVER_HALF + 16, r))   // a bank, gravel bars
+    else if (r <= rim) p = zb + rise + (RQ.rimH - rise) * (r - rf) / (rim - rf)
     else p = zb + RQ.rimH + RQ.wall * Math.max(0, r - rim - 7)
     if (r <= rf || p < h) h += (p - h) * (1 - sstep(1300, 2100, dF))      // (in the far mountains its valley is lost in the relief)
   }
@@ -541,7 +552,7 @@ export function groundHeight(x, z) {
   const m = D - rHalf
   if (m <= 0) return FORMATION_Y
   // (a steep wall starts with a fillet of scree at its foot, not with a kink)
-  const g = m - 1, up = rUp > 0.66 && g > 0 ? 0.65 * m + (rUp - 0.65) * g * g / (g + 1.8) : rUp > 0.66 ? 0.65 * m : rUp * m, dn = rDn * m
+  const g = m - rToe, up = rUp > 0.66 && g > 0 ? 0.65 * m + (rUp - 0.65) * g * g / (g + 1.8 * rToe + 1e-9) : rUp > 0.66 ? 0.65 * m : rUp * m, dn = rDn * m
   const n = natural(x, z, false)
   if (D >= 60) return n
   const t = n - FORMATION_Y
@@ -578,7 +589,7 @@ export function forestDensity(x, z, h, D) {
   if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
     const rl = lakeR(x, z)
     if (rl < LAKE.radius + 14) return 0
-    if (rl < 640) { const m = 0.012 + 0.988 * sstep(525, 640, rl), east = sstep(LAKE.x - 330, LAKE.x - 180, x); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
+    if (rl < 640) { const m = 0.012 + 0.988 * sstep(525, 640, rl), east = lakeEast(x, z); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
   }
   const r = riverQuery(x, z)
   if (r < RQ.rim + 14) f *= r < RQ.rim - 4 ? 0.1 * sstep(RIVER_HALF + 8, RIVER_HALF + 30, r) : sstep(RQ.rim, RQ.rim + 14, r)   // gravel floor: a few alders; bare walls
@@ -614,9 +625,12 @@ export function detailDistance(x, z) {
   }
   return d
 }
+/** For the terrain builder: 1 m quads here (the foot of the rock wall, where fence posts and a gallery stand 1.5 m from the rock)? */
+export function finestGround(x, z) { return x > RPBOX[0] + 330 && x < RPBOX[1] - 330 && z > RPBOX[2] + 330 && z < RPBOX[3] - 330 }
 /** For the terrain builder: does the stretch of line nearest to this point want 2 m quads (stations, depot, rock passage)? */
 export function fineGround(x, z) {
   if (rectDist(FLATS[0], x, z) < 400) return true
+  for (let o = 0; o < ENDS.length; o += 5) if (Math.abs(x - ENDS[o]) < 60 && Math.abs(z - ENDS[o + 1]) < 60) return true      // portals and abutments
   if (x > RPBOX[0] + 280 && x < RPBOX[1] - 280 && z > RPBOX[2] + 280 && z < RPBOX[3] - 280) return true
   for (let i = 0; i < PLAN.stations.length; i++) { const t = PLAN.stations[i]; if (Math.abs(x - t.x) < 190 && Math.abs(z - t.z) < 190) return true }
   return false

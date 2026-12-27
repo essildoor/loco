@@ -8,7 +8,7 @@
 // shadow-map resolution), and only from those that stand near open ground and near the camera.
 import * as THREE from 'three'
 import { createForestModel, bakeImpostor, createImpostor } from 'threejs-tree-gen'
-import { groundHeight, groundInfo, lineDistance, rockiness, lakeR, pondE, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
+import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
 import { noise2, hash2, sstep } from './noise.js'
 import { AMBIENT_SKY, AMBIENT_GROUND } from './sky.js'
 
@@ -157,7 +157,7 @@ export async function createForest({ renderer, onProgress }) {
       const x = X0 + (i + hash2(i, j, 2)) * SPACING, z = Z0 + (j + hash2(i, j, 3)) * SPACING
       const dF = lineDistance(x, z)
       // thinner stands far from the line: there the ground itself is coloured as canopy
-      const keep = dF < 150 ? 1 : dF < 400 ? 0.62 : dF < 800 ? 0.34 : dF < 1400 ? 0.15 : 0
+      const keep = dF < 110 ? 1 : dF < 260 ? 0.62 : dF < 560 ? 0.34 : dF < 1400 ? 0.15 : 0
       if (h1 >= keep) continue
       groundInfo(x, z, info)
       if (h1 >= keep * info.forest) continue
@@ -188,6 +188,7 @@ export async function createForest({ renderer, onProgress }) {
       const def = MODELS[m]
       const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1) * small
       if (info.D - def.r * s < CLEAR) continue
+      if (bridgeDistance(x, z) < 10 + def.r * s) continue                 // no crown within 10 m of a bridge's centre line
       const sl = slopeAt(x, z)
       if (sl > 0.95) continue
       put(x, z, m, s, i, j, edgeDepth(x, z, info) < CAST_EDGE ? 1 : 0, 0.12 + sl * 0.4)
@@ -282,7 +283,7 @@ export async function createForest({ renderer, onProgress }) {
     let b = buckets.get(key); if (!b) buckets.set(key, b = { model: MODEL[t], ids: [] })
     b.ids.push(t)
   }
-  const col = new THREE.Color()
+  const col = new THREE.Color(), sectors = []
   let impostors = 0
   for (const b of buckets.values()) {
     const n = b.ids.length, mats = new Float32Array(n * 16), cast = new Float32Array(n)
@@ -296,7 +297,7 @@ export async function createForest({ renderer, onProgress }) {
     mesh.computeBoundingBox(); mesh.computeBoundingSphere()
     mesh.matrixAutoUpdate = false
     mesh.name = 'impostors-' + md.def.id
-    group.add(mesh); impostors++
+    group.add(mesh); impostors++; sectors.push(mesh)
   }
   onProgress?.(1, 'forest')
 
@@ -308,6 +309,11 @@ export async function createForest({ renderer, onProgress }) {
   function refill(camera) {
     const cx = camPos.x, cy = camPos.y, cz = camPos.z
     lastPos.copy(camPos); lastFwd.copy(fwd); eye.set(cx, 0, cz)
+    // only the sectors within shadow-casting range of the camera go into the shadow pass
+    for (let k = 0; k < sectors.length; k++) {
+      const bb = sectors[k].boundingBox, dx = Math.max(bb.min.x - cx, 0, cx - bb.max.x), dz = Math.max(bb.min.z - cz, 0, cz - bb.max.z)
+      sectors[k].castShadow = dx * dx + dz * dz < (CAST_R + 30) * (CAST_R + 30)
+    }
     // the view cone, a little wider than the frustum's diagonal
     const pe = camera.projectionMatrix.elements, tanH = Math.hypot(1 / pe[0], 1 / pe[5])
     lastTan = tanH

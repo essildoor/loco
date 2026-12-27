@@ -8,9 +8,10 @@
 //   within 6.5 m of the centre line, below y = 9.2) are discarded so the tunnel tube can be seen into.
 // ASSUMPTION: the formation (y = -0.60 exactly) is 9.25 m wide each side of every open track centre line (the brief
 //   allows -0.6 ... -0.3 between 3.5 m and 9 m; flat is simplest for whoever stands masts and cabinets there). In the
-//   rock passage (s 3,040 ... 3,530) it is 5.5 m on the wall side and 6.0 m on the valley side, as the plan asks.
-// ASSUMPTION: bridge abutments are walls at s0 and s1 at least 18.5 m wide reaching down 2 m or more: the formation is
-//   held to 0.3 m inside the span, by 1.8 m in the ground is the valley wall (<= -1.9 m and falling at 45 - 52 degrees).
+//   rock passage (s 3,040 ... 3,530) it is 6.9 m on the wall side (the mesh, 1 m quads there, keeps clear of l = 5.4:
+//   the railway's fence posts and gallery wall stand to 5.2) and 6.0 m on the valley side.
+// ASSUMPTION: bridge abutments are walls at s0 and s1 at least 18.5 m wide reaching down 3.5 m or more: the formation
+//   ends at s0 / s1 exactly; 0.6 m inside the span the ground is the valley wall (<= -3.2 m, a shelf at -4.4, then falling at 52 degrees).
 // ASSUMPTION: stations get 19.75 m of flat ground on the platform side (the rule asks for 14 m), from 12 m before the
 //   platform to 12 m beyond it; trees stand at least 20 m from the track centre there.
 // ASSUMPTION: the old lake stays as the mill pond by the sawmill (level -7.0, 75 m or more from the line), moved a little.
@@ -40,19 +41,24 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
   scene.fog = new THREE.FogExp2(HAZE.getHex(), FOG_DENSITY)
   if (camera && camera.far < 45000) { camera.far = 45000; camera.updateProjectionMatrix() }
 
+  const T = [performance.now()]
   const terrain = await createTerrain({ renderer, noiseTex, onProgress: (f) => progress(0.05 + 0.3 * f, 'terrain') })
   group.add(terrain.group)
 
+  T.push(performance.now())
   const forest = await createForest({ renderer, onProgress: (f, l) => progress(0.35 + 0.6 * f, l) })
   group.add(forest.group)
 
+  T.push(performance.now())
   const water = createWater({ renderer })
   group.add(water.group)
+  T.push(performance.now())
   const grass = createGrass()
   group.add(grass.group)
   const grassStats = await grass.build((f) => progress(0.95 + 0.05 * f, 'grass'))
 
-  const stats = { terrain: terrain.stats, forest: forest.stats, grass: grassStats, water: water.stats }
+  T.push(performance.now())
+  const stats = { terrain: terrain.stats, forest: forest.stats, grass: grassStats, water: water.stats, buildMs: { terrain: Math.round(T[1] - T[0]), forest: Math.round(T[2] - T[1]), water: Math.round(T[3] - T[2]), grass: Math.round(T[4] - T[3]) } }
   const camPos = new THREE.Vector3()
 
   // Warm up behind the loading screen: draw everything once with culling off, so every program is compiled, every

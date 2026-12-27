@@ -3,20 +3,34 @@
 // neighbour's edge, so there are no cracks and no skirts. The leaves are merged into ~512 m batches (one draw each).
 // Nothing here depends on the camera: no LOD switching at run time, no hitches at 160 km/h.
 import * as THREE from 'three'
-import { groundHeight, railDistance, forestDensity, detailDistance, fineGround, rockiness, openCountry, PORTALS, LAKE, POND } from './height.js'
+import { groundHeight, railDistance, forestDensity, detailDistance, fineGround, finestGround, rockiness, openCountry, PORTALS, LAKE, POND } from './height.js'
 
 const N = 16
 const ROOT = { x0: -30720, z0: -32768, size: 65536 }
 // 2 m quads only where the player walks or the ground is seen close (depot, stations, the rock passage); 4 m along the rest of the line
 const walkable = (x0, z0, size) => fineGround(x0 + size / 2, z0 + size / 2)
-const LEVELS = [[38, 64], [150, 128], [400, 256], [1100, 512], [3200, 1024], [8000, 2048], [16000, 4096]]
-const targetSize = (d, fine) => { if (d < 10 && fine) return 32; for (const [lim, s] of LEVELS) if (d < lim) return s; return 8192 }
-const wants = (x0, z0, size) => size > targetSize(Math.max(0, detailDistance(x0 + size / 2, z0 + size / 2) - size * 0.7072), walkable(x0, z0, size))
+const LEVELS = [[38, 64], [150, 128], [400, 256], [1500, 512], [4500, 1024], [9000, 2048], [18000, 4096]]
+const targetSize = (d, fine, finest) => { if (d < 9 && finest) return 16; if (d < 10 && fine) return 32; for (const [lim, s] of LEVELS) if (d < lim) return s; return 8192 }
+// Does a node need splitting? The distance from the node to the nearest thing that wants detail, from a 5 x 5 lattice of
+// probes (so a 4 m band is 40 - 60 m wide, not 130), remembered: leafSizeAt() asks again for every leaf's neighbours.
+const wantCache = new Map()
+function wants(x0, z0, size) {
+  const key = (((x0 - ROOT.x0) / 16) * 4096 + (z0 - ROOT.z0) / 16) * 16 + Math.log2(size / 16)
+  let w = wantCache.get(key)
+  if (w === undefined) {
+    let d = 1e9
+    const q = size / 4
+    for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++) { const e = detailDistance(x0 + i * q, z0 + j * q); if (e < d) d = e }
+    w = size > targetSize(Math.max(0, d - q * 0.7072), walkable(x0, z0, size), size <= 64 && finestGround(x0 + size / 2, z0 + size / 2))
+    wantCache.set(key, w)
+  }
+  return w
+}
 
 function collectLeaves() {
   const leaves = []
   const walk = (x0, z0, size) => {
-    if (size > 32 && wants(x0, z0, size)) { const h = size / 2; walk(x0, z0, h); walk(x0 + h, z0, h); walk(x0, z0 + h, h); walk(x0 + h, z0 + h, h) }
+    if (size > 16 && wants(x0, z0, size)) { const h = size / 2; walk(x0, z0, h); walk(x0 + h, z0, h); walk(x0, z0 + h, h); walk(x0 + h, z0 + h, h) }
     else leaves.push({ x0, z0, size })
   }
   walk(ROOT.x0, ROOT.z0, ROOT.size)
@@ -26,7 +40,7 @@ function collectLeaves() {
 function leafSizeAt(x, z) {
   let x0 = ROOT.x0, z0 = ROOT.z0, size = ROOT.size
   if (x < x0 || z < z0 || x >= x0 + size || z >= z0 + size) return 0
-  while (size > 32 && wants(x0, z0, size)) { size /= 2; if (x >= x0 + size) x0 += size; if (z >= z0 + size) z0 += size }
+  while (size > 16 && wants(x0, z0, size)) { size /= 2; if (x >= x0 + size) x0 += size; if (z >= z0 + size) z0 += size }
   return size
 }
 
@@ -221,7 +235,8 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
     col *= 1.0 - shade * (1.0 - wGravel);
     // far away the forest reads as a canopy: gold and russet broadleaves, dark conifers gaining with height
     float cn = texture2D(tNoise, wp.xz / 97.0).r, cn2 = texture2D(tNoise, wp.xz / 19.0).g;
-    float conif = smoothstep(0.25, 0.8, nz2.g * 0.6 + nz3.r * 0.4 + (wp.y - 150.0) / 900.0);
+    float south = smoothstep(470.0, 640.0, wp.z) * (1.0 - smoothstep(4300.0, 4900.0, wp.x));                 // the dark spruce slopes south of the line
+    float conif = smoothstep(0.25, 0.8, nz2.g * 0.6 + nz3.r * 0.4 + (wp.y - 150.0) / 900.0 + south * 0.45);
     vec3 broad = mix(vec3(0.34, 0.20, 0.035), vec3(0.24, 0.10, 0.03), smoothstep(0.3, 0.75, cn));
     broad = mix(broad, vec3(0.20, 0.19, 0.04), smoothstep(0.55, 0.95, nz1.g) * 0.6);
     vec3 canopy = mix(broad, vec3(0.035, 0.06, 0.03), conif) * (0.62 + 0.55 * cn2) * (0.8 + 0.4 * nz2.b);
@@ -263,9 +278,10 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
   const material = makeMaterial(tex, noiseTex)
   const batches = new Map()
   for (const l of leaves) {
-    const g = l.size <= 512 ? 1024 : l.size <= 4096 ? 8192 : 16384
+    // (small batches near the line: the frustum and the shadow camera cull them well; only they cast shadows)
+    const g = l.size <= 128 ? 512 : l.size <= 512 ? 2048 : l.size <= 4096 ? 8192 : 16384
     const key = g + ':' + Math.floor(l.x0 / g) + ':' + Math.floor(l.z0 / g)
-    let b = batches.get(key); if (!b) batches.set(key, b = { leaves: [], near: g === 1024 })
+    let b = batches.get(key); if (!b) batches.set(key, b = { leaves: [], near: g === 512 })
     b.leaves.push(l)
   }
   const group = new THREE.Group(); group.name = 'terrain'
@@ -300,5 +316,6 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
     tris += n * N * N * 2; done += n
     if (performance.now() - last > 40) { onProgress?.(done / leaves.length, 'terrain'); await new Promise(r => setTimeout(r, 0)); last = performance.now() }
   }
+  wantCache.clear()
   return { group, material, stats: { leaves: leaves.length, batches: batches.size, triangles: tris } }
 }

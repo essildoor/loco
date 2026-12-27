@@ -24,7 +24,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
   document.body.appendChild(arrow)
 
   const g = { on: true, hint: null, target: null, step: null }
-  let acc = 1, t = 0
+  let acc = 1, t = 0, lastCab = 0
 
   const centreOf = o => { _box.setFromObject(o); return _box.getCenter(new THREE.Vector3()) }
   const cabOfZ = z => (z > 0 ? 1 : 2)
@@ -61,7 +61,10 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     const watch = step.watch?.(state, controls) ?? null
     if (!step.control) return { text: watch ?? step.title, key: null }
     // which cab holds the control
-    const wantCab = step.where === 'cab1RearWall' ? 1 : (state.activeCab || player.cabHere() || 1)
+    if (state.activeCab) lastCab = state.activeCab
+    // changing ends: with no desk active, the key to turn is in the cab that was NOT just left
+    const otherCab = name === 'changeEnds' && step.control === 'deskKey' && step.value === 1 && !state.activeCab && lastCab ? 3 - lastCab : 0
+    const wantCab = step.where === 'cab1RearWall' ? 1 : (otherCab || state.activeCab || player.cabHere() || 1)
     let obj = findControl(step, wantCab) ?? findControl(step, 0)
     const inCab = obj?.userData.cab ?? 0
     const outsideTarget = obj && !inCab
@@ -86,6 +89,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     }
     g.target = obj
     const dist = centreOf(obj).distanceTo(camera.position)
+    if (inCab && player.cabHere() !== inCab && player.mode === 'seated') return { text: `Stand up, then walk through the machine room to cab ${inCab}`, key: 'E' }
     if (inCab && player.cabHere() !== inCab) return { text: `Walk through the machine room to cab ${inCab}`, distance: dist }
     if (dist > 3.2) return { text: `Go to: ${label}`, distance: dist }
     const how = obj.userData.control.kind === 'lever' ? 'aim at it, then click or turn the wheel' : obj.userData.control.kind === 'momentary' ? 'aim at it and hold the mouse button' : 'aim at it and click'

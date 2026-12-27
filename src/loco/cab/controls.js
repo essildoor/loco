@@ -50,7 +50,7 @@ export function button(cx, frame, o) {
   const r = o.big ? 0.0165 : 0.012, f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux'
   cx.batch.add(`${tag}/steel`, cached('bz' + r, () => latheZ([[r + 0.0045, 0], [r + 0.0045, 0.002], [r + 0.0035, 0.0036], [r + 0.0008, 0.0036], [r + 0.0008, 0]], 28)), f)
   const [dark, glow] = LENS[o.color ?? 'white']
-  const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.32, envMapIntensity: 0.4 })
+  const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.32, envMapIntensity: 1 })
   const cap = new THREE.Mesh(cached('cap' + r, () => latheZ([[r, 0], [r, 0.0058], [r * 0.93, 0.0072], [r * 0.6, 0.0079], [0.0001, 0.0081]], 24)), mat)
   const g = ctlGroup(cx, tag, f, o.control, [Math.max(0.036, r * 2 + 0.014), Math.max(0.036, r * 2 + 0.014), 0.03])
   g.add(cap)
@@ -206,7 +206,7 @@ export function lampBlock(cx, frame, x, y, cols, lamps) {
   lamps.forEach((l, i) => {
     const lx = x + (i % cols - (cols - 1) / 2) * px, ly = y + ((rows - 1) / 2 - Math.floor(i / cols)) * py + 0.009
     const [dark, glow] = LENS[l.color]
-    const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.3, envMapIntensity: 0.4 })
+    const mat = new THREE.MeshStandardMaterial({ color: dark, emissive: glow, emissiveIntensity: 0, roughness: 0.3, envMapIntensity: 1 })
     const m = new THREE.Mesh(geo, mat); m.applyMatrix4(mul(frame, M(lx, ly, 0.0065))); m.name = 'lamp-' + l.en
     m.userData.system = 'aux'; m.userData.part = `desk${cx.cabNo}`
     cx.groups.aux.add(m)

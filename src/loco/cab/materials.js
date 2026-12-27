@@ -118,7 +118,8 @@ export function cabMaterials() {
     glass: new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.28, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
     hit: new THREE.MeshBasicMaterial({ visible: false }),
   }
-  // the cab is an enclosed room: the sky environment must not light it as if it stood in the open
-  for (const k in cache) { cache[k].name = 'cab-' + k; if ('envMapIntensity' in cache[k]) cache[k].envMapIntensity = k === 'glass' ? 0.12 : 0.3 }
+  // one place to scale how much the sky environment lights the cab (1 = as the scene has it; the body shell does
+  // not occlude image-based light, so the coordinator may want less by day or a fill light instead)
+  for (const k in cache) { cache[k].name = 'cab-' + k; if ('envMapIntensity' in cache[k]) cache[k].envMapIntensity = k === 'glass' ? 0.12 : 1 }
   return cache
 }

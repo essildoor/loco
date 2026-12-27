@@ -32,12 +32,12 @@ let atlas = null, signsMat = null
 export function createCab(cabNo = 1) {
   const shared = cabMaterials()
   atlas ??= new Atlas()
-  signsMat ??= new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 0.3, name: 'cab-signs' })
+  signsMat ??= new THREE.MeshStandardMaterial({ map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 1, name: 'cab-signs' })
   const mats = Object.create(shared)
   mats.signs = signsMat
   // engraved desk labels: backlit when the desk light is on
   mats.labels = new THREE.MeshStandardMaterial({
-    map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 0.3,
+    map: atlas.texture, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, envMapIntensity: 1,
     emissive: 0xffe2b0, emissiveMap: atlas.texture, emissiveIntensity: 0, name: `cab${cabNo}-labels`,
   })
   mats.lightPanel = new THREE.MeshStandardMaterial({ color: 0xe9ebe8, roughness: 0.4, emissive: 0xfff3e0, emissiveIntensity: 0, name: `cab${cabNo}-lightPanel` })

@@ -115,6 +115,7 @@ export function buildRoom(cx) {
   b.add('shell/liningMid', rbox(0.762, 0.05, 0.06, 0.008, 1), M(0, 3.426, 6.895))
   b.add('shell/anod', box(0.66, 0.008, 0.07), M(0, FLOOR + 0.003, 6.89))
   // bulkhead door to the machine room: a control (id door:bulkhead:<cabNo>); the coordinator toggles userData.open,
+  // (only the leaf group carries userData.control, so the toggle always lands on the object that is animated)
   // cab.js swings the leaf (hinge at x = +0.325; open = 1: against the aisle wall of the machine room)
   const door = new THREE.Group()
   door.position.set(0.325, 0, 6.87); door.rotation.y = 96 * D2R
@@ -122,7 +123,7 @@ export function buildRoom(cx) {
   door.userData.control = { id: `door:bulkhead:${cx.cabNo}`, kind: 'toggle', label: 'Machine room door' }
   door.userData.cab = cx.cabNo; door.userData.open = 1; door.userData.shell = true
   {
-    const dpart = (list, mat) => { const m = new THREE.Mesh(merged(list), cx.mats[mat]); m.userData.control = door.userData.control; m.userData.cab = cx.cabNo; m.userData.shell = true; m.receiveShadow = true; door.add(m) }
+    const dpart = (list, mat) => { const m = new THREE.Mesh(merged(list), cx.mats[mat]); m.userData.shell = true; m.receiveShadow = true; door.add(m) }
     const steel = [], dark = [[new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 1.80, 0)], [new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 2.45, 0)], [new THREE.CylinderGeometry(0.009, 0.009, 0.11, 10), M(0, 3.10, 0)]], glass = []
     for (const sz of [-1, 1]) {
       dark.push([box(0.60, 0.22, 0.002), M(0.325, 1.66, sz * 0.019)])

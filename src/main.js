@@ -44,6 +44,9 @@ async function start() {
   const procedures = await part('procedures', () => import('./sim/procedures.js'))
   const sim = simMod ? new simMod.LocoSim() : stubSim()
   const state = sim.state
+  // Owner, 2026-12-27: the Sifa (vigilance device) starts isolated; the switch on the cab rear wall turns it on.
+  // `?sifa=on` starts with it active.
+  if (Q.get('sifa') !== 'on') sim.set('sifaIsolate', 1, 1)
 
   // ---- world ---------------------------------------------------------------------------------------------------
   progress(0.08, 'landscape')

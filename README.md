@@ -33,8 +33,12 @@ other way, the wheel moves levers finely).
 
 Seated at the desk: `W / S` power lever (back past 0 is the electric brake, `Q` puts it at 0), `D / A` driver's brake
 valve (`Shift+D` emergency), `T / G` direct brake, `R / F` direction switch, `P` pantograph, `M` main circuit breaker,
-`U` parking brake, `Space` Sifa pedal (press it again at least every 30 s while moving), `C / B` horns, `X` sand,
+`U` parking brake, `Space` Sifa pedal, `C / B` horns, `X` sand,
 `L` signal lights, `K` cab light, `Y` wiper, `Backspace` emergency stop.
+
+The Sifa (vigilance device) starts **isolated**. To drive with it as a real driver does, switch it on with the Sifa
+isolating switch on the cab rear wall behind the driver's seat (or open the page with `?sifa=on`): then tap `Space` at
+least every 30 s while moving, or the lamp, the warning tone and finally the brakes come on.
 
 The checklist walks through the real order: battery, desk key, displays, pantograph (the auxiliary compressor fills
 first), main circuit breaker, wait for air, brake test, lights, points, direction, parking brake, brakes off, power.

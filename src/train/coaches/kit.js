@@ -182,38 +182,84 @@ export const bx = (g, sx, sy, sz, x, y, z, col, rough = 0.6, metal = 0, o) => g.
 // ---- materials of the kit that the locomotive does not have ----------------------------------------------------------
 /**
  * interior surfaces: vertex colour, per-vertex roughness in pbr.x, pbr.y > 1.5 marks a lamp panel. The sky does not
- * reach in (uAmb scales the image-based light); uLit adds the coach's own lighting as self-illumination.
+ * reach in (uAmb scales the image-based light). The coach's own light is baked into the shader, not real lights:
+ * uLit = light of the ceiling band on the surfaces, uLamp = the lamp panels themselves, uFill = daylight that comes
+ * in through the windows (stronger towards the side walls and on what faces up, weaker near the floor).
+ * -> { solid, signs (with the sign atlas as map, alpha-tested), glass (alpha in pbr.y, for panes with their frames),
+ *      u: the shared uniforms }
  */
-export function makeInterior() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 })
-  const u = m.userData.u = { uLit: { value: 0 }, uAmb: { value: 0.2 } }
-  m.onBeforeCompile = sh => {
-    sh.uniforms.uLit = u.uLit; sh.uniforms.uAmb = u.uAmb
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;\nvarying vec3 vLn;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLn = normal;')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPbr;\nvarying vec3 vLn;\nuniform float uLit;\nuniform float uAmb;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vPbr.x, 0.05, 1.0);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = 0.0;')
-      .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
-        {
-          float lamp = step(1.5, vPbr.y);
-          float facing = 0.42 + 0.58 * clamp(normalize(vLn).y * 0.5 + 0.5, 0.0, 1.0);
-          totalEmissiveRadiance = diffuseColor.rgb * uLit * mix(1.7 * facing, 16.0, lamp) * vec3(1.0, 0.92, 0.80);
-        }`)
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= uAmb;')
+export function makeInterior(signTex) {
+  const u = { uLit: { value: 0 }, uLamp: { value: 0 }, uFill: { value: 0 }, uAmb: { value: 0.2 } }
+  const make = (kind, opt) => {
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, ...opt })
+    m.userData.u = u
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, u)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLn = normal;')
+        .replace('#include <project_vertex>', /* glsl */`#include <project_vertex>
+          { vec4 lp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            lp = instanceMatrix * lp; vLn = mat3(instanceMatrix) * normal;
+          #endif
+            vLxy = lp.xy; }`)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;\nuniform float uLit;\nuniform float uLamp;\nuniform float uFill;\nuniform float uAmb;')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vPbr.x, 0.05, 1.0);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = 0.0;')
+        .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
+          {
+            float lamp = ${kind === 'glass' ? '0.0' : 'step(1.5, vPbr.y)'}, band = step(2.5, vPbr.y);
+            vec3 ln = normalize(vLn);
+            float up = ln.y * 0.5 + 0.5, h = vLxy.y - ${D.FLOOR.toFixed(2)}, ax = abs(vLxy.x);
+            float low = smoothstep(-0.02, 0.5, h);
+            float side = smoothstep(0.15, 1.3, ax);
+            // what the seats, the racks and the corners take away (the cross-section is the same along the coach)
+            float under = mix(0.5, 1.0, max(smoothstep(0.0, 0.55, h), 1.0 - smoothstep(0.26, 0.42, ax)));
+            float rack = mix(0.8, 1.0, max(1.0 - smoothstep(0.85, 1.0, ax), max(smoothstep(1.66, 1.80, h), 1.0 - smoothstep(1.2, 1.6, h))));
+            float top = mix(1.0, 0.78, smoothstep(1.75, 2.2, h) * (1.0 - up));
+            float occ = under * rack * top;
+            vec3 lampLight = uLit * (0.42 + 0.58 * up) * mix(0.72, 1.0, low) * occ * vec3(1.0, 0.93, 0.82);
+            // daylight comes in sideways through the windows: more on what faces the nearer wall or up, and near the walls
+            float toWin = clamp(-ln.x * sign(vLxy.x) * 0.5 + 0.5, 0.0, 1.0);
+            vec3 dayLight = uFill * (0.45 + 0.3 * up + 0.35 * (1.0 - toWin)) * mix(0.7, 1.25, side) * mix(0.6, 1.0, low) * occ * vec3(0.94, 0.97, 1.0);
+            vec3 glow = mix(vec3(1.0, 0.95, 0.86), mix(vec3(0.74, 0.92, 0.90) * 0.26, vec3(1.0, 0.66, 0.22) * 0.5, step(3.5, vPbr.y)), band) * uLamp;
+            totalEmissiveRadiance = mix(diffuseColor.rgb * (lampLight + dayLight), glow, lamp);
+          }`)
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= uAmb;')
+      if (kind === 'glass') sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vPbr.y;')
+    }
+    m.customProgramCacheKey = () => 'coach-interior-' + kind
+    return m
   }
-  m.customProgramCacheKey = () => 'coach-interior'
-  return m
+  return {
+    solid: make('solid'),
+    signs: make('signs', { map: signTex, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    glass: make('glass', { transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    u,
+  }
 }
-/** tinted bonded glazing: like the locomotive's, darker, with the sky reflection held down; one pass */
-export function makeCoachGlass() {
+/**
+ * tinted bonded glazing: dark and reflective from outside, nearly clear from inside (the eye inside is adapted to
+ * the inside). pbr.y of a vertex says which door leaf the pane rides on (0 = fixed, 1..4 = +X/+Z, +X/-Z, -X/+Z,
+ * -X/-Z); uDoor = (plug, slide) of the +X side and of the -X side, in metres. swap: for a body fitted the other way
+ * round (its +X is the coach's -X).
+ */
+export function makeCoachGlass(uDoor) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0x060a09, roughness: 0.03, metalness: 0, ior: 1.52, transparent: true, opacity: 0.74, premultipliedAlpha: true, side: THREE.DoubleSide, depthWrite: false })
   m.forceSinglePass = true
   m.onBeforeCompile = sh => {
+    sh.uniforms.uDoor = uDoor
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nuniform vec4 uDoor;')
+      .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
+        if (pbr.y > 0.5) {
+          float sx = pbr.y < 2.5 ? 1.0 : -1.0, ez = (pbr.y < 1.5 || (pbr.y > 2.5 && pbr.y < 3.5)) ? 1.0 : -1.0;
+          vec2 d = sx > 0.0 ? uDoor.xy : uDoor.zw;
+          transformed.x += sx * d.x; transformed.z -= ez * d.y;
+        }`)
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <premultiplied_alpha_fragment>', '')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 0.55;')
-      .replace('#include <opaque_fragment>', `float lfres = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0);\ndiffuseColor.a = mix(diffuseColor.a, 0.9, lfres);\n#include <opaque_fragment>`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= gl_FrontFacing ? 0.55 : 0.12; reflectedLight.directSpecular *= gl_FrontFacing ? 1.0 : 0.0;')
+      .replace('#include <opaque_fragment>', `float lfres = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0);\ndiffuseColor.a = gl_FrontFacing ? mix(diffuseColor.a, 0.9, lfres) : mix(0.1, 0.45, lfres);\n#include <opaque_fragment>`)
   }
   m.customProgramCacheKey = () => 'coach-glass'
   return m

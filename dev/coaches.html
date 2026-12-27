@@ -8,6 +8,12 @@
 //   doors=left|right|both|0   dp=0..1 (door travel)    light=1 (train line fed)    coupled=east|west|0   tail=west|east (= coupled the other end)
 //   speed=m/s   bogie=rad   curve=R (pose the vehicles on a curve of radius R m, + = to the left)   loco=0
 //   night=1  dusk=1  ao=0  sunaz= sunel=   platform=1 (a platform edge 0.55 m high beside the +X side)   hud
+//   walk=coach,x,z,yawDeg[,pitchDeg]  stand at eye height (1.62 m) inside coach 0..4 (coach frame; yaw 0 looks towards -Z)
+//   seat=coach,n[,yawDeg,pitchDeg]   sit on the n-th seat control of a coach      rects=1  draw walk.rects (green), barriers (red), door thresholds (blue)
+//   top=coach  look straight down into a coach with everything above 2.7 m cut away (use --size 2400x600, with rects=1)
+//   alarm=1 (passenger emergency brake pulled)   kmh=   op=type:coach[:index],...  operate controls after loading (tray, lamp, toiletDoor, toiletLock, lid, tap)
+//   window.__op(type, coach, index) does the same from --eval; window.__events lists what the module reported
+import '/src/render/canvas2d.js'
 import * as THREE from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -76,12 +82,49 @@ function pose(root, bogies, sz, half) {
 }
 rake.coaches.forEach((c, i) => pose(c.group, c.bogies, -(i + 0.5) * 26.4, 9.5))
 if (loco) pose(loco.group, loco.bogies, 9.49, 4.95)
+s.updateMatrixWorld(true)
+
+// a person inside: stand or sit, the camera at the eye
+const player = { coach: -1, x: 0, z: 0, seated: false }
+let walking = false
+function eyeAt(ci, x, y, z, yaw, pitch = 0) {
+  const g = rake.coaches[ci].group, p = new THREE.Vector3(x, y, z).applyMatrix4(g.matrixWorld)
+  const d = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).transformDirection(g.matrixWorld)
+  cam.position.copy(p); cam.lookAt(p.clone().add(d)); cam.fov = num('fov', 70); cam.updateProjectionMatrix(); walking = true
+  Object.assign(player, { coach: ci, x, z })
+}
+if (q.has('walk')) { const [ci, x, z, yaw = 0, pitch = 0] = vec('walk'); eyeAt(ci, x, rake.coaches[ci].walk.floorY + 1.62, z, yaw * Math.PI / 180, pitch * Math.PI / 180) }
+if (q.has('seat')) {
+  const [ci, n, dyaw = 0, pitch = 0] = vec('seat'), list = []; rake.coaches[ci].group.traverse(o => { if (o.userData.seat) list.push(o.userData.seat) })
+  const st = list[n]; eyeAt(ci, st.eye[0], st.eye[1], st.eye[2], st.yaw + dyaw * Math.PI / 180, pitch * Math.PI / 180); player.seated = true
+}
+if (q.has('top')) {
+  const g = rake.coaches[num('top', 0)].group, c = new THREE.Vector3(0, 1.25, 0).applyMatrix4(g.matrixWorld)
+  r.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), 2.7)]
+  rake.group.traverse(o => { if (o.isMesh && (o.material.isShaderMaterial || /lettering|bellows|bodyTrim|bogie/.test(o.name))) o.visible = false })
+  cam.position.set(c.x, 24, c.z); cam.up.set(1, 0, 0); cam.lookAt(c); cam.fov = 2 * Math.atan(13.5 / 22.75 / (innerWidth / innerHeight)) * 180 / Math.PI; cam.updateProjectionMatrix(); walking = true
+  player.coach = num('top', 0)
+}
+window.__op = (type, coach, index) => { let hit = null; rake.group.traverse(o => { const op = o.userData.op; if (!hit && op && op.type === type && op.coach === coach && (index === undefined || op.index === index)) hit = o }); return hit ? rake.operate(hit, 1) : { ok: false, reason: 'no such control' } }
+const events = []; rake.onEvent = (type, data) => { events.push([type, data]); if (events.length > 40) events.shift() }; window.__events = events
+if (q.has('rects')) {
+  const pts = { g: [], r: [], b: [] }, fill = []
+  rake.coaches.forEach(c => {
+    const y = c.walk.floorY + 0.012, W = (x, z) => new THREE.Vector3(x, y, z).applyMatrix4(c.group.matrixWorld)
+    for (const rc of c.walk.rects) { const a = W(rc.min[0], rc.min[1]), b = W(rc.max[0], rc.min[1]), d = W(rc.max[0], rc.max[1]), e = W(rc.min[0], rc.max[1]); pts.g.push(a, b, b, d, d, e, e, a); fill.push(a, b, d, a, d, e) }
+    for (const br of c.walk.barriers) pts.r.push(W(...br.a), W(...br.b))
+    for (const dr of c.walk.doors) pts.b.push(W(dr.side * 1.38, dr.z - dr.width / 2), W(dr.side * 1.38, dr.z + dr.width / 2))
+  })
+  { const m = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(fill), new THREE.MeshBasicMaterial({ color: 0x20ff60, transparent: true, opacity: 0.3, depthTest: false, side: THREE.DoubleSide, toneMapped: false })); m.renderOrder = 19; m.frustumCulled = false; s.add(m) }
+  for (const [k, col] of [['g', 0x20ff60], ['r', 0xff3020], ['b', 0x40a0ff]]) { const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts[k]), new THREE.LineBasicMaterial({ color: col, depthTest: false, toneMapped: false })); l.renderOrder = 20; l.frustumCulled = false; s.add(l) }
+}
 
 const doors = q.get('doors') || '0', dp = num('dp', 1)
 const coupled = q.has('tail') ? (q.get('tail') === 'west' ? 'east' : 'west') : q.has('coupled') ? (q.get('coupled') === '0' ? false : q.get('coupled')) : (loco ? 'east' : false)
 const state = {
   t: 0, auxConverterOn: !!num('light', 0), wheelAngle: 0, panto: [{ h: 0 }, { h: 1 }], lights: { head: 0 }, direction: 0, activeCab: 0,
-  rake: { coupled, speed: num('speed', 0) },
+  rake: { coupled, speed: num('speed', 0) }, speedKmh: num('kmh', Math.abs(num('speed', 0)) * 3.6), passengerAlarm: !!num('alarm', 0),
+  station: { id: 'hirschbach', name: 'Hirschbach', side: 1, distance: num('dist', 2350), atPlatform: !!num('platform', 0) && !num('kmh', 0) },
   doors: { trackLeft: doors === 'left' || doors === 'both' ? dp : 0, trackRight: doors === 'right' || doors === 'both' ? dp : 0 },
 }
 const xr = q.get('xray')
@@ -104,8 +147,10 @@ function loop() {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; state.t += dt
   if (loco) { state.wheelAngle += state.rake.speed / 0.625 * dt; loco.update(state, dt, { wireHeight: 5.5 }) }
   cam.updateMatrixWorld()
-  rake.update(state, dt, { camera: cam, daylight: night ? 0 : dusk ? 0.2 : 1 })
-  ctl.update(); comp.render()
+  rake.update(state, dt, { camera: cam, daylight: night ? 0 : dusk ? 0.2 : 1, player })
+  if (!walking) ctl.update()
+  if (n === 3 && q.has('op')) for (const o of q.get('op').split(',')) { const [t, c, k] = o.split(':'); window.__op(t, +c, k === undefined ? undefined : +k) }
+  comp.render()
   if (++n === 20) {
     // draw calls and triangles of the rake alone: one plain render without shadows, everything else hidden
     const hidden = []; s.traverse(o => { if (o.isMesh && !isRake(o)) { hidden.push([o, o.visible]); o.visible = false } })

@@ -12,6 +12,16 @@ export const TAIL = { x: 1.13, y: 2.25, z: B + 0.042, r: 0.082 }
 /** places on the locomotive's buffer beam, seen from the coach end (the locomotive's beam is symmetric) */
 const LOCO = { hook: D.HB + 0.19, hoseHead: D.HB + 0.308, bp: 0.457, mr: 0.667, headY: 0.80, uic: [0.60, 1.27, D.HB + 0.28] }
 
+/** the gangway opening in every end wall (end frame): half width, bottom = the floor, top */
+export const GANGWAY = { hw: 0.47, y0: D.FLOOR, y1: D.FLOOR + 2.02 }
+/** flat wall in the plane z, facing +Z, outline [[x, y], ...] (closed by itself), with the gangway opening cut out */
+export function wallWithDoorway(g, outline, z, col, rough, metal, open = true) {
+  const sh = new THREE.Shape(outline.map(p => new THREE.Vector2(p[0], p[1])))
+  const G = GANGWAY
+  if (open) sh.holes.push(new THREE.Path([[-G.hw, G.y0], [-G.hw, G.y1], [G.hw, G.y1], [G.hw, G.y0]].map(p => new THREE.Vector2(p[0], p[1]))))
+  const geo = new THREE.ShapeGeometry(sh); geo.deleteAttribute('uv')
+  g.add(geo, col, rough, metal, new THREE.Matrix4().makeTranslation(0, 0, z))
+}
 /** collar: this end carries the dark fairing that covers most of the gap; the plain end carries the cables */
 export function endInner(g, collar) {
   const c = 0x1c1d1f
@@ -24,9 +34,7 @@ export function endInner(g, collar) {
     const st = [[B, 0]]
     for (let k = 0; k < nf; k++) st.push([B + (k + 0.5) * fw, 0.024], [B + (k + 1) * fw, 0])
     for (const sx of [1, -1]) gridSurface(g, st.map(([z, off]) => pts.map(q => [sx * (q.x + q.nx * off), q.y + q.ny * off, z])), [sx, 0, 0], col, 0.9, 0)
-    const ring = [...pts.map(p => [p.x, p.y, zc]), ...pts.slice(0, -1).reverse().map(p => [-p.x, p.y, zc])]
-    for (let k = 0; k < ring.length - 1; k++) g.quadTo([0, 2.4, zc], ring[k], ring[k + 1], ring[k + 1], [0, 0, 1], 0x17181a, 0.8, 0.1)
-    g.quadTo([-pts[0].x, 0.88, zc], [pts[0].x, 0.88, zc], [0, 2.4, zc], [0, 2.4, zc], [0, 0, 1], 0x17181a, 0.8, 0.1)
+    wallWithDoorway(g, [...pts.map(p => [p.x, p.y]), ...pts.slice(0, -1).reverse().map(p => [-p.x, p.y])], zc, 0x17181a, 0.8, 0.1)
     g.quadTo([-pts[0].x, 0.88, B], [pts[0].x, 0.88, B], [pts[0].x, 0.88, zc], [-pts[0].x, 0.88, zc], [0, -1, 0], col, 0.9, 0)
     for (const s of [1, -1]) {
       for (const y of [2.72, 2.10]) bx(g, 0.10, 0.16, 0.05, s * 1.29, y, zc + 0.02, 0x121314, 0.6, 0.3)
@@ -59,6 +67,17 @@ export function bellowsGeo() {
   for (let k = 0; k < 4; k++) { st.push([z + 0.034, 0.042], [z + 0.0675, 0]); z += 0.0675 }
   const grid = st.map(([zz, off]) => out.map(p => { const dy = p[1] - cy, l = Math.hypot(p[0], dy); return [p[0] + p[0] / l * off, p[1] + dy / l * off, zz] }))
   gridSurface(g, grid, [1, 0, 0], K.rubber, 0.82, 0)
+  // the passage inside: folded lining round the opening, and the bridge plate one walks on
+  const G = GANGWAY, w = G.hw + 0.012, yb = G.y0 - 0.03, yt = G.y1 + 0.012
+  const inn = [[-w, yb], [-w, yt], [w, yt], [w, yb]], ist = [[B - 0.065, 0]]
+  for (let k = 0; k < 4; k++) { const za = B - 0.065 + k * 0.08625; ist.push([za + 0.043, 0.02], [za + 0.08625, 0]) }
+  const pin = (p, off) => [p[0] + Math.sign(p[0]) * off, p[1] + (p[1] > 2 ? off : 0)]
+  for (let e = 0; e < 3; e++) {
+    const a = inn[e], b = inn[e + 1]
+    gridSurface(g, ist.map(([zz, off]) => [[...pin(a, off), zz], [...pin(b, off), zz]]), e === 1 ? [0, -1, 0] : [e ? -1 : 1, 0, 0], 0x1d1e20, 0.85, 0)
+  }
+  g.quadTo([-w, G.y0 - 0.004, B - 0.065], [w, G.y0 - 0.004, B - 0.065], [w, G.y0 - 0.004, D.HB + 0.01], [-w, G.y0 - 0.004, D.HB + 0.01], [0, 1, 0], 0x4a4d50, 0.55, 0.6)
+  for (const zz of [B + 0.06, B + 0.17]) bx(g, 2 * w - 0.06, 0.004, 0.012, 0, G.y0, zz, 0x8d9092, 0.4, 0.8)
   return g
 }
 

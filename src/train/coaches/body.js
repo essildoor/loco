@@ -2,7 +2,7 @@
 // roof air-conditioning grilles. Built in the body frame (+Z = the display end).
 import * as THREE from 'three'
 import { Geo, D, K, LOOK, TYPES, winZ, xAt, SIDE_Y, halfProfile, cantAt, skin, rectSkin, polySkin, rrOutline, rrectSkin, rringSkin, gridSurface, bx } from './kit.js'
-import { endInner, endOuter } from './ends.js'
+import { endInner, endOuter, wallWithDoorway } from './ends.js'
 
 const S = (sx, ez) => new THREE.Matrix4().makeScale(sx, 1, ez)
 const livery = y => y < D.LIGHT ? LOOK.grey : y < D.STRIPE.y0 ? LOOK.light : y < D.STRIPE.y1 ? LOOK.stripe : LOOK.crimson
@@ -58,6 +58,14 @@ export function buildShell(type) {
     }
     paint.pop(); glass.pop()
   }
+  // the panes of the four door leaves ride with them (see makeCoachGlass): pbr.y = 1..4
+  let code = 1
+  for (const sx of [1, -1]) for (const ez of [1, -1]) {
+    glass.push(S(sx, ez))
+    const zw = (Dr.z0 + Dr.z1) / 2 + 0.06, w = Dr.win
+    rectSkin(glass, zw - w.w / 2, zw + w.w / 2, w.y0, w.y1, { c: 0xffffff, r: 1, m: code++ }, -0.022)
+    glass.pop()
+  }
   return { paint, glass }
 }
 
@@ -65,34 +73,41 @@ const NUM = {
   1: [[-0.005, 0.04, -0.12, 0.12], [-0.055, 0.04, 0.08, 0.12]],
   2: [[-0.075, 0.075, 0.08, 0.12], [0.037, 0.075, 0.0, 0.12], [-0.075, 0.075, -0.02, 0.02], [-0.075, -0.037, -0.12, 0.0], [-0.075, 0.075, -0.12, -0.08]],
 }
-/** one door leaf in its closed place: side sx, end ez. The class numeral stands in the top of its window. */
+/** one door leaf in its closed place: side sx, end ez. Its window is a real opening (the pane is in the glazing). */
 export function buildDoor(cls, sx, ez) {
-  const g = new Geo(), Dr = D.DOOR, th = 0.045
-  const ys = [0.63, 0.75, 0.865, 0.88, 1.0, 1.15, 1.30, 1.71, 1.855, 2.145, 3.10]
+  const g = new Geo(), Dr = D.DOOR, th = 0.045, w = Dr.win
+  const ys = [0.63, 0.75, 0.865, 0.88, 1.0, 1.15, 1.30, w.y0, 1.71, 1.855, 2.145, w.y1, 3.10]
   const pts = ys.map(y => ({ x: xAt(y), y })), z0 = Dr.z0 + 0.006, z1 = Dr.z1 - 0.006
-  const zw = (Dr.z0 + Dr.z1) / 2 + 0.06, w = Dr.win, yc = (w.y0 + w.y1) / 2, h = w.y1 - w.y0
+  const zw = (Dr.z0 + Dr.z1) / 2 + 0.06, yc = (w.y0 + w.y1) / 2, h = w.y1 - w.y0, za = zw - w.w / 2, zb = zw + w.w / 2
+  const hole = (y, z) => z > za && z < zb && y > w.y0 && y < w.y1
   g.push(S(sx, ez))
-  skin(g, pts, null, [z0, z1], y => y < 0.865 ? LOOK.silver : livery(y))
-  skin(g, pts.map(p => ({ x: p.x - th, y: p.y })), null, [z0, z1], () => ({ c: 0x8f9395, r: 1.8, m: 0 }), true)
+  skin(g, pts, null, [z0, za, zb, z1], (y, z) => hole(y, z) ? null : y < 0.865 ? LOOK.silver : livery(y))
+  skin(g, pts.map(p => ({ x: p.x - th, y: p.y })), null, [z0, za, zb, z1], (y, z) => hole(y, z) ? null : { c: 0xa9adae, r: 1.8, m: 0 }, true)
   for (let k = 0; k < pts.length - 1; k++) {
     const a = pts[k], b = pts[k + 1]
     g.quadTo([a.x, a.y, z0], [b.x, b.y, z0], [b.x - th, b.y, z0], [a.x - th, a.y, z0], [0, 0, -1], K.rubber, 2, 0)
     g.quadTo([a.x, a.y, z1], [b.x, b.y, z1], [b.x - th, b.y, z1], [a.x - th, a.y, z1], [0, 0, 1], K.rubber, 2, 0)
+    if (a.y >= w.y0 - 1e-6 && b.y <= w.y1 + 1e-6) {
+      g.quadTo([a.x, a.y, za], [b.x, b.y, za], [b.x - th, b.y, za], [a.x - th, a.y, za], [0, 0, 1], K.rubber, 2, 0)
+      g.quadTo([a.x, a.y, zb], [b.x, b.y, zb], [b.x - th, b.y, zb], [a.x - th, a.y, zb], [0, 0, -1], K.rubber, 2, 0)
+    }
   }
   const a = pts[0], b = pts[pts.length - 1]
   g.quadTo([a.x, a.y, z0], [a.x, a.y, z1], [a.x - th, a.y, z1], [a.x - th, a.y, z0], [0, -1, 0], K.rubber, 2, 0)
   g.quadTo([b.x, b.y, z0], [b.x, b.y, z1], [b.x - th, b.y, z1], [b.x - th, b.y, z0], [0, 1, 0], K.rubber, 2, 0)
-  // window: gasket, dark glass; lock and the recessed handle
-  rrectSkin(g, zw, yc, w.w + 0.034, h + 0.034, w.r + 0.017, LOOK.gasket, 0.0008)
-  rrectSkin(g, zw, yc, w.w, h, w.r, LOOK.doorGlass, 0.0016)
+  for (const [y, n] of [[w.y0, 1], [w.y1, -1]]) g.quadTo([xAt(y), y, za], [xAt(y), y, zb], [xAt(y) - th, y, zb], [xAt(y) - th, y, za], [0, n, 0], K.rubber, 2, 0)
+  // rounded corners of the pane, gasket; lock and the recessed handle; a grab handle and the push plate inside
+  const A = rrOutline(zw, yc, w.w, h, w.r), n = A.length / 4, corner = [[za, w.y0], [zb, w.y0], [zb, w.y1], [za, w.y1]]
+  for (let c = 0; c < 4; c++) polySkin(g, [corner[c], ...A.slice(c * n, (c + 1) * n)], c < 2 ? LOOK.grey : LOOK.crimson, 0.0004)
+  rringSkin(g, zw, yc, w.w, h, w.r, 0.017, LOOK.gasket, 0.0012)
   const lock = []; for (let k = 0; k < 10; k++) { const t = k / 10 * Math.PI * 2; lock.push([11.71 + Math.cos(t) * 0.016, 1.57 + Math.sin(t) * 0.016]) }
   polySkin(g, lock, { c: K.stainless, r: 0.7, m: 1 }, 0.0012)
   rectSkin(g, 12.47, 12.495, 1.42, 1.55, { c: 0x0a0a0b, r: 2 }, 0.0012)
   g.pop()
-  // class numeral, reading from the outside on either side
+  // class numeral, reading from the outside on either side, standing in the pane
   const zc = ez * zw, v0 = 2.47
   for (const [u0, u1, a0, a1] of NUM[cls]) {
-    const P = (u, v) => [sx * (xAt(v0 + v) + 0.0024), v0 + v, zc - sx * u]
+    const P = (u, v) => [sx * (xAt(v0 + v) - 0.019), v0 + v, zc - sx * u]
     g.quadTo(P(u0, a0), P(u1, a0), P(u1, a1), P(u0, a1), [sx, 0, 0], K.white, 1.9, 0)
   }
   return g
@@ -163,11 +178,10 @@ export function buildTrim(type, ends) {
   // end walls
   for (const ez of [1, -1]) {
     g.push(new THREE.Matrix4().makeRotationY(ez > 0 ? 0 : Math.PI))
-    const ring = [...pts.map(p => [p.x, p.y, D.ZE]), ...pts.slice(0, -1).reverse().map(p => [-p.x, p.y, D.ZE])]
-    for (let k = 0; k < ring.length - 1; k++) g.quadTo([0, 2.4, D.ZE], ring[k], ring[k + 1], ring[k + 1], [0, 0, 1], K.endGrey, 0.7, 0.1)
-    g.quadTo([-xAt(0.88), 0.88, D.ZE], [xAt(0.88), 0.88, D.ZE], [0, 2.4, D.ZE], [0, 2.4, D.ZE], [0, 0, 1], K.endGrey, 0.7, 0.1)
-    g.quadTo([-xAt(0.42), 0.42, D.ZE - 0.004], [xAt(0.42), 0.42, D.ZE - 0.004], [xAt(0.88), 0.88, D.ZE - 0.004], [-xAt(0.88), 0.88, D.ZE - 0.004], [0, 0, 1], K.endGrey, 0.7, 0.1)
+    const ring = [...pts.map(p => [p.x, p.y]), ...pts.slice(0, -1).reverse().map(p => [-p.x, p.y])]
     const kind = ez > 0 ? ends.p : ends.m
+    wallWithDoorway(g, ring, D.ZE, K.endGrey, 0.7, 0.1, kind !== 'outer')
+    g.quadTo([-xAt(0.42), 0.42, D.ZE - 0.004], [xAt(0.42), 0.42, D.ZE - 0.004], [xAt(0.88), 0.88, D.ZE - 0.004], [-xAt(0.88), 0.88, D.ZE - 0.004], [0, 0, 1], K.endGrey, 0.7, 0.1)
     if (kind === 'outer') endOuter(g); else endInner(g, kind === 'collar')
     g.pop()
   }

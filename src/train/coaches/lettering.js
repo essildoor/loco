@@ -150,8 +150,8 @@ export function buildDecals(atlas, spec) {
       put('hv', sx, ez * 12.755, 1.10, 0.10)
       for (const z of [9.08, 7.95]) put('lift', sx, ez * z, 0.915, 0.035)
     }
-    if (spec.type === 'AR') { put('bistro', sx, -6.2, wordY, wordH); put('wheel', sx, -10.97, 1.50, 0.20) }
-    if (spec.picto) put(spec.picto, sx, -10.4, 1.50, 0.20)
+    if (spec.type === 'AR') put('bistro', sx, -6.2, wordY, wordH)
+    if (spec.picto) { put(spec.picto, sx, -10.4, 1.50, 0.20); put('wheel', sx, -10.97, 1.50, 0.20) }
   }
   return g
 }
@@ -178,9 +178,14 @@ export function buildLamps(atlas, spec) {
         const a = k / N * Math.PI * 2, b = (k + 1) / N * Math.PI * 2, P = (r, t) => [x, 1.39 + Math.sin(t) * r, zc - sx * Math.cos(t) * r]
         quad([P(0.029, a), P(0.042, a), P(0.042, b), P(0.029, b)], [0.04, 1.0, 0.16], side(sx))
       }
-      // lit vestibule seen through the door window
-      const zw = ez * ((D.DOOR.z0 + D.DOOR.z1) / 2 + 0.06), hw = 0.17
-      for (const [a, b] of [[1.42, 1.95], [1.95, 2.73]]) quad([[sx * (xAt(a) + 0.003), a, zw + sx * hw], [sx * (xAt(a) + 0.003), a, zw - sx * hw], [sx * (xAt(b) + 0.003), b, zw - sx * hw], [sx * (xAt(b) + 0.003), b, zw + sx * hw]], [1.0, 0.86, 0.62], 5 + side(sx))
+      // inside: the ring of the door button on the pillar, the door-closing warning lamp over the door
+      const xi = sx * (xAt(2.35) - 0.118), zi = ez * 12.715
+      for (let k = 0; k < N; k++) {
+        const a = k / N * Math.PI * 2, b = (k + 1) / N * Math.PI * 2, Q = (r, t) => [xi, 2.35 + Math.sin(t) * r, zi + Math.cos(t) * r]
+        quad([Q(0.02, a), Q(0.032, a), Q(0.032, b), Q(0.02, b)], [0.04, 1.0, 0.16], side(sx))
+      }
+      const xw = sx * 1.262, zw = ez * (D.DOOR.z0 + D.DOOR.z1) / 2
+      quad([[xw, 3.035, zw - 0.09], [xw, 3.035, zw + 0.09], [xw, 3.075, zw + 0.09], [xw, 3.075, zw - 0.09]], [1.0, 0.16, 0.02], 5 + side(sx))
     }
     // destination display
     const it = atlas.items['disp' + spec.index], [u0, u1, v0, v1] = uvOf(it), h = 0.33, w = h * it.w / it.h, zc = (D.DISP.z0 + D.DISP.z1) / 2, yc = (D.DISP.y0 + D.DISP.y1) / 2

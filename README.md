@@ -17,7 +17,7 @@ npm run dev        # then open http://127.0.0.1:5180 in Chrome
 `npm run build && npm run preview` serves the built version on http://127.0.0.1:5181.
 
 Options in the address: `?q=med` or `?q=low` if it does not run smoothly (default `high`), `?nohints` to start without
-the tutorial hints.
+the tutorial hints. The picture is locked to 60 frames a second (`?fps=120` or `?fps=0` for no cap).
 
 ## Play
 

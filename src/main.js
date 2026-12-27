@@ -335,9 +335,15 @@ async function start() {
   const crossingPts = CROSSINGS.map(c => ({ s: c.s, ...trackPose('main', c.s) }))
   const loopGap = (a, b) => { const d = Math.abs(a - b) % MAIN_LENGTH; return Math.min(d, MAIN_LENGTH - d) }
   const paused = Q.has('pause')
+  // Owner, 2026-12-27: locked to 60 frames a second (a 120 Hz screen would otherwise draw twice as often for nothing
+  // and swing between rates under load). `?fps=<n>` sets another cap, `?fps=0` removes it.
+  const frameMs = num('fps', 60) > 0 ? 1000 / num('fps', 60) : 0
+  let due = 0
   function frame() {
     requestAnimationFrame(frame)
-    const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now
+    const now = performance.now()
+    if (frameMs) { if (now < due - 1.5) return; due = (now - due > frameMs ? now : due) + frameMs }   // late by over a frame: start the beat again from now
+    const dt = Math.min((now - last) / 1000, 0.1); last = now
     time += dt
     if (!paused) sim.step(dt)
     poseLoco()

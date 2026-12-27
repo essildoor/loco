@@ -24,7 +24,21 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
   document.body.appendChild(arrow)
 
   const g = { on: true, hint: null, target: null, step: null }
-  let acc = 1, t = 0, lastCab = 0
+  let acc = 1, t = 0, lastCab = 0, refusal = null
+
+  // What the sim would refuse a step for, and the control that puts it right.
+  function prerequisite(step, state, controls) {
+    const id = step.control, v = step.value
+    const deskStep = step.where === 'desk'
+    if (deskStep && controls.emergencyStop && id !== 'emergencyStop') return { text: 'The emergency stop button is pressed: click it to release it first', control: 'emergencyStop', key: 'Backspace' }
+    if ((id === 'mcb' && v === 1) || id === 'reverser') {
+      if (controls.throttle) return { text: 'The power lever is not at 0: put it back to 0 first', control: 'throttle', key: 'Q' }
+    }
+    if (id === 'mcb' && v === 1 && !(state.panto[0].contact || state.panto[1].contact)) return { text: 'The pantograph is not on the wire yet', control: 'panto', value: 1, key: 'P' }
+    if (id === 'parkingBrake' && v === 0 && state.mainRes < 4.8) return { text: `Wait for air: main reservoir ${state.mainRes.toFixed(1)} / 4.8 bar` }
+    if (id === 'throttle' && v === undefined && state.tractionInhibit && !/lever/i.test(state.tractionInhibit)) return { text: `Traction is locked: ${state.tractionInhibit}` }
+    return null
+  }
 
   const centreOf = o => { _box.setFromObject(o); return _box.getCenter(new THREE.Vector3()) }
   const cabOfZ = z => (z > 0 ? 1 : 2)
@@ -69,7 +83,8 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     const inCab = obj?.userData.cab ?? 0
     const outsideTarget = obj && !inCab
     const label = obj?.userData.control.label ?? step.title
-    const key = player.mode === 'seated' ? KEY[step.control] ?? null : null
+    const walkKeys = step.control === 'throttle' || step.control === 'trainBrake'   // W/S and D/A walk while standing
+    const key = player.mode === 'seated' || (player.cabHere() && !walkKeys) ? KEY[step.control] ?? null : null
     if (!obj) return { text: step.title, key }
 
     if (inCab && player.mode === 'walk') {             // get aboard first
@@ -87,11 +102,20 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
       if (d) { g.target = d.obj; if (!doorOpen(d.obj)) return { text: 'Open the cab door and climb down' } }
       return { text: 'Go to the cab door and climb down', key: 'E' }
     }
+    // something else has to be put right first: point at that instead
+    const pre = prerequisite(step, state, controls)
+    if (pre) {
+      const po = pre.control && (findControl({ control: pre.control, value: pre.value }, inCab || wantCab) ?? findControl({ control: pre.control, value: pre.value }, 0))
+      if (po) obj = po
+      g.target = po || null
+      if (!po || centreOf(po).distanceTo(camera.position) <= 3.2) return { text: pre.text, key: player.cabHere() ? pre.key ?? null : null }
+    }
     g.target = obj
     const dist = centreOf(obj).distanceTo(camera.position)
     if (inCab && player.cabHere() !== inCab && player.mode === 'seated') return { text: `Stand up, then walk through the machine room to cab ${inCab}`, key: 'E' }
     if (inCab && player.cabHere() !== inCab) return { text: `Walk through the machine room to cab ${inCab}`, distance: dist }
     if (dist > 3.2) return { text: `Go to: ${label}`, distance: dist }
+    if (refusal && t - refusal.t < 8) return { text: `Not yet: ${refusal.reason}`, key }
     const how = obj.userData.control.kind === 'lever' ? 'aim at it, then click or turn the wheel' : obj.userData.control.kind === 'momentary' ? 'aim at it and hold the mouse button' : 'aim at it and click'
     return { text: `${label}: ${how}`, key }
   }
@@ -118,5 +142,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     } else arrow.style.display = 'none'
   }
   g.setOn = v => { g.on = !!v }
+  /** The sim refused a control: say why on the hint line for a few seconds. */
+  g.refused = reason => { refusal = { reason, t }; acc = 1 }
   return g
 }

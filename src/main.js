@@ -112,7 +112,7 @@ async function start() {
   // ---- player and interaction ----------------------------------------------------------------------------------
   const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || [])], floors: railway.floors || [] }
   const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi })
-  const toast = text => hud.toast?.(text) ?? console.log('[loco]', text)
+  const toast = text => { guide.refused(text); if (hud.toast) hud.toast(text, 'warn'); else console.log('[loco]', text) }
   const interact = createInteract({
     camera, dom: canvas, sim, getCab: () => player.cabHere(),
     handlers: {
@@ -202,7 +202,9 @@ async function start() {
     if (e.code === 'KeyE' && !e.repeat) { if (!player.interactKey() && player.mode === 'seated') player.stand(); return }
     if (e.code === 'F9') { if (player.mode === 'free') player.placeWorld(camera.position.x, camera.position.z, player.yaw); else { player.pos.copy(camera.position); player.yaw = player.worldYaw(); player.mode = 'free' } return }
     if (momentary[e.code] && cabNow()) { if (!e.repeat) sim.press(momentary[e.code], cabNow()); e.preventDefault(); return }
-    if (player.mode !== 'seated') return
+    const seated = player.mode === 'seated'
+    if (!seated && !(player.mode === 'aboard' && cabNow())) return
+    if (!seated && ['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(e.code)) return   // those walk while standing
     switch (e.code) {
       case 'KeyW': stepCtl('throttle', 0.05, -1, 1); break
       case 'KeyS': stepCtl('throttle', -0.05, -1, 1); break

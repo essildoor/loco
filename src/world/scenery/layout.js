@@ -1,0 +1,124 @@
+// Where the human landscape is: site frames, the road network, clearings. PURE (no three.js, no DOM), so the terrain
+// builder can import it too: `roadDistance(x, z)` for keeping trees and grass off the roads, `CLEARINGS` for the
+// solitary things in the forest. Everything is derived from the track model and the plan, never from remembered numbers.
+import { trackPose, CROSSINGS, PLACES, HALT_END_S } from '../../sim/track.js'
+import { PLAN } from '../plan.js'
+
+/**
+ * A frame beside the main line at chainage s: u along the line (increasing s), v AWAY from the line on `side`
+ * (+1 = right of increasing s, -1 = left). p(u, v) -> [x, z];  head(du, dv) -> the world heading of that direction;
+ * face(du, dv) -> the heading a building needs so that its front (+Z of its own frame) looks along (du, dv).
+ */
+export function frameAt(s, side) {
+  const t = trackPose('main', s), c = Math.cos(t.h), n = Math.sin(t.h)
+  const rx = -n * side, rz = c * side
+  const vec = (du, dv) => [du * c + dv * rx, du * n + dv * rz]
+  return {
+    s, side, h: t.h, x: t.x, z: t.z,
+    p: (u, v) => [t.x + u * c + v * rx, t.z + u * n + v * rz],
+    inv: (x, z) => { const dx = x - t.x, dz = z - t.z; return [dx * c + dz * n, dx * rx + dz * rz] },
+    head: (du, dv) => { const w = vec(du, dv); return Math.atan2(w[1], w[0]) },
+    face: (du, dv) => { const w = vec(du, dv); return Math.atan2(-w[0], w[1]) },
+  }
+}
+const site = (id) => PLAN.sites.find(q => q.id === id)
+const crossing = (id) => CROSSINGS.find(q => q.id === id)
+
+const hp = PLACES.haltPlatform
+/** The village frame: origin on the track at the middle of the platform, v towards the village (north). */
+export const VILLAGE = frameAt((hp.s0 + hp.s1) / 2, hp.side)
+export const HALT = { s0: hp.s0, s1: hp.s1, side: hp.side, mid: (hp.s0 + hp.s1) / 2, back: 6.5, top: 0.55 }
+const XH = crossing('hirschbach'), XS = crossing('saegewerk')
+/** u of the village level crossing in the village frame. */
+export const VILLAGE_XING_U = XH ? XH.s - VILLAGE.s : 197
+export const LINDENHOF = (() => { const s = site('lindenhof'); return s && frameAt(s.s, -1) })()
+export const SONNHOF = (() => { const s = site('sonnhof'); return s && frameAt(s.s, -1) })()
+export const SAWMILL = XS ? frameAt(XS.s, 1) : null
+export const CHAPEL = (() => { const s = site('chapel'); return s && frameAt(s.s, -1) })()
+export const FORSTHAUS = (() => { const s = site('forsthaus'); return s && frameAt(s.s, -1) })()
+export const BOATHOUSE = site('boathouse')
+export const LAKE = PLAN.lake
+/** How near a road may come to a track centre away from a crossing, and where the railway's crossing approach ends. */
+export const XING_APPROACH = 8
+
+// ---- roads ------------------------------------------------------------------------------------------------------
+// kind: 'street' (asphalt with a centre line), 'lane' (asphalt, narrow), 'track' (gravel farm or forest track with a
+// grass strip), 'path' (footpath). pts are world [x, z] control points (smoothed into a curve by sampleRoad).
+export const ROADS = []
+const road = (id, kind, width, siteId, pts, extra = {}) => { ROADS.push({ id, kind, width, site: siteId, pts, ...extra }); return pts }
+const via = (F, list) => list.map(([u, v]) => F.p(u, v))
+
+{
+  const F = VILLAGE, xu = VILLAGE_XING_U
+  // the valley road: out of the forest in the west, past the station, round to the level crossing
+  road('valley', 'street', 5.5, 'hirschbach', via(F, [[-436, 66], [-400, 55], [-340, 46], [-260, 40], [-180, 37], [-110, 35], [-40, 34], [30, 34], [100, 34], [xu - 50, 33.5], [xu - 28, 30], [xu - 11, 22], [xu - 2, 14], [xu, XING_APPROACH + 0.01]]), { endAtCrossing: 'end' })
+  // over the crossing and inside the curve to the lake
+  if (BOATHOUSE) {
+    const [bu, bv] = F.inv(BOATHOUSE.x, BOATHOUSE.z)
+    const dx = LAKE.x - BOATHOUSE.x, dz = LAKE.z - BOATHOUSE.z, dl = Math.hypot(dx, dz)
+    const [eu, ev] = F.inv(BOATHOUSE.x - dx / dl * 6, BOATHOUSE.z - dz / dl * 6)    // stop short of the shore
+    road('lake', 'lane', 4.2, 'boathouse', via(F, [[xu, -XING_APPROACH - 0.01], [xu, -16], [xu + 1, -30], [xu + (bu - xu) * 0.3, -30 + (bv + 30) * 0.42], [xu + (bu - xu) * 0.7, bv * 0.8], [eu, ev]]), { endAtCrossing: 'start' })
+  }
+  // lanes of the village
+  road('kirchgasse', 'lane', 4.4, 'hirschbach', via(F, [[0, 36.6], [1, 60], [4, 84], [6, 104], [4, 128], [-3, 158], [-16, 188], [-28, 212]]))
+  road('oberdorfW', 'lane', 3.8, 'hirschbach', via(F, [[-100, 37.6], [-104, 58], [-98, 82], [-78, 97], [-45, 99], [-12, 100], [4, 103]]))
+  road('oberdorfE', 'lane', 3.8, 'hirschbach', via(F, [[8, 104.5], [28, 102], [50, 101], [82, 92], [102, 72], [109, 52], [111, 37.6]]))
+  road('bahnhof', 'lane', 5.0, 'hirschbach', via(F, [[0, 31.4], [0, 16.5]]))
+}
+
+// ---- sampling ---------------------------------------------------------------------------------------------------
+/** A road as points every ~step metres along a Catmull-Rom curve through its control points: [{x, z, tx, tz, d}]. */
+export function sampleRoad(r, step = 2) {
+  const P = r.pts, n = P.length, out = []
+  const at = (i) => P[Math.max(0, Math.min(n - 1, i))]
+  let d = 0, last = null
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2)
+    const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), m = Math.max(1, Math.round(len / step))
+    for (let k = i === 0 ? 0 : 1; k <= m; k++) {
+      const t = k / m, t2 = t * t, t3 = t2 * t
+      const f = (a, b, c, e) => 0.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - e) * t2 + (-a + 3 * b - 3 * c + e) * t3)
+      const x = f(p0[0], p1[0], p2[0], p3[0]), z = f(p0[1], p1[1], p2[1], p3[1])
+      if (last) d += Math.hypot(x - last.x, z - last.z)
+      last = { x, z, tx: 1, tz: 0, d }
+      out.push(last)
+    }
+  }
+  for (let i = 0; i < out.length; i++) {
+    const a = out[Math.max(0, i - 1)], b = out[Math.min(out.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    out[i].tx = (b.x - a.x) / l; out[i].tz = (b.z - a.z) / l
+  }
+  return out
+}
+
+let _grid = null
+const CELL = 24
+function buildGrid() {
+  _grid = new Map()
+  for (const r of ROADS) {
+    const s = sampleRoad(r, 3)
+    for (let i = 0; i + 1 < s.length; i++) {
+      const a = s[i], b = s[i + 1], seg = [a.x, a.z, b.x, b.z, r.width / 2]
+      const x0 = Math.floor((Math.min(a.x, b.x) - 30) / CELL), x1 = Math.floor((Math.max(a.x, b.x) + 30) / CELL)
+      const z0 = Math.floor((Math.min(a.z, b.z) - 30) / CELL), z1 = Math.floor((Math.max(a.z, b.z) + 30) / CELL)
+      for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const k = cx * 100003 + cz; let l = _grid.get(k); if (!l) _grid.set(k, l = []); l.push(seg) }
+    }
+  }
+}
+/** Distance (m) from a world point to the edge of the nearest road (negative on the road); 30 = none within reach. */
+export function roadDistance(x, z) {
+  if (!_grid) buildGrid()
+  const l = _grid.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL))
+  if (!l) return 30
+  let best = 30
+  for (let i = 0; i < l.length; i++) {
+    const s = l[i], dx = s[2] - s[0], dz = s[3] - s[1], q = dx * dx + dz * dz
+    let t = q > 0 ? ((x - s[0]) * dx + (z - s[1]) * dz) / q : 0; t = t < 0 ? 0 : t > 1 ? 1 : t
+    const d = Math.hypot(x - s[0] - dx * t, z - s[1] - dz * t) - s[4]
+    if (d < best) best = d
+  }
+  return best
+}
+
+/** Places off the roads where the forest should stand back: [{ x, z, r }] (filled in by the site builders' plans). */
+export const CLEARINGS = []

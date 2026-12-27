@@ -15,3 +15,13 @@ All CC0 from Poly Haven unless noted.
 | forest_ground_04 (1k: diff, nor_gl): terrain, bare earth of cut slopes | https://polyhaven.com/a/forest_ground_04 | CC0 |
 | rock_face_03 (1k: diff, nor_gl): terrain, rock faces | https://polyhaven.com/a/rock_face_03 | CC0 |
 | gray_rocks (1k: diff, nor_gl): terrain, scree | https://polyhaven.com/a/gray_rocks | CC0 |
+| stone_brick_wall_001 (1k): viaduct, bridge piers and abutments, retaining walls, tunnel portals | https://polyhaven.com/a/stone_brick_wall_001 | CC0 |
+| rough_concrete (1k): tunnel lining (sprayed concrete) | https://polyhaven.com/a/rough_concrete | CC0 |
+| weathered_planks (1k): bridge timbers, walkways, timber shelters | https://polyhaven.com/a/weathered_planks | CC0 |
+| painted_plaster_wall (1k: diff, nor_gl): scenery, plastered house walls | https://polyhaven.com/a/painted_plaster_wall | CC0 |
+| roof_09 (1k: diff, nor_gl): scenery, clay roof tiles | https://polyhaven.com/a/roof_09 | CC0 |
+| roof_slates_02 (1k: diff, nor_gl): scenery, shingle and slate roofs | https://polyhaven.com/a/roof_slates_02 | CC0 |
+| weathered_planks (1k: diff, nor_gl): scenery, timber cladding, barns, fences | https://polyhaven.com/a/weathered_planks | CC0 |
+| cobblestone_floor_08 (1k: diff, nor_gl): scenery, village square, pavements | https://polyhaven.com/a/cobblestone_floor_08 | CC0 |
+| asphalt_02 (1k: diff, nor_gl): scenery, village streets | https://polyhaven.com/a/asphalt_02 | CC0 |
+| stone_wall_04 (1k: diff, nor_gl): scenery, plinths, churchyard wall, fountain | https://polyhaven.com/a/stone_wall_04 | CC0 |

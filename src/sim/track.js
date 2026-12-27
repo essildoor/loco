@@ -112,6 +112,25 @@ export const BRIDGES = [
 export const GALLERIES = [{ id: 'felsenenge', name: 'Felsenenge gallery', s0: 3200, s1: 3320, openSide: -1 }]
 /** Level crossings (main s). */
 export const CROSSINGS = [{ id: 'saegewerk', s: 2440 }, { id: 'hirschbach', s: 6095 }]
+/**
+ * Stations (all on the main line). Platform from s0 to s1 on `side` (-1 = left of increasing s, +1 = right), 55 cm
+ * above rail top, back edge about 6.5 m from the track centre. Stop boards (Ne 5 "H") stand 5 m inside each end:
+ * the front of a train running towards increasing s stops at s1 - 5, towards decreasing s at s0 + 5.
+ */
+export const STATIONS = [
+  { id: 'tannwald', name: 'Tannwald', s0: 150, s1: 330, side: -1 },                        // beside the depot, just out of the turning tunnel
+  { id: 'hirschbach', name: 'Hirschbach', s0: HALT_END_S - 250, s1: HALT_END_S - 20, side: -1 },   // the village
+  { id: 'hirschsee', name: 'Hirschsee', s0: 8080, s1: 8260, side: 1 },                     // the lake shore
+  { id: 'sonnhof', name: 'Sonnhof', s0: 10620, s1: 10800, side: -1 },                      // the hill farms, before the Rabenstein tunnel
+]
+/** The station whose platform a main position is alongside, or null. */
+export const stationAt = (edge, s) => { if (edge !== 'main') return null; const q = wrap(s); return STATIONS.find(t => q >= t.s0 && q <= t.s1) ?? null }
+/** Distance along the loop from main s to main target, going in direction dir (+1 / -1): always >= 0. */
+export const loopDistance = (s, target, dir = 1) => wrap((target - s) * dir)
+
+/** The passenger train: five coaches of 26.4 m over buffers (bogie centres 19.0 m), about 52 t each. */
+export const RAKE = { coaches: 5, coachLength: 26.4, bogieCentres: 19.0, coachMass: 52000, get length() { return this.coaches * this.coachLength } }
+
 /** True when main s lies inside a tunnel bore. */
 export const inTunnel = (edge, s) => { if (edge !== 'main') return false; const q = wrap(s); return TUNNELS.some(t => q >= t.s0 && q <= t.s1) }
 /** How deep a main position is inside a tunnel: metres to the nearer portal (0 outside). For light and sound. */

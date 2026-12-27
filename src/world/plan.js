@@ -1,7 +1,7 @@
 // The scenery plan: what stands where along the loop. One table, so the terrain (landscape), the structures on the
 // track (railway) and the buildings (scenery) are built in the same places. Positions are derived from the track.
 // The line is level (rail top y = 0): valleys are carved below it, ridges and rock walls stand above it.
-import { trackPose, TUNNELS, BRIDGES, GALLERIES, CROSSINGS, HALT_END_S, JUNCTION_S } from '../sim/track.js'
+import { trackPose, TUNNELS, BRIDGES, GALLERIES, CROSSINGS, STATIONS, HALT_END_S, JUNCTION_S } from '../sim/track.js'
 
 /** World point beside the main line: side +1 = right of increasing s, -1 = left; off = metres from the centre line. */
 export function beside(s, side = 0, off = 0) {
@@ -46,6 +46,8 @@ export const PLAN = {
     { id: 'forsthaus', kind: 'lodge', name: 'Forsthaus', ...beside(12630, -1, 65), radius: 22,
       note: "forester's lodge in a clearing: log house, woodpile, a feeding rack, a parked off-roader, a pond beside it" },
   ],
+  /** Stations: each needs level ground on its platform side out to 14 m from the track centre along s0 - 10 ... s1 + 10. */
+  stations: STATIONS.map(t => ({ ...t, ...beside((t.s0 + t.s1) / 2, t.side, 5) })),
   crossings: CROSSINGS.map(c => ({ ...c, ...beside(c.s) })),
   /** Open country: meadows and fields (few or no trees), as [s0, s1, side, depth in metres from the line]. */
   open: [[1480, 1860, -1, 220], [1480, 1800, 1, 90], [5500, 6150, -1, 60], [7900, 8480, 1, 120], [9750, 10230, -1, 260], [10480, 10900, 1, 200], [10480, 10900, -1, 140]],

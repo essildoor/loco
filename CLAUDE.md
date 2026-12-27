@@ -167,6 +167,26 @@ conditioning), `mech` (bogie frames, suspension, traction links, couplers, buffe
 `transformer`, `compressor`, `mainRes1..2`, `battery`, ...) and `Object3D.name` = the part id. Body panels, glazing,
 roof and interior linings carry `userData.shell = true` (they fade in a system view).
 
+## The passenger train, stations and the map (owner, 2026-12-27; contract v2)
+- **Stations:** `STATIONS` in track.js (Tannwald by the depot, Hirschbach, Hirschsee, Sonnhof): platform s0 ... s1, side,
+  stop boards 5 m inside each end. `stationAt`, `loopDistance`.
+- **The rake:** five Austrian (OeBB) long-distance coaches, `RAKE` in track.js (26.4 m each, bogie centres 19.0 m, 52 t).
+  Module `src/train/coaches.js` (owner: **coaches**): `createCoaches()` -> `{ group, coaches: [{ group, bogies: [a, b] }],
+  update(state, dt, ctx) }`, each coach built in its own frame like the locomotive's (origin track centre at rail top,
+  middle of the coach, +Z towards the east end of the rake). The coordinator poses each coach and bogie on the track.
+- **Sim state for the train:** `state.rake = { coupled: false | 'east' | 'west' (which end of the RAKE the locomotive is on),
+  pos: {edge, s} (the east buffer face of the rake), speed, brakeCyl (bar), brakePipe (bar) }`; the coaches extend from
+  `pos` towards decreasing s for `RAKE.length`. Start: the rake stands on the depot road with the locomotive coupled at
+  its east end. Uncoupling and coupling: control `coupling` (toggle; an object at each end of the rake and on the
+  locomotive's buffer beams; only at standstill, buffers touching). `state.buffered` = true when they touch.
+- **Doors:** control `doors` (multi: -1 release left, 0 close, 1 release right; left / right as seen from the active
+  cab looking forward). `state.doors = { left (0..1 open), right (0..1), closed (bool: all shut and locked) }`. Release
+  only below 3 km/h; traction is locked until `closed`.
+- **Stations in the state:** `state.station = { id, name, side (the door side to release, from the active cab), distance
+  (m from the train's front to its stop board, in the direction of travel), atPlatform (bool) } | null` (the next one
+  ahead), `state.tunnel` (m to the nearer portal, 0 outside), `state.onBridge` (id | null).
+- **Mini map** in the HUD (audio-ui): the loop from `sampleEdge`, stations, depot, tunnels, bridges, the train.
+
 ## Where things stand
 The coordinator keeps this section current.
 - 2026-12-27: project start; contract v1. By the evening every module exists and runs together in `src/main.js`

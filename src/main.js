@@ -17,8 +17,6 @@ const bootEl = document.getElementById('boot'), bootBar = bootEl.querySelector('
 const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) bootMsg.textContent = msg }
 const missing = []
 const _tmp = new THREE.Vector3()
-// Optional modules: resolved at run time so a missing one is a warning, not a build error.
-const imp = p => import(/* @vite-ignore */ new URL(p, import.meta.url).href)
 async function part(label, fn) {
   try { return await fn() } catch (e) { missing.push(label); console.warn(`[loco] ${label}: stand-in used (${e.message})`); if (Q.has('strict')) throw e; return null }
 }
@@ -42,14 +40,14 @@ scene.add(camera)
 async function start() {
   progress(0.03, 'simulation')
   // ---- simulation ----------------------------------------------------------------------------------------------
-  const simMod = await part('sim', () => imp('./sim/loco.js'))
-  const procedures = await part('procedures', () => imp('./sim/procedures.js'))
+  const simMod = await part('sim', () => import('./sim/loco.js'))
+  const procedures = await part('procedures', () => import('./sim/procedures.js'))
   const sim = simMod ? new simMod.LocoSim() : stubSim()
   const state = sim.state
 
   // ---- world ---------------------------------------------------------------------------------------------------
   progress(0.08, 'landscape')
-  const landMod = await part('landscape', () => imp('./world/landscape.js'))
+  const landMod = await part('landscape', () => import('./world/landscape.js'))
   const ctx = { scene, renderer, camera, onProgress: (f, l) => progress(0.08 + 0.4 * f, l || 'landscape') }
   const landscape = (landMod && await part('landscape.create', () => landMod.createLandscape(ctx))) || standInLandscape()
   const groundHeight = landMod?.groundHeight ?? (() => -0.6)
@@ -61,18 +59,18 @@ async function start() {
   if (Q.has('exposure')) renderer.toneMappingExposure = num('exposure')
 
   progress(0.5, 'railway')
-  const railMod = await part('railway', () => imp('./world/railway.js'))
+  const railMod = await part('railway', () => import('./world/railway.js'))
   const railway = (railMod && await part('railway.create', () => railMod.createRailway({ scene, renderer }))) || { colliders: [], floors: [], wireHeight: 5.5, update() {} }
   if (railway.group && !railway.group.parent) scene.add(railway.group)
 
   // ---- locomotive ----------------------------------------------------------------------------------------------
   progress(0.62, 'locomotive')
   const locoRoot = new THREE.Group(); locoRoot.name = 'loco'; scene.add(locoRoot)
-  const extMod = await part('exterior', () => imp('./loco/exterior.js'))
+  const extMod = await part('exterior', () => import('./loco/exterior.js'))
   const exterior = (extMod && await part('exterior.create', () => extMod.createExterior())) || standInExterior()
   locoRoot.add(exterior.group)
   progress(0.72, 'cabs')
-  const cabMod = await part('cab', () => imp('./loco/cab.js'))
+  const cabMod = await part('cab', () => import('./loco/cab.js'))
   const cabs = []
   for (const n of [1, 2]) {
     const c = (cabMod && await part(`cab${n}.create`, () => cabMod.createCab(n))) || standInCab(n)
@@ -87,7 +85,7 @@ async function start() {
     locoRoot.add(fill); c.fill = fill
   }
   progress(0.8, 'equipment')
-  const sysMod = await part('systems', () => imp('./loco/systems.js'))
+  const sysMod = await part('systems', () => import('./loco/systems.js'))
   const systems = (sysMod && await part('systems.create', () => sysMod.createSystems())) || { group: new THREE.Group(), parts: [], colliders: [], update() {} }
   locoRoot.add(systems.group)
   locoRoot.traverse(o => { if (o.isMesh) { if (o.castShadow === false && !o.userData.noShadow && !o.material?.transparent) o.castShadow = true; o.receiveShadow = true } })
@@ -130,28 +128,28 @@ async function start() {
 
   // ---- sound, on-screen layer, system views --------------------------------------------------------------------
   progress(0.9, 'sound')
-  const audioMod = await part('audio', () => imp('./audio/audio.js'))
+  const audioMod = await part('audio', () => import('./audio/audio.js'))
   const audio = (audioMod && await part('audio.create', () => audioMod.createAudio())) || { resume() {}, attach() {}, update() {} }
   audio.attach?.(sim)
 
-  const xrayMod = await part('xray', () => imp('./view/xray.js'))
+  const xrayMod = await part('xray', () => import('./view/xray.js'))
   const xray = (xrayMod && await part('xray.create', () => xrayMod.createXray({
     scene, renderer, locoRoot, parts: systems.parts, getState: () => sim.state, getPlayerCamera: () => camera, sim,
+    onEnter: id => { player.enabled = false; interact.enabled = false; player.unlock(); hud.dom?.classList.add('in-xray'); hud.setSystemView?.(id) },
+    onExit: () => { player.enabled = true; interact.enabled = true; hud.dom?.classList.remove('in-xray'); hud.setSystemView?.(null) },
   }))) || { systems: [], active: null, camera, enter() {}, exit() {}, update() {} }
   if (xray.dom) document.body.appendChild(xray.dom)
 
   function systemView(id) {
-    if (id) {
-      xray.enter(id); player.enabled = false; interact.enabled = false; player.unlock()
-    } else if (xray.active) {
-      xray.exit(); player.enabled = true; interact.enabled = true; if (started) player.lock()
-    }
+    if (id) { if (xray.active !== id) xray.enter(id) } else if (xray.active) xray.exit()
   }
-  const hudMod = await part('hud', () => imp('./ui/hud.js'))
+  const hudMod = await part('hud', () => import('./ui/hud.js'))
   const hud = (hudMod && await part('hud.create', () => hudMod.createHud({
     sim, procedures, systems: xray.systems, onSystemView: systemView, onAction: name => actions[name]?.(),
   }))) || standInHud()
   if (hud.dom) document.body.appendChild(hud.dom)
+  // a system view brings its own panels: the checklist, toasts and menu step aside
+  document.head.appendChild(document.createElement('style')).textContent = '.in-xray .lh-check,.in-xray .lh-toasts,.in-xray .lh-menu,.in-xray .lh-cross,.in-xray .lh-target,.in-xray .lh-prompt{display:none!important}'
   hud.setKeys?.(KEYS)
   hud.setChecklist?.('startup')
 

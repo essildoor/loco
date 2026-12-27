@@ -142,7 +142,9 @@ export async function createForest({ renderer, onProgress }) {
     return 99
   }
   const slopeAt = (x, z) => { const e = 0.6; return Math.hypot(groundHeight(x + e, z) - groundHeight(x - e, z), groundHeight(x, z + e) - groundHeight(x, z - e)) / (2 * e) }
+  let minClear = 1e9
   const put = (x, z, m, s, i, j, cast, sink) => {
+    if (info.D < minClear) minClear = info.D
     const b = (0.80 + 0.34 * hash2(i, j, 6)) * (MODELS[m].dim ?? 1), hue = (hash2(i, j, 7) - 0.5) * 0.2
     P.push(x, info.h - sink, z, hash2(i, j, 8) * 6.2832, s * (0.88 + 0.24 * hash2(i, j, 9)), s, m, b * (1 + hue), b, b * (1 - hue * 0.6), cast)
   }
@@ -303,7 +305,7 @@ export async function createForest({ renderer, onProgress }) {
   const WIND_DIR = 35 * Math.PI / 180
   for (const md of models) md.wind?.breeze.value.set(Math.cos(WIND_DIR), Math.sin(WIND_DIR))
   const stats = {
-    plants: count, trees, models: models.length, impostorBatches: impostors,
+    plants: count, trees, models: models.length, impostorBatches: impostors, nearestToTrack: +minClear.toFixed(2),
     levelTriangles: models.map(md => md.def.id + ' ' + md.near.map(lv => lv.tris).join('/')).join(', '),
     near: () => models.reduce((a, md) => a + md.near.reduce((b, lv) => b + lv.n, 0), 0),
     nearTriangles: () => models.reduce((a, md) => a + md.near.reduce((b, lv) => b + lv.n * lv.tris, 0), 0),

@@ -18,7 +18,7 @@ import { createWater } from './landscape/water.js'
 export { groundHeight, FORMATION_Y, LAKE, SUN, SUN_DIR }
 
 /** What the renderer should be set to for this sky and sun (the coordinator owns the renderer). */
-export const LOOK = { exposure: 0.6, toneMapping: THREE.ACESFilmicToneMapping, envIntensity: 1.0 }
+export const LOOK = { exposure: 0.6, toneMapping: THREE.ACESFilmicToneMapping, envIntensity: 1.0, cameraFar: 45000 }
 
 export async function createLandscape({ scene, renderer, camera, onProgress }) {
   const group = new THREE.Group(); group.name = 'landscape'
@@ -38,7 +38,6 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
 
   const forest = await createForest({ renderer, onProgress: (f, l) => progress(0.35 + 0.6 * f, l) })
   group.add(forest.group)
-  if (camera) forest.prewarm(camera, scene)
 
   const water = createWater()
   group.add(water.mesh)
@@ -48,9 +47,35 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
 
   const stats = { terrain: terrain.stats, forest: forest.stats, grass: grassStats }
   const camPos = new THREE.Vector3()
+
+  // Warm up behind the loading screen: draw everything once with culling off, so every program is compiled, every
+  // buffer and texture is on the GPU and the driver has built its pipelines for this kind of target, before the first
+  // real frame (no hitch when a terrain batch, a tree level or a grass cell first comes into view at speed).
+  // Call it again with the render target you really draw into (an EffectComposer's, say): the pipelines differ.
+  const scissor = new THREE.Vector4()
+  function warmUp(target = renderer.getRenderTarget(), cam = camera) {
+    if (!cam) return
+    const touched = []
+    group.traverse((o) => {
+      if (!o.isMesh) return
+      touched.push([o, o.visible, o.frustumCulled, o.count])
+      o.visible = true; o.frustumCulled = false
+      if (o.isInstancedMesh && o.count === 0) o.count = 1
+    })
+    const prevRT = renderer.getRenderTarget(), prevTest = renderer.getScissorTest()
+    renderer.getScissor(scissor)
+    cam.updateMatrixWorld(); sky.follow(cam)
+    renderer.setRenderTarget(target); renderer.setScissor(0, 0, 2, 2); renderer.setScissorTest(true)
+    renderer.render(scene, cam)
+    renderer.setScissor(scissor); renderer.setScissorTest(prevTest); renderer.setRenderTarget(prevRT)
+    for (const [o, v, f, c] of touched) { o.visible = v; o.frustumCulled = f; if (o.isInstancedMesh) o.count = c }
+  }
+  progress(0.99, 'warming up')
+  warmUp()
+
   progress(1, 'done')
   return {
-    group, sun: sky.sun, look: LOOK, stats,
+    group, sun: sky.sun, sunDirection: SUN_DIR, look: LOOK, stats, warmUp,
     update(state, dt, ctx) {
       const cam = ctx?.camera ?? camera, time = ctx?.time ?? 0
       sky.uniforms.uTime.value = time

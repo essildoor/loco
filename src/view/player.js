@@ -53,6 +53,14 @@ export function createPlayer({ camera, dom, groundHeight, world, loco, coaches =
     }
     return near
   }
+  /** the smallest sideways shift (along x if axis = 0, along z if 1, up to 0.7 m) that puts (x, z) inside the rects; 0 = none */
+  const openingAlong = (rects, x, z, axis) => {
+    for (let o = 0.04; o <= 0.7; o += 0.04) {
+      if (axis === 0 ? inRects(rects, x + o, z) : inRects(rects, x, z + o)) return o
+      if (axis === 0 ? inRects(rects, x - o, z) : inRects(rects, x, z - o)) return -o
+    }
+    return 0
+  }
   const hitBox = (b, x, y, z) => x > b.min[0] - RADIUS && x < b.max[0] + RADIUS && z > b.min[2] - RADIUS && z < b.max[2] + RADIUS && y + 1.7 > b.min[1] && y + 0.35 < b.max[1]
   const toFrame = (root, x, y, z, out = _v) => out.set(x, y, z).applyMatrix4(_m.copy(root.matrixWorld).invert())
   function blocked(x, y, z) {
@@ -229,8 +237,13 @@ export function createPlayer({ camera, dom, groundHeight, world, loco, coaches =
           for (const b of veh.walk.barriers ?? []) if (b.open < 0.8 && crosses(p.pos.x, p.pos.z, nx, nz, b.a, b.b)) shut = b
           if (shut) p.prompt = `${shut.label ?? 'The door'} is closed`
           else {
-            if (inRects(rects, nx, p.pos.z)) p.pos.x = nx
-            if (inRects(rects, p.pos.x, nz)) p.pos.z = nz
+            // The walkable strips are narrow (an aisle is a line 20 cm wide for the body's centre), so a move that a wall
+            // stops is turned into a slide towards the nearest place where it would go: aisles and doorways funnel you in.
+            const okX = inRects(rects, nx, p.pos.z), okZ = inRects(rects, okX ? nx : p.pos.x, nz)
+            if (okX) p.pos.x = nx
+            if (okZ) p.pos.z = nz
+            if (!okZ && Math.abs(dz) > 0.3) { const o = openingAlong(rects, p.pos.x, nz, 0); if (o) p.pos.x += Math.sign(o) * Math.min(Math.abs(o), v) }
+            if (!okX && Math.abs(dx) > 0.3) { const o = openingAlong(rects, nx, p.pos.z, 1); if (o) p.pos.z += Math.sign(o) * Math.min(Math.abs(o), v) }
           }
         }
         // through the gangway into the next coach (index - 1 is towards +Z, the east end)

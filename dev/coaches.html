@@ -1,0 +1,123 @@
+<!doctype html><meta charset="utf-8"><title>coaches</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}#i{position:fixed;left:8px;top:6px;color:#fff;font:12px monospace;text-shadow:0 0 3px #000;pointer-events:none}</style>
+<div id="i"></div>
+<script type="module">
+// Dev page of the coaches. The track runs along Z; the rake's east buffer face is at z = 0, coach i is centred at
+// z = -(i + 0.5) * 26.4, the locomotive stands coupled at the east end (centre z = +9.49). URL params:
+//   cam=x,y,z  look=x,y,z  fov=50
+//   doors=left|right|both|0   dp=0..1 (door travel)    light=1 (train line fed)    coupled=east|west|0   tail=west|east (= coupled the other end)
+//   speed=m/s   bogie=rad   curve=R (pose the vehicles on a curve of radius R m, + = to the left)   loco=0
+//   night=1  dusk=1  ao=0  sunaz= sunel=   platform=1 (a platform edge 0.55 m high beside the +X side)   hud
+import * as THREE from 'three'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { createCoaches } from '/src/train/coaches.js'
+
+const q = new URLSearchParams(location.search)
+const num = (k, d) => q.has(k) ? +q.get(k) : d, vec = (k, d) => (q.get(k) || d).split(',').map(Number)
+const night = num('night', 0), dusk = num('dusk', 0)
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement)
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = night ? 0.9 : 0.6; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 50), innerWidth / innerHeight, 0.05, 5000)
+cam.position.set(...vec('cam', '14,3.2,14')); const look = new THREE.Vector3(...vec('look', '0,2.0,-14'))
+const ctl = new OrbitControls(cam, r.domElement); ctl.target.copy(look); ctl.update()
+
+const sky = new Sky(); sky.scale.setScalar(4000)
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(num('sunel', dusk ? 87 : 64)), THREE.MathUtils.degToRad(num('sunaz', 55)))
+Object.assign(sky.material.uniforms.turbidity, { value: 6 }); sky.material.uniforms.rayleigh.value = dusk ? 2.6 : 1.6; sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.sunPosition.value.copy(sunDir)
+const pm = new THREE.PMREMGenerator(r)
+{
+  const es = new THREE.Scene(); es.add(sky.clone())
+  const gd = new THREE.Mesh(new THREE.SphereGeometry(900, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4a4034, side: THREE.BackSide })); es.add(gd)
+  s.environment = pm.fromScene(es).texture
+}
+if (night) { s.background = new THREE.Color(0x05070b); s.environmentIntensity = 0.035 } else { s.add(sky); s.environmentIntensity = dusk ? 0.3 : 0.6 }
+const sun = new THREE.DirectionalLight(night ? 0x8fa6ff : dusk ? 0xff9a5c : 0xffe2b8, night ? 0.06 : dusk ? 0.9 : 4); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096)
+sun.target.position.copy(look); sun.position.copy(look).addScaledVector(sunDir, 80); s.add(sun, sun.target)
+Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 20, bottom: -20, near: 1, far: 200 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.014
+
+// ground, ballast, sleepers, rails, contact wire
+const gy = -0.55, L = 260, Z0 = -190
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x6a5d4a, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.position.y = gy; ground.receiveShadow = true; s.add(ground)
+{
+  const sh = new THREE.Shape([[-2.6, gy], [2.6, gy], [1.75, -0.2], [-1.75, -0.2]].map(p => new THREE.Vector2(p[0], p[1])))
+  const bal = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: L, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x57524b, roughness: 1 })); bal.position.z = Z0; bal.receiveShadow = true; s.add(bal)
+  const n = Math.round(L / 0.6), sl = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.2, 0.26), new THREE.MeshStandardMaterial({ color: 0x8b8a84, roughness: 0.9 }), n), m = new THREE.Matrix4()
+  for (let k = 0; k < n; k++) { m.makeTranslation(0, -0.272, Z0 + k * 0.6); sl.setMatrixAt(k, m) } sl.receiveShadow = true; sl.frustumCulled = false; s.add(sl)
+  const rp = [[-0.075, -0.172], [0.075, -0.172], [0.075, -0.16], [0.012, -0.14], [0.008, -0.05], [0.036, -0.037], [0.036, -0.004], [0.028, 0], [-0.028, 0], [-0.036, -0.004], [-0.036, -0.037], [-0.008, -0.05], [-0.012, -0.14], [-0.075, -0.16]]
+  const rg = new THREE.ExtrudeGeometry(new THREE.Shape(rp.map(p => new THREE.Vector2(p[0], p[1]))), { depth: L, bevelEnabled: false })
+  const rm = new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.75, metalness: 0.6 }), rt = new THREE.MeshStandardMaterial({ color: 0xc8cbd0, roughness: 0.2, metalness: 1 })
+  for (const sx of [1, -1]) {
+    const rail = new THREE.Mesh(rg, rm); rail.position.set(sx * 0.7535, 0, Z0); rail.castShadow = rail.receiveShadow = true; s.add(rail)
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(0.05, L), rt); top.rotation.x = -Math.PI / 2; top.position.set(sx * 0.7535 - sx * 0.006, 0.0008, Z0 + L / 2); top.receiveShadow = true; s.add(top)
+  }
+  const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, L, 6), new THREE.MeshStandardMaterial({ color: 0x7a4a32, roughness: 0.5, metalness: 1 })); wire.rotation.x = Math.PI / 2; wire.position.set(0, 5.506, Z0 + L / 2); s.add(wire)
+  if (num('platform', 0)) {
+    const pl = new THREE.Mesh(new THREE.BoxGeometry(6, 0.55 - gy, 150), new THREE.MeshStandardMaterial({ color: 0x8d8c88, roughness: 0.95 })); pl.position.set(1.70 + 3, (0.55 + gy) / 2, -66); pl.receiveShadow = pl.castShadow = true; s.add(pl)
+    const ed = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 150), new THREE.MeshStandardMaterial({ color: 0xe6e6e0, roughness: 0.8 })); ed.rotation.x = -Math.PI / 2; ed.position.set(2.45, 0.552, -66); s.add(ed)
+  }
+}
+
+const rake = await createCoaches(); s.add(rake.group)
+let loco = null
+if (num('loco', 1)) { const { createExterior } = await import('/src/loco/exterior.js'); loco = await createExterior(); loco.group.position.z = 9.49; s.add(loco.group) }
+
+// pose on a curve: the track centre line is a circle through the origin tangent to +Z
+const R = num('curve', 0)
+function point(sz) { if (!R) return { x: 0, z: sz, h: 0 }; const a = sz / R; return { x: -R * (1 - Math.cos(a)), z: R * Math.sin(a), h: -a } }
+function pose(root, bogies, sz, half) {
+  const f = point(sz + half), b = point(sz - half), yaw = Math.atan2(f.x - b.x, f.z - b.z)
+  root.position.set((f.x + b.x) / 2, 0, (f.z + b.z) / 2); root.rotation.y = yaw
+  if (bogies) { bogies[0].rotation.y = f.h - yaw + num('bogie', 0); bogies[1].rotation.y = b.h - yaw - num('bogie', 0) }
+}
+rake.coaches.forEach((c, i) => pose(c.group, c.bogies, -(i + 0.5) * 26.4, 9.5))
+if (loco) pose(loco.group, loco.bogies, 9.49, 4.95)
+
+const doors = q.get('doors') || '0', dp = num('dp', 1)
+const coupled = q.has('tail') ? (q.get('tail') === 'west' ? 'east' : 'west') : q.has('coupled') ? (q.get('coupled') === '0' ? false : q.get('coupled')) : (loco ? 'east' : false)
+const state = {
+  t: 0, auxConverterOn: !!num('light', 0), wheelAngle: 0, panto: [{ h: 0 }, { h: 1 }], lights: { head: 0 }, direction: 0, activeCab: 0,
+  rake: { coupled, speed: num('speed', 0) },
+  doors: { trackLeft: doors === 'left' || doors === 'both' ? dp : 0, trackRight: doors === 'right' || doors === 'both' ? dp : 0 },
+}
+const xr = q.get('xray')
+if (xr) rake.group.traverse(o => { if (o.isMesh && o.userData.shell) o.visible = false })
+
+const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }))
+comp.addPass(new RenderPass(s, cam))
+if (num('ao', 1)) {
+  const ao = new GTAOPass(s, cam, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.2, scale: 1.1, samples: 16 })
+  // as in the main page's post chain: transparent and shader-material meshes stay out of the occlusion pass
+  const hide = []; s.traverse(o => { if (o.isMesh && (o.material.transparent || o.material.isShaderMaterial || o.material.alphaTest > 0 || o.material.depthWrite === false)) hide.push(o) })
+  const vis = new Map(); ao._overrideVisibility = () => { for (const o of hide) { vis.set(o, o.visible); o.visible = false } }; ao._restoreVisibility = () => { for (const o of hide) o.visible = vis.get(o) }
+  comp.addPass(ao)
+}
+comp.addPass(new OutputPass())
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); comp.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix() })
+
+let n = 0, last = performance.now(), tt = last
+function loop() {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; state.t += dt
+  if (loco) { state.wheelAngle += state.rake.speed / 0.625 * dt; loco.update(state, dt, { wireHeight: 5.5 }) }
+  cam.updateMatrixWorld()
+  rake.update(state, dt, { camera: cam, daylight: 1 })
+  ctl.update(); comp.render()
+  if (++n === 20) {
+    // draw calls and triangles of the rake alone: one plain render without shadows, everything else hidden
+    const hidden = []; s.traverse(o => { if (o.isMesh && !isRake(o)) { hidden.push([o, o.visible]); o.visible = false } })
+    r.shadowMap.enabled = false; r.info.autoReset = false; r.info.reset(); r.render(s, cam)
+    let meshes = 0, tris = 0; rake.group.traverse(o => { if (o.isMesh && o.visible && o.material.visible) { meshes++; const g = o.geometry, c = Math.min(g.index ? g.index.count : g.attributes.position.count, g.drawRange.count); tris += c / 3 * (o.isInstancedMesh ? o.count : 1) } })
+    window.__info = { drawCalls: r.info.render.calls, triangles: r.info.render.triangles, meshes, rakeTriangles: Math.round(tris), fps: Math.round(20000 / (performance.now() - tt)) }
+    r.info.autoReset = true; r.shadowMap.enabled = true; for (const [o, v] of hidden) o.visible = v
+    document.getElementById('i').textContent = q.has('hud') ? JSON.stringify(window.__info) : ''
+    window.__rake = rake; window.__state = state; window.__ready = true
+  }
+  requestAnimationFrame(loop)
+}
+function isRake(o) { for (let p = o; p; p = p.parent) if (p === rake.group) return true; return false }
+loop()
+</script>

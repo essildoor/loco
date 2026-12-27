@@ -121,7 +121,7 @@ export function buildTurnout(ctx, signs) {
   const zCentre = (x) => x >= 0 ? 0 : stSpur(dAtX(x), 0).z
   for (const x of xs) {
     const zs = zCentre(x) + 1.30, machine = (x === 0 || x === -0.6), lantern = x === 1.2
-    const zn = machine ? -2.45 : lantern ? -2.6 : -1.30
+    const zn = machine ? -2.45 : lantern ? -2.98 : -1.30
     const g = box(0.26, 0.22, zs - zn, [x, SLEEPER_TOP - 0.11, (zs + zn) / 2], CONC, null, 1.2)
     // concrete tint via vertex colour
     const col = g.attributes.color; for (let i = 0; i < col.count; i++) col.setXYZ(i, 1.62, 1.56, 1.45)
@@ -172,7 +172,7 @@ export function buildTurnout(ctx, signs) {
   ctx.colliders.push({ min: [-0.7, -0.6, -2.4], max: [0.1, 0.1, -1.3] })
 
   // ---- points lantern (Weichensignal): Wn 1 = white upright rectangle (straight), Wn 2 = arrow / disc (diverging) ----
-  const lx = 1.2, lz = -2.42
+  const lx = 1.2, lz = -2.78   // clear of the 2.5 m line beside the track (coaches pass here)
   group.add(mesh(merge([cyl(0.035, 0.80, [lx, SLEEPER_TOP + 0.40, lz], 0x2a2a2a, 8), box(0.2, 0.02, 0.2, [lx, SLEEPER_TOP + 0.01, lz], 0x2a2a2a)]), M.steel, { name: 'lantern-post' }))
   const lantern = new THREE.Group(); lantern.position.set(lx, SLEEPER_TOP + 0.80 + 0.21, lz)
   const lb = new THREE.Mesh(merge([box(0.30, 0.42, 0.30, [0, 0, 0], 0x101010), box(0.34, 0.03, 0.34, [0, 0.225, 0], 0x101010), cyl(0.05, 0.06, [0, 0.27, 0], 0x101010, 8)]), M.paint)

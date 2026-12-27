@@ -90,6 +90,7 @@ export function createSigns(renderer) {
   }, 0.75)
   cell('verbot', 512, 160, (g, w, h) => { g.fillStyle = '#f2f1ea'; g.fillRect(0, 0, w, h); g.lineWidth = 8; g.strokeStyle = '#c01818'; g.strokeRect(4, 4, w - 8, h - 8); text(g, 'Betreten der Bahnanlagen', w / 2, 52, 40); text(g, 'verboten!', w / 2, 108, 52, '#c01818') })
   cell('bw', 512, 128, (g, w, h) => { g.fillStyle = '#f2f1ea'; g.fillRect(0, 0, w, h); text(g, 'Lokschuppen Hirschbach', w / 2, 44, 40); text(g, 'Einfahrt nur mit Rangierauftrag · Vmax 20 km/h', w / 2, 94, 22, '#222', 'normal') })
+  cell('haltzug', 320, 160, (g, w, h) => { g.fillStyle = '#f2f1ea'; g.fillRect(0, 0, w, h); g.lineWidth = 8; g.strokeStyle = '#c01818'; g.strokeRect(4, 4, w - 8, h - 8); text(g, 'Halt!', w / 2, 50, 62, '#c01818'); text(g, 'Auf Züge achten', w / 2, 114, 34) }, 0.8)
   cell('eow', 160, 112, (g, w, h) => { g.fillStyle = '#f2f1ea'; g.fillRect(0, 0, w, h); g.lineWidth = 5; g.strokeStyle = '#111'; g.strokeRect(3, 3, w - 6, h - 6); text(g, 'Weiche 1', w / 2, 36, 32); text(g, 'EOW', w / 2, 80, 30, '#333', 'normal') })
   cell('gleis1', 128, 128, (g, w, h) => { g.fillStyle = '#13235b'; g.fillRect(0, 0, w, h); text(g, '1', w / 2, h / 2 + 6, 104, '#f4f3ee') })
   cell('fahrplan', 192, 256, (g, w, h) => { g.fillStyle = '#f4f3ee'; g.fillRect(0, 0, w, h); g.fillStyle = '#e8c80a'; g.fillRect(8, 8, w - 16, 34); text(g, 'Abfahrt', w / 2, 26, 24); g.fillStyle = '#444'; for (let i = 0; i < 12; i++) g.fillRect(16, 58 + i * 15, 60 + (i * 37 % 90), 5) })

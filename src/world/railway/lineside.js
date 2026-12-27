@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { MAIN_LENGTH, PLACES, SPEED_LIMITS, SPUR_LENGTH, JUNCTION_S, TUNNELS, BRIDGES, GALLERIES, CROSSINGS, STATIONS } from '../../sim/track.js'
 import { pose, sList, stations } from './trackwork.js'
 import { mainSupports } from './catenary.js'
+import { FOOT_CROSSING_S } from './footcrossing.js'
 import { merge, box, cyl, rod, mesh, place, poseMatrix, sweep, canvasTexture, stripFloors } from './util.js'
 
 const C_POST = 0xa9aeb0, C_RUST = 0x5b3d2c, C_BACK = 0x8d9294
@@ -83,6 +84,8 @@ export function buildLineside(ctx) {
     at('main', s, 'faces', [a, b])
     at('main', s, 'steel', [box(0.02, 0.41, 0.28, [0, 0.95, z], C_BACK), cyl(0.025, 1.4, [0, 0.1, z], C_POST, 6)])
   }
+  // whistle boards (Bue 4) 350 m either side of the foot crossing at Hirschsee
+  if (FOOT_CROSSING_S !== null) { board('main', FOOT_CROSSING_S - 350, 1, 'bue4', 0.50, 0.70, 1.9); board('main', FOOT_CROSSING_S + 350, -1, 'bue4', 0.50, 0.70, 1.9) }
   // Ne 5: where the front of the train stops, 5 m inside each end of every platform, one for each direction
   for (const st of STATIONS) { board('main', st.s1 - 5, 1, 'ne5', 0.50, 0.70, 2.0); board('main', st.s0 + 5, -1, 'ne5', 0.50, 0.70, 2.0) }
 

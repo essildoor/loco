@@ -21,6 +21,7 @@ import { buildStations } from './railway/stations.js'
 import { buildTrussBridge } from './railway/bridge.js'
 import { buildViaduct } from './railway/viaduct.js'
 import { buildGallery } from './railway/gallery.js'
+import { buildFootCrossing } from './railway/footcrossing.js'
 
 export const TO = { frogEndD: 30.78, bearerEastX: 2.4, bearerWestD: 42.0, ballastD: 66 }
 /** How far inside a portal the track switches to the daylight-blind materials. */
@@ -77,6 +78,7 @@ export async function createRailway({ scene, renderer } = {}) {
   add('depot', () => buildDepot(ctx))
   add('stations', () => buildStations(ctx))
   add('lineside', () => buildLineside(ctx))
+  add('footCrossing', () => buildFootCrossing(ctx))
 
   let pxScale = 0.0011
   function update(state, dt, c) {
@@ -100,6 +102,7 @@ export async function createRailway({ scene, renderer } = {}) {
   //   stations  { <id>: { s0, s1, side, top, edgeOffset, backOffset, freeBack, frame } }
   //   crossings { <id>: { s, x, z, h, halfWidth, approach, lights (0 off, 1 yellow, 2 red), closed (0 ... 1) } } (live)
   //   catenary  { supports, overlaps (main s), tensionLengths (m), wireHeight }
+  //   footCrossing { s, x, z, halfWidth, nearestAboveRail, chapelPathStart, lakePathStart }
   const info = { pit: ctx.pit, ...ctx.info, crossings: ctx.info.lineside?.crossings ?? {} }
   return { group, wireHeight: 5.5, colliders, floors, update, info }
 }

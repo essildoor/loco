@@ -359,8 +359,8 @@ async function start() {
     player.placeAboard(seats[n].eye.x, seats[n].eye.z); player.sit(n)
     if (Q.has('yaw')) player.yaw += num('yaw') * Math.PI / 180
     if (Q.has('pitch')) player.pitch = num('pitch') * Math.PI / 180
-  } else if (Q.has('coach')) {   // ?coach=<index>,<x>,<z>,<yaw deg>: stand in a coach
-    const a = vec('coach'); poseLoco(); player.placeInCoach(a[0] | 0, a[1] ?? 0, a[2] ?? 0, (a[3] ?? 0) * Math.PI / 180)
+  } else if (Q.has('coach')) {   // ?coach=<index>,<x>,<z>,<yaw deg>,<pitch deg>: stand in a coach
+    const a = vec('coach'); poseLoco(); player.placeInCoach(a[0] | 0, a[1] ?? 0, a[2] ?? 0, (a[3] ?? 0) * Math.PI / 180); player.pitch = (a[4] ?? 0) * Math.PI / 180
   } else if (Q.has('aboard')) {
     const a = vec('aboard'); player.placeAboard(a[0], a[1], (a[2] ?? 180) * Math.PI / 180)
   }

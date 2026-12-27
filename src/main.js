@@ -14,7 +14,7 @@ const quality = Q.get('q') || 'high'
 const headlessShot = Q.has('cam') || Q.has('seat') || Q.has('aboard') || Q.has('shot') || Q.has('view')
 
 const bootEl = document.getElementById('boot'), bootBar = bootEl.querySelector('i'), bootMsg = document.getElementById('bootmsg')
-const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) bootMsg.textContent = msg }
+const progress = (f, msg) => { bootBar.style.width = `${Math.round(f * 100)}%`; if (msg) { bootMsg.textContent = msg; bootStage = msg } }
 const missing = []
 const _tmp = new THREE.Vector3()
 // Modules still being written: resolved at run time, so a missing file is a warning, not a dev-server error.
@@ -36,6 +36,14 @@ renderer.shadowMap.type = THREE.PCFShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 0.6
 
+let bootStage = 'start'
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault()
+  console.warn(`[loco] graphics context lost at stage "${bootStage}"`)
+  window.__contextLost = bootStage
+  const k = 'loco.ctxlost', now = Date.now(), seen = (JSON.parse(sessionStorage.getItem(k) || '[]')).filter(t => now - t < 60000)
+  if (seen.length < 2 && !Q.has('noreload')) { sessionStorage.setItem(k, JSON.stringify([...seen, now])); bootEl.style.display = 'flex'; bootEl.style.opacity = 1; bootMsg.textContent = 'graphics restarted: loading again'; setTimeout(() => location.reload(), 800) }
+})
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.07, 60000)
 scene.add(camera)
@@ -69,7 +77,7 @@ async function start() {
   const railway = (railMod && await part('railway.create', () => railMod.createRailway({ scene, renderer }))) || { colliders: [], floors: [], wireHeight: 5.5, update() {} }
   if (railway.group && !railway.group.parent) scene.add(railway.group)
   progress(0.58, 'village and farms')
-  const scnMod = await part('scenery', () => imp('./world/scenery.js'))
+  const scnMod = await part('scenery', () => import('./world/scenery.js'))
   const scenery = (scnMod && await part('scenery.create', () => scnMod.createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => progress(0.58 + 0.04 * f, l || 'village and farms') }))) || { colliders: [], floors: [], update() {} }
   if (scenery.group && !scenery.group.parent) scene.add(scenery.group)
 
@@ -99,7 +107,7 @@ async function start() {
   const systems = (sysMod && await part('systems.create', () => sysMod.createSystems())) || { group: new THREE.Group(), parts: [], colliders: [], update() {} }
   locoRoot.add(systems.group)
   progress(0.84, 'coaches')
-  const coachMod = await part('coaches', () => imp('./train/coaches.js'))
+  const coachMod = await part('coaches', () => import('./train/coaches.js'))
   const rake = (coachMod && await part('coaches.create', () => coachMod.createCoaches())) || { coaches: [], colliders: [], update() {} }
   if (rake.group && !rake.group.parent) scene.add(rake.group)
   rake.group?.traverse(o => { if (o.isMesh) o.receiveShadow = true })
@@ -375,6 +383,7 @@ async function start() {
   }
 
   progress(1, 'ready')
+  bootStage = 'running'
   const begin = () => {
     started = true; audio.resume?.(); bootEl.style.opacity = 0; setTimeout(() => bootEl.remove(), 700)
     if (!headlessShot) player.lock()

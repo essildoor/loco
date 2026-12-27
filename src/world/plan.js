@@ -23,7 +23,7 @@ export const PLAN = {
     levelAtBridge: bridge.water, levelAtViaduct: viaduct.water, gorgeWidthAtRail: 130, valleyWidthAtViaduct: 170,
   },
   /** The lake Hirschsee, inside the east curve (the line runs round its north, east and south shores). */
-  lake: { name: 'Hirschsee', x: 5415, z: 268, radius: 330, level: -3.5 },
+  lake: { name: 'Hirschsee', x: 5415, z: 268, radius: 420, level: -3.5 },   // shore about 80 m inside the line all round (was 330: the lake was a thin strip from the cab)
   /** Rock passage on the 450 m curve: a ledge. Rock wall on the right (south, outside of the curve) 18 - 30 m high,
    *  the ground falling away on the left (north) to a valley view. The rockfall gallery stands in the middle of it. */
   rockPassage: { name: 'Felsenenge', s0: 3040, s1: 3530, wallSide: 1, dropSide: -1, gallery: GALLERIES[0] },
@@ -37,7 +37,7 @@ export const PLAN = {
       note: 'small sawmill at the level crossing: open shed with a saw, stacks of logs and sawn timber, a timber truck, the forest road' },
     { id: 'hirschbach', kind: 'village', name: 'Hirschbach', ...beside(HALT_END_S - 135, -1, 105), radius: 140,
       note: 'mountain village behind the halt: church with a steeple, inn, 25 - 30 houses with steep roofs, a small station building on the platform side, main street to the level crossing east of the halt and on to the lake' },
-    { id: 'boathouse', kind: 'lakeside', name: 'Boathouse', x: 5415 - 120, z: 268 - 330 - 8, radius: 25,
+    { id: 'boathouse', kind: 'lakeside', name: 'Boathouse', x: 5415 - 120, z: 268 - 420 - 8, radius: 25,
       note: 'boathouse, jetty and rowing boats on the north shore of the lake, reached by the road from the village crossing' },
     { id: 'chapel', kind: 'chapel', name: 'Seekapelle', ...beside(8200, -1, 130), radius: 18, knoll: 12,
       note: 'small white chapel on a grassy knoll above the line, south of the lake' },

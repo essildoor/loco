@@ -171,5 +171,12 @@ The coordinator keeps this section current.
   limit is 20 km/h; emergency brake cylinder pressure is 4.9 bar; `LIMITS` are buffer-face positions.
 - The post chain (`src/render/post.js`) leaves alpha-tested, transparent and shader-material meshes out of the ambient
   occlusion pass (`post.scan()`); mark a solid custom-shader mesh with `material.userData.solid = true` to keep it in.
-- Open: the exterior is being reshaped from reference photos (side wall and cant rail, front); the cab's A-pillar
-  linings; nobody has yet listened to the sound or played it in a real (non-headless) browser at Retina size.
+- Later the same day: the exterior was rebuilt from Wikimedia Commons reference photos (smooth side wall, intakes in
+  an inclined cant rail from (1.505, 3.45) to (1.265, 3.80), stacked lamp clusters, no cab side windows); the cab was
+  mirrored so **the driver sits on the right (seat eye (-0.45, 2.75, 7.74))**, desk moulding blue as in the photos,
+  machine-room doors are controls (`door:bulkhead:<cab>`); the machine room was refitted and relit in the main page.
+  The dimension table's "cab side windows" row and its side-wall / roof-shoulder wording are superseded by this.
+- Known deviations from the real locomotive, for a later round: the cab door sits about 0.4 m too far back and the cab
+  is shorter than the real one; lamp clusters sit on a 45 degree corner facet; four displays where the photographed
+  desks have two plus lamps; no gradients, signals or train protection beyond Sifa.
+- Not yet done by anybody: listening to the sound; playing in a real (non-headless) browser at Retina size.

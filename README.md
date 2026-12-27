@@ -60,6 +60,13 @@ locomotive and the first coach and click; to couple up again, buffer up below 5 
 the brake pipe to fill through the train. After any traction lock the power lever has to go back to 0 before power
 returns, as on the real locomotive.
 
+**In the coaches.** With the doors released at a platform, walk in through any open door (or `E`); the sliding doors
+inside open as you come near, and the gangways take you from coach to coach. Aim at a seat and click to sit (`E`
+stands up); tables fold, each coach has a toilet (door, lock, flush, tap, hand dryer), the ceiling displays show the
+next stop and the speed, and the red handle in each vestibule is the passenger emergency brake. Coach 24 has the bar:
+pour a glass of white wine and take an ice cream, and carry them next door to coach 25, where a mother, a boy and two
+cats are sitting.
+
 The points at the junction are worked from push-button posts: one on the depot apron, one beside the main line east of
 the points. Set them for the depot road before you leave, or the train runs through them and stops. They go back to
 the main line by themselves once the train is clear, so a lap brings you past the depot without touching them; to go

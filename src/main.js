@@ -123,7 +123,7 @@ async function start() {
   if (rake.group && !rake.group.parent) scene.add(rake.group)
   rake.group?.traverse(o => { if (o.isMesh) o.receiveShadow = true })
   // a family in the train, and the things from the bar (each figure goes onto the anchor the coaches give it)
-  const peopleMod = await part('people', () => imp('./train/people.js'))
+  const peopleMod = await part('people', () => import('./train/people.js'))
   const people = (peopleMod && await part('people.create', () => peopleMod.createPeople())) || { update() {}, operate() {} }
   const seated = { mum: rake.family?.seats?.mum, boy: rake.family?.seats?.boy, catBlack: rake.family?.seats?.catBlack, catTabby: rake.family?.seats?.catTabby, barWine: rake.bar?.wine, barIceCream: rake.bar?.iceCream }
   for (const k in seated) if (people[k] && seated[k]) seated[k].add(people[k]); else if (people[k]) console.warn(`[loco] people: no place for ${k} yet`)

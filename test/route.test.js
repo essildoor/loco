@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LocoSim } from '../src/sim/loco.js'
-import { PLACES, LIMITS, POINTS_ZONE, JUNCTION_S, SPUR_LENGTH, MAIN_LENGTH } from '../src/sim/track.js'
+import { PLACES, LIMITS, POINTS_ZONE, JUNCTION_S, SPUR_LENGTH } from '../src/sim/track.js'
 import { readySim, runUntil, recorder, tapSifa, must, DT } from './_helpers.js'
 
 /** Drive in the set direction at up to `kmh` until pred, then stop with the train brake. */
@@ -139,22 +139,4 @@ test('hitting the buffer stop is an event and stops the locomotive', () => {
   sim.step(5)
   assert.equal(s.speed, 0)
   assert.equal(s.pos.edge, 'spur')
-})
-
-test('the east end of the line has a buffer stop too, and the west end cannot be passed', () => {
-  const east = readySim({ start: { edge: 'main', s: MAIN_LENGTH - 80 } })
-  const rec = recorder(east)
-  east.set('throttle', 0.2, 1)
-  runUntil(east, () => rec.count('buffer') > 0, 120)
-  assert.ok(Math.abs(east.state.pos.s - (LIMITS.main[1] - 9.49)) < 1e-9)
-
-  const west = readySim({ start: { edge: 'main', s: 400 } })
-  const s = west.state
-  west.set('reverser', -1, 1)
-  west.set('sifaIsolate', 1, 1)
-  west.set('throttle', 0.5, 1)
-  runUntil(west, () => s.emergency, 120)
-  assert.match(s.emergencyReason, /End of the line/)
-  runUntil(west, () => s.speed === 0, 60)
-  assert.ok(s.pos.s > LIMITS.main[0] + 9.49, 'stopped before the limit')
 })

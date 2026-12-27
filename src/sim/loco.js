@@ -2,9 +2,9 @@
 // 160 km/h, 87 t), German-style operation. Pure JavaScript: no three.js, no DOM, deterministic, runs in node.
 // The contract (control ids, state fields, events) is in CLAUDE.md; this file is the single source of truth.
 //
-// ASSUMPTION: track.LIMITS are where the ends of track are (buffer-stop faces, the west limit of the model): the
-//   loco's *buffer faces* may not pass them, so its centre stays 9.49 m inside (otherwise it would stand 7.5 m
-//   through the depot buffer stop).
+// track.LIMITS are buffer-face positions: the loco's centre stays 9.49 m inside the depot buffer stop. The main line
+//   is a closed loop (s wraps at MAIN_LENGTH = 0, inside track.js): the loco always faces the same way round it, cab 1
+//   towards increasing s, and nothing here compares main-line s values across the seam (the points are at s = 600).
 // ASSUMPTION: both desks share one set of control positions (`sim.controls`); only the driver's key is per cab.
 //   `controls.deskKeyCab` (0|1|2) says in which cab the key is turned; `controls.deskKey` is 1 when either is.
 // ASSUMPTION: `index` in pantoUp / pantoDown / pantoContact is the index into `state.panto` (0 = panto 1).
@@ -20,7 +20,7 @@
 //    cylinders back by the same force; below about 8 km/h the electric brake fades and the friction brake takes over.
 //  - After any traction lock the power lever must be returned to 0 before power comes back.
 
-import { advance, speedLimitAt, trackPose, LIMITS, POINTS_ZONE, PLACES, JUNCTION_S, SPUR_LENGTH } from './track.js'
+import { advance, speedLimitAt, trackPose, tunnelDepth, bridgeAt, LIMITS, POINTS_ZONE, PLACES, JUNCTION_S, SPUR_LENGTH } from './track.js'
 
 const G = 9.81
 const MAX_H = 1 / 60
@@ -114,6 +114,7 @@ export class LocoSim {
       te: 0, teMax: 0, power: 0, lineCurrent: 0, brakeForce: SPEC.parkingForce / 1000,
       speed: 0, speedKmh: 0, accel: 0, odometer: 0,
       pos: { edge: start.edge, s: start.s }, points, pointsLocked: false, speedLimit: 0,
+      tunnel: 0, onBridge: null,   // metres to the nearer portal while inside a tunnel (else 0); bridge id or null
       wheelAngle: 0, wheelSlip: 0, sanding: false,
       temps: { transformerOil: SPEC.ambient, converter: SPEC.ambient, motors: SPEC.ambient },
       fans: { cooling: 0, motorBlowers: 0 },
@@ -147,9 +148,8 @@ export class LocoSim {
     this._curveK = 0
     this._curveAt = -1e9
     this._battLowWarned = false
-    this._eqPrev = this._eqS()
-    this.state.speedLimit = speedLimitAt(this.state.pos)
     this.state.pointsLocked = this._overPoints()
+    this._whereAmI()
   }
 
   // ---- events ------------------------------------------------------------------------------------------------------
@@ -788,26 +788,16 @@ export class LocoSim {
     s.pos.s = np.s
     s.odometer += Math.abs(ds)
 
-    // ends of track
-    let hit = null
-    if (s.pos.edge === 'spur') {
-      if (s.pos.s < LIMITS.spur[0] + HL) { s.pos.s = LIMITS.spur[0] + HL; hit = 'buffer' }
-    } else {
-      if (s.pos.s > LIMITS.main[1] - HL) { s.pos.s = LIMITS.main[1] - HL; hit = 'buffer' }
-      const lo = LIMITS.main[0] + HL
-      if (s.pos.s < lo) { s.pos.s = lo; hit = 'limit' }
-      else if (vNew < 0 && s.pos.s - lo < vNew * vNew / 2 + 1.5 * -vNew + 10) this._emergency('End of the line: no movement authority into the tunnel')
-    }
-    if (hit) {
+    // the only end of track is the depot buffer stop: the main line is a loop
+    if (s.pos.edge === 'spur' && s.pos.s < LIMITS.spur[0] + HL) {
+      s.pos.s = LIMITS.spur[0] + HL
       const sp = Math.abs(vNew)
       s.speed = 0; s.speedKmh = 0; this._teCmd = 0
-      if (hit === 'buffer') {
-        this._emit('buffer', { speed: sp })
-        if (sp > 1.4) {
-          this._msg('fault', 'BUFFER_HIT', `Collision with the buffer stop at ${Math.round(sp * 3.6)} km/h`)
-          this._emergency('Buffer stop collision')
-        } else this._msg(sp > 0.4 ? 'warn' : 'info', 'BUFFER', 'Stopped against the buffer stop')
-      } else this._msg('warn', 'LINE_END', 'End of the line')
+      this._emit('buffer', { speed: sp })
+      if (sp > 1.4) {
+        this._msg('fault', 'BUFFER_HIT', `Collision with the buffer stop at ${Math.round(sp * 3.6)} km/h`)
+        this._emergency('Buffer stop collision')
+      } else this._msg(sp > 0.4 ? 'warn' : 'info', 'BUFFER', 'Stopped against the buffer stop')
     }
 
     // trailing move through points set against it: a run-through
@@ -823,7 +813,15 @@ export class LocoSim {
       }
     }
     s.pointsLocked = eq + 9.5 >= POINTS_ZONE[0] && eq - 9.5 <= POINTS_ZONE[1]
+    this._whereAmI()
+  }
+
+  _whereAmI() {
+    const s = this.state
     s.speedLimit = speedLimitAt(s.pos)
+    s.tunnel = tunnelDepth(s.pos.edge, s.pos.s)
+    const b = bridgeAt(s.pos.edge, s.pos.s)
+    s.onBridge = b ? b.id : null
   }
 }
 

@@ -143,7 +143,7 @@ export const PROCEDURES = {
     },
     {
       id: 'power', title: 'Power lever forward, gently',
-      detail: 'Push the power lever forward a little and the motors start to pull. Keep to 25 km/h in the depot, and let go of the Sifa pedal and press it again at least every 30 seconds to show you are awake, or the locomotive brakes by itself.',
+      detail: 'Push the power lever forward a little and the motors start to pull. Keep to 20 km/h on the depot road. With the Sifa switched on, let go of its pedal and press it again at least every 30 seconds to show you are awake, or the locomotive brakes by itself.',
       control: 'throttle', where: 'desk',
       watch: (s) => (s.tractionInhibit ? `No power: ${s.tractionInhibit}` : `${Math.round(s.te)} kN, ${Math.round(s.speedKmh)} km/h`),
       done: (s) => s.speedKmh > 1,

@@ -1,5 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>hud dev</title>
-<!-- The HUD alone over a stand-in backdrop.  ?view=start|walk|seated|checklist|guide|complete|status|systems|help|toasts|all
+<!-- The HUD alone over a stand-in backdrop.  ?view=start|walk|seated|checklist|guide|complete|status|systems|help|toasts|map|maplarge|all
+     map views: &s=<main s of the loco> &kmh= &dir=1|-1 &stop=far|near|bar|platform|open|moving|past &points=spur &uncoupled=1
      &bg=scene|grey|bright|dark  &real=0 (force the fake sim and procedures)  &collapsed=1  &done=<n> (fake: steps done)
      &proc=<name>  &inhibit=<reason>  &live=1 (step the real sim each frame; keys below drive the fake state) -->
 <style>
@@ -139,7 +140,37 @@ const START = [[0, 'battery', 1], [1, 'deskKey', 1], [30, 'panto', 1], [75, 'mcb
 function progress(n) { if (sim.fake) fakeProgress(n); else realProgress(n) }
 const msg = (level, code, text) => sim.fake ? sim.emit('message', { level, code, text }) : hud.toast(text, level)
 
+// A train somewhere on the loop: the loco at main s with the five coaches behind it. The real sim's state is kept as
+// the prototype of the object shown, so everything it does not have yet (rake, station, doors) can be laid over it.
+let viewState = null
+function train({ s = 4200, kmh = 90, dir = 1, station, doors, uncoupled = false } = {}) {
+  const st = sim.fake ? sim.state : (viewState = Object.create(sim.state))
+  Object.assign(st, {
+    pos: { edge: 'main', s }, speed: dir * kmh / 3.6, speedKmh: kmh, direction: dir, reverser: 1, activeCab: 1, speedLimit: 120,
+    te: kmh > 0 ? 95 : 0, brakePipe: 5, mainRes: 9.6, brakeCyl: kmh > 0 ? 0 : 2.4, primaryVoltage: 15.1, parkingBrakeApplied: false, tractionInhibit: null,
+    rake: uncoupled ? { coupled: false, pos: { edge: 'spur', s: 250 }, speed: 0, brakeCyl: 0, brakePipe: 0 } : { coupled: 'east', pos: { edge: 'main', s: s - 9.49 }, speed: dir * kmh / 3.6, brakeCyl: kmh > 0 ? 0 : 2.1, brakePipe: 5 },
+    points: q.get('points') === 'spur' ? 'spur' : 'main',
+  })
+  st.station = station   // undefined: the HUD works the next stop out from the position itself
+  st.doors = doors
+  return st
+}
+const STOPS = { // Hirschbach: stop board for increasing s at 6008.3
+  far: { s: 4200, kmh: 90 }, near: { s: 5359, kmh: 70 }, bar: { s: 5937, kmh: 28 },
+  platform: { s: 5998, kmh: 0, station: { id: 'hirschbach', name: 'Hirschbach', side: 'left', distance: 0.8, atPlatform: true }, doors: { left: 0, right: 0, closed: true } },
+  open: { s: 5998, kmh: 0, station: { id: 'hirschbach', name: 'Hirschbach', side: -1, distance: 0.8, atPlatform: true }, doors: { left: 1, right: 0, closed: false } },
+  moving: { s: 5998, kmh: 0, station: { id: 'hirschbach', name: 'Hirschbach', side: -1, distance: 0.8, atPlatform: true }, doors: { left: 0.4, right: 0, closed: false } },
+  past: { s: 6011, kmh: 6, station: { id: 'hirschbach', name: 'Hirschbach', side: -1, distance: -12.2, atPlatform: false } },
+}
+function mapTrain() {
+  const o = { ...(STOPS[q.get('stop')] || STOPS.far) }
+  for (const k of ['s', 'kmh', 'dir']) if (q.get(k) !== null) o[k] = +q.get(k)
+  o.uncoupled = q.get('uncoupled') === '1'
+  train(o)
+}
 const T = {
+  map() { progress(5); mapTrain(); ui.mode = 'seated' },
+  maplarge() { progress(5); mapTrain(); ui.mode = 'seated'; hud.setMap('large') },
   start() { hud.showStart(() => { log.push('started'); T.walk() }) },
   walk() { ui.mode = 'walk'; ui.target = { label: 'Points lever', hint: 'click: set the points for the depot / the main line' }; ui.prompt = 'E: climb into the cab' },
   seated() { progress(6); ui.mode = 'seated'; ui.target = { label: 'Main circuit breaker', hint: 'click: on / shift-click: off' } },
@@ -152,7 +183,7 @@ const T = {
   complete() { progress(11); ui.mode = 'seated' },
   status() {
     progress(11); ui.mode = 'walk'
-    if (sim.fake) Object.assign(sim.state, { speedKmh: 87, speed: 24.2, speedLimit: 120, te: 142, brakeCyl: 0, parkingBrakeApplied: false, tractionInhibit: q.get('inhibit') || null })
+    if (sim.fake) { train({ s: 7100, kmh: 87 }); Object.assign(sim.state, { te: 142, tractionInhibit: q.get('inhibit') || null }) }
     else { hud.update(sim.state, 0, ui); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', key: 'i' })) }
     hud.setChecklist('depart')
   },
@@ -174,10 +205,10 @@ let last = performance.now()
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now
   if (!sim.fake && q.get('live') === '1') sim.step(dt)
-  hud.update(sim.state, dt, ui)
+  hud.update(viewState || sim.state, dt, ui)
   requestAnimationFrame(frame)
 }
-hud.update(sim.state, 0, ui); hud.update(sim.state, 0.2, ui)
+hud.update(viewState || sim.state, 0, ui); hud.update(viewState || sim.state, 0.2, ui)
 requestAnimationFrame(frame)
 Object.assign(window, { __hud: hud, __sim: sim, __ui: ui, __log: log, __used: used, __ready: true })
 </script>

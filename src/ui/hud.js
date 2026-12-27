@@ -27,10 +27,18 @@
 //   also closes with its own key (Tab / V, F1 / ?). While the system menu is open, the arrow keys, Enter and the
 //   digits are the HUD's (captured before other listeners); nothing else is taken from the coordinator.
 // ASSUMPTION: `state.tractionInhibit` is a short reason, either a code (looked up in TEXT.inhibit) or plain text.
+// The line map (minimap.js) sits at the top right, key O: small / large / off (`hud.mapSize`, onAction('map')); under
+//   it the next-stop strip, from `state.station = { id, name, side (+1 right | -1 left, or 'right' | 'left'), distance
+//   (m to the stop board), atPlatform }` and `state.doors = { left, right (0..1 open), closed }`. While the sim has no
+//   `state.station` the HUD works it out itself from `state.pos` and the direction of travel.
+// ASSUMPTION: `state.rake = { coupled: false | 'east' | 'west', pos: { edge, s }, brakeCyl (bar) }`; the status strip
+//   shows the train's length and mass (locomotive 19 m / 87 t + RAKE) and the coaches' brake cylinders when coupled.
 // HUD keys (fixed, listed in the help card): H checklist, N next checklist, J hints, I status strip, Tab / V systems,
 // F1 / ? help.
 
 import { HUD_CSS } from './hud-style.js'
+import { createMiniMap } from './minimap.js'
+import { STATIONS, RAKE, JUNCTION_S, SPUR_LENGTH, loopDistance } from '../sim/track.js'
 
 const TEXT = {
   en: {
@@ -55,6 +63,7 @@ const TEXT = {
       { key: 'N', what: 'Next checklist' },
       { key: 'J', what: 'Hints: on / off' },
       { key: 'I', what: 'Status strip: on / off' },
+      { key: 'O', what: 'Line map: small / large / off' },
       { key: 'Tab or V', what: 'See-through system views' },
       { key: 'F1 or ?', what: 'This list of keys' },
     ],
@@ -92,16 +101,24 @@ const TEXT = {
       aux: 'Auxiliary converter, battery, charger, 110 V cabinet, air conditioning.',
       mech: 'Bogie frames, suspension, traction links, couplers, buffers.',
     },
+    map: { eyebrow: 'Map', title: 'The line', hint: 'small / off', depot: 'Depot', crossing: 'Crossing', pointsMain: 'Points: main line', pointsSpur: 'Points: depot', scale: '1 km', north: 'N' },
+    nextStop: 'Next stop', atPlatform: 'At platform', stopBoard: 'H', past: m => m + ' m past',
+    platformSide: side => (side > 0 ? 'Platform on the right' : 'Platform on the left'),
+    doorsRelease: side => 'Doors closed. Release: ' + (side > 0 ? 'right' : 'left') + ' side',
+    doorsOpen: side => 'Doors open on the ' + (side > 0 ? 'right' : 'left'),
+    doorsMoving: side => 'Doors moving on the ' + (side > 0 ? 'right' : 'left'),
+    train: 'Train', trainCyl: 'Coach brake cyl.', tonnes: 't',
     helpTitle: 'Keys',
     helpClose: 'F1 or Esc: close',
     level: { info: 'Info', warn: 'Warning', fault: 'Fault' },
-    units: { kmh: 'km/h', bar: 'bar', kV: 'kV', kN: 'kN' },
+    units: { kmh: 'km/h', bar: 'bar', kV: 'kV', kN: 'kN', m: 'm', km: 'km' },
   },
 }
 
 const NEXT = { startup: ['depart'], depart: ['stop'], stop: ['changeEnds', 'shutdown'], changeEnds: ['depart'], shutdown: ['startup'] }
 const TOAST_LIFE = { info: 5, warn: 7, fault: 10 }
 const MAX_TOASTS = 4
+const LOCO = { length: 18.98, mass: 87 } // m, t (for the train length and mass in the status strip)
 const WINDOW = 8 // steps shown at once when a checklist is longer than WINDOW + 1
 
 function el(tag, cls, text) {
@@ -348,12 +365,17 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
   const status = el('div', 'lh-status lh-panel'), statusRow = el('div', 'lh-status-row')
   function cell(label, unit) {
     const c = el('div', 'lh-cell'), l = el('div', 'lh-cell-l', label), v = el('div', 'lh-cell-v'), num = el('span', null, '0')
-    v.append(num, el('small', null, unit)); c.append(l, v); statusRow.append(c)
-    return { l, num, q: NaN }
+    const small = el('small', null, unit)
+    v.append(num, small); c.append(l, v); statusRow.append(c)
+    return { box: c, l, num, small, q: NaN }
   }
   const U = T.units
   const cSpeed = cell(T.speed, U.kmh), cPipe = cell(T.brakePipe, U.bar), cRes = cell(T.mainRes, U.bar), cCyl = cell(T.brakeCyl, U.bar)
   const cLine = cell(T.line, U.kV), cTe = cell(T.effort, U.kN)
+  const cTrain = cell(T.train, U.m), cTrainCyl = cell(T.trainCyl, U.bar)
+  cTrain.num.textContent = String(Math.round(LOCO.length + RAKE.length))
+  cTrain.small.textContent = U.m + ' · ' + Math.round(LOCO.mass + RAKE.coaches * RAKE.coachMass / 1000) + ' ' + T.tonnes
+  show(cTrain.box, false); show(cTrainCyl.box, false)
   const inhibit = el('div', 'lh-inhibit'), inhibitText = el('span')
   inhibit.append(el('b', null, T.inhibitLabel), inhibitText)
   status.append(statusRow, inhibit)
@@ -374,12 +396,93 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     const te = +s.te || 0, neg = te < -0.5
     if (neg !== lastTeNeg) { lastTeNeg = neg; cTe.l.textContent = neg ? T.elBrake : T.effort }
     setNum(cTe, Math.abs(te), 0)
+    const coupled = !!s.rake?.coupled
+    show(cTrain.box, coupled); show(cTrainCyl.box, coupled)
+    if (coupled) setNum(cTrainCyl, s.rake.brakeCyl, 1)
     const inh = s.tractionInhibit || null
     if (inh !== lastInhibit) {
       lastInhibit = inh
       show(inhibit, !!inh)
       if (inh) inhibitText.textContent = T.inhibit[inh] || humanise(inh)
     }
+  }
+
+  // ---- line map and next stop ---------------------------------------------------------------------------------------
+  const map = createMiniMap({ text: T.map })
+  import('../world/plan.js').then(m => { if (m?.PLAN) map.setPlan(m.PLAN) }).catch(() => {}) // lake, river, places: optional
+  let mapMode = 'small' // 'small' | 'large' | 'off'
+  const stopBox = el('div', 'lh-stop lh-panel'), stopEyebrow = el('span', 'lh-eyebrow', T.nextStop), stopName = el('span', 'lh-stop-name')
+  const stopDist = el('span', 'lh-stop-dist'), stopLine = el('div', 'lh-stop-line'), stopBar = el('div', 'lh-stop-bar'), stopFill = el('i')
+  {
+    const row = el('div', 'lh-stop-row'), track = el('div', 'lh-stop-track')
+    row.append(stopEyebrow, stopName, stopDist)
+    track.append(stopFill)
+    stopBar.append(track, el('b', null, T.stopBoard))
+    stopBox.append(row, stopLine, stopBar)
+  }
+  let stopMode = '', stopQ = NaN, stopFillQ = -1, stopLineKey = 0
+  const ownStation = { id: '', name: '', side: 1, distance: 0, atPlatform: false }
+  const sideSign = v => (v === 'left' || v < 0 ? -1 : 1)
+  /** The next station ahead: the sim's own answer, or (while it has none) worked out from the position. */
+  function stationOf(state) {
+    if (!state) return null
+    if (state.station !== undefined) return state.station
+    const pos = state.pos
+    if (!pos) return null
+    const sp = +state.speed || 0, dir = Math.abs(sp) > 0.05 ? Math.sign(sp) : (state.direction || 1)
+    if (pos.edge !== 'main' && dir < 0) return null
+    const front = (pos.edge === 'main' ? pos.s : JUNCTION_S - (SPUR_LENGTH - pos.s)) + dir * LOCO.length / 2
+    let best = null, bd = Infinity
+    for (const t of STATIONS) { const d = loopDistance(front, dir > 0 ? t.s1 - 5 : t.s0 + 5, dir); if (d < bd) { bd = d; best = t } }
+    if (!best) return null
+    ownStation.id = best.id; ownStation.name = best.name; ownStation.side = best.side * dir; ownStation.distance = bd
+    ownStation.atPlatform = bd < 3
+    return ownStation
+  }
+  function refreshStop(state, st) {
+    // distance: metres from the train's front to the stop board, negative once the board is passed
+    const d = +st.distance || 0, standing = (+state.speedKmh || 0) < 0.5, side = sideSign(st.side)
+    const mode = st.atPlatform && standing ? 'platform' : d < 200 ? 'bar' : 'far'
+    if (mode !== stopMode) {
+      stopMode = mode; stopQ = NaN
+      setText(stopEyebrow, mode === 'platform' ? T.atPlatform : T.nextStop)
+      show(stopBar, mode === 'bar')
+    }
+    setText(stopName, st.name ?? '')
+    {
+      // 1.8 km, then 640 m in tens, then single metres, then decimetres in the last ten; "3 m past" beyond the board
+      const q = d >= 1000 ? 1e6 + Math.round(d / 100) : d >= 200 ? 1e5 + Math.round(d / 10) : d >= 10 ? 1e4 + Math.round(d) : d > -0.05 ? Math.round(d * 10) : -Math.round(-d) - 1
+      if (q !== stopQ) {
+        stopQ = q
+        stopDist.textContent = d >= 1000 ? (Math.round(d / 100) / 10).toFixed(1) + ' ' + U.km : d >= 200 ? Math.round(d / 10) * 10 + ' ' + U.m : d >= 10 ? Math.round(d) + ' ' + U.m
+          : d > -0.05 ? (Math.round(Math.max(0, d) * 10) / 10).toFixed(1) + ' ' + U.m : T.past(Math.max(1, Math.round(-d)))
+        stopDist.classList.toggle('past', d <= -0.05)
+      }
+    }
+    if (mode === 'bar') {
+      const f = Math.round(Math.max(0, Math.min(1, 1 - d / 200)) * 400)
+      if (f !== stopFillQ) { stopFillQ = f; stopFill.style.width = (f / 4).toFixed(2) + '%' }
+    }
+    // the second line: the platform side, or what the doors are doing
+    const doors = state.doors, open = doors ? Math.max(+doors.left || 0, +doors.right || 0) : 0
+    const doorSide = doors && (+doors.left || 0) > (+doors.right || 0) ? -1 : doors && open > 0 ? 1 : side
+    const kind = open >= 0.98 ? 'o' : open > 0.01 || (doors && doors.closed === false) ? 'm' : mode === 'platform' ? 'r' : 'p'
+    const key = kind.charCodeAt(0) * 4 + (kind === 'o' || kind === 'm' ? doorSide : side)
+    if (key !== stopLineKey) {
+      stopLineKey = key
+      stopLine.textContent = kind === 'o' ? T.doorsOpen(doorSide) : kind === 'm' ? T.doorsMoving(doorSide) : kind === 'r' ? T.doorsRelease(side) : T.platformSide(side)
+      stopLine.classList.toggle('act', kind !== 'p')
+    }
+  }
+  function setMap(mode) {
+    mode = mode === 'large' || mode === 'off' ? mode : 'small'
+    if (mode === mapMode) return
+    mapMode = mode
+    if (mode !== 'off') {
+      map.setSize(mode)
+      if (mode === 'large') root.insertBefore(map.dom, helpVeil); else right.prepend(map.dom)
+    }
+    act('map')
   }
 
   // ---- system-view menu --------------------------------------------------------------------------------------------
@@ -538,25 +641,28 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     if (e.code === 'KeyH') setCollapsed(!collapsed)
     else if (e.code === 'KeyI') statusPref = !statusOn
     else if (e.code === 'KeyJ') setHints(!hintsOn)
+    else if (e.code === 'KeyO') setMap(mapMode === 'small' ? 'large' : mapMode === 'large' ? 'off' : 'small')
     else if (e.code === 'KeyN') nextChecklist(e.shiftKey)
   }
-  const onResize = () => { fitDirty = true }
+  const onResize = () => { fitDirty = true; map.resize() }
   window.addEventListener('keydown', onKey, true)
   window.addEventListener('resize', onResize)
 
   // ---- assembly and the per-frame update ---------------------------------------------------------------------------
-  root.append(cross, targetBox, promptBox, check, bottom, legend, menu, toastBox, helpVeil, startVeil)
-  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, startVeil, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
+  const right = el('div', 'lh-right')
+  right.append(map.dom, stopBox, menu)
+  root.append(cross, targetBox, promptBox, check, bottom, legend, right, toastBox, helpVeil, startVeil)
+  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, startVeil, map.dom, stopBox, stopBar, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
   if (procs.list.length) setChecklist((procs.list.find(p => p.name === 'startup') || procs.list[0]).name)
   built = true
 
-  let lastState = null, lastView = null, crossOn = false
+  let lastState = null, lastView = null, crossOn = false, station = null
   const NO_VIEW = { mode: 'walk', target: null, prompt: null, guide: null }
 
   function apply(state, view) {
     const mode = view?.mode || 'walk', target = view?.target || null, prompt = view?.prompt || null
     const play = !startOpen, clear = play && !helpOpen
-    const aim = clear && mode !== 'xray'
+    const aim = clear && mode !== 'xray' && mapMode !== 'large'
     show(cross, aim)
     const aimed = aim && !!target
     if (aimed !== crossOn) { crossOn = aimed; cross.classList.toggle('on', aimed) }
@@ -564,7 +670,7 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     if (target) { setText(targetLabel, target.label ?? ''); setText(targetHint, target.hint ?? ''); show(targetHint, !!target.hint) }
     show(promptBox, clear && !!prompt)
     setPrompt(prompt)
-    show(check, play && !!proc)
+    show(check, play && !!proc && mapMode !== 'large') // the large map takes the middle of the screen
     const g = clear && hintsOn && view?.guide && view.guide.text ? view.guide : null
     const inCard = !!g && !!proc && !collapsed && cur >= 0
     if (inCard !== guideIn.box._on) fitDirty = true
@@ -572,6 +678,9 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     show(guideLine.box, !!g && !inCard)
     if (g) paintGuide(inCard ? guideIn : guideLine, g)
     show(legend, play)
+    show(map.dom, clear && mapMode !== 'off')
+    station = clear ? stationOf(state) : null
+    show(stopBox, !!station)
     show(toastBox, play)
     if (mode !== lastMode) { lastMode = mode; statusPref = null }
     const moving = state ? (+state.speedKmh || 0) > 0.5 : false
@@ -590,6 +699,8 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
       if (watchTimer <= 0) { watchTimer = 0.2; refreshWatch(state) }
       if (fitDirty && check._on && !collapsed && cur !== -2) layoutWindow()
     }
+    if (station) refreshStop(state, station)
+    if (map.dom._on) map.update(state, dt, station ? station.id : null)
     if (toasts.length) ageToasts(dt)
   }
 
@@ -604,6 +715,8 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     setSystemView,                                // keep the menu in step when the view is changed from outside
     setCollapsed,
     get procedure() { return proc ? proc.name : null },   // the checklist the card is on; onAction('procedure') on change
+    get mapSize() { return mapMode },             // 'small' | 'large' | 'off'; onAction('map') on change
+    setMap,                                       // setMap('small' | 'large' | 'off')
     get hintsOn() { return hintsOn },             // the coordinator hides its in-world markers when false
     setHints,                                     // setHints(bool); onAction('hints') fires on every change
     isModal: () => startOpen || helpOpen || menuOpen,   // true while the HUD wants the keyboard / pointer

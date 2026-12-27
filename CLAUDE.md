@@ -189,6 +189,31 @@ roof and interior linings carry `userData.shell = true` (they fade in a system v
   ahead), `state.tunnel` (m to the nearer portal, 0 outside), `state.onBridge` (id | null).
 - **Mini map** in the HUD (audio-ui): the loop from `sampleEdge`, stations, depot, tunnels, bridges, the train.
 
+## Walking through the train (owner, 2026-12-27; contract v3)
+The player boards a coach from a platform through any released door, walks the whole rake through the gangways, sits
+down, and operates what a passenger can. (No way through between locomotive and coaches: the rake ends are shut.)
+- **Each coach** (`rake.coaches[i]`, coach frame: origin track centre at rail top at the middle of the coach, **+Z towards
+  the east end of the rake** whatever way round the coach body is fitted) gives the coordinator:
+  `walk = { floorY, rects: [{ min: [x, z], max: [x, z] }], doors: [{ side: +1 | -1 (sign of x), z, width }],
+  barriers: [{ a: [x, z], b: [x, z], open: 0..1, label }] }`. `rects` is everything one can stand on at floor level:
+  vestibules, aisle, the space in front of seats is not needed, toilet cubicle, bistro, and at an inner end the gangway
+  out to the coupling plane z = +-13.2 (not at the two rake ends). `doors` are the outside doors (centre of the
+  threshold; they follow `state.doors.trackLeft` for side +1 and `trackRight` for side -1). `barriers` are inner doors
+  as line segments the player cannot cross while `open < 0.8` (the objects stay the same; `open` is kept current).
+- `rake.update(state, dt, ctx)`: `ctx.player = { coach: index | -1, x, z, seated: bool }` (coach frame) so that
+  automatic doors, lights and detail follow the person; `ctx.camera`, `ctx.daylight` as before.
+- **Seats:** an object with `userData.control = { id: 'seat:coach', kind: 'toggle', label }` and
+  `userData.seat = { coach: index, eye: [x, y, z], yaw }` (coach frame, yaw 0 = looking towards -Z as the player's yaw
+  is defined: forward = (-sin yaw, -cos yaw)). The coordinator seats the player there; `E` stands up.
+- **Everything else a passenger operates** carries `userData.control = { id: 'coach:<what>', kind, label }`; the
+  coordinator calls `rake.operate(object, dir)` (dir +1 click, -1 shift-click) and the coaches module does the rest.
+- **Passenger emergency brake:** sim control `passengerAlarm` (0 / 1, works from anywhere): handles in the coaches carry
+  `userData.control = { id: 'passengerAlarm', kind: 'toggle', label }`.
+- **Sound:** the coaches module calls `rake.onEvent?.(type, data)` (set by the coordinator, forwarded to
+  `audio.event(type, data)`): `coachDoor` ({ open, kind: 'saloon' | 'gangway' | 'toilet' }), `toiletLock` ({ locked }),
+  `toiletFlush`, `tap` ({ on }), `handDryer` ({ on }), `seat` ({ sit }), `tableFold`. `audio.update` gets
+  `ctx.inside = 'coach'` when the player is in one.
+
 ## Where things stand
 The coordinator keeps this section current.
 - 2026-12-27: project start; contract v1. By the evening every module exists and runs together in `src/main.js`

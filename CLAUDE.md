@@ -84,6 +84,7 @@ electrified branch in wild country, autumn forest, distant mountains, low aftern
 | `src/audio/*`, `src/ui/*` | **audio-ui** | `createAudio()`, `createHud(ctx)` |
 | `src/world/scenery.js` (+ `src/world/scenery/*`) | **scenery** | `createScenery(ctx)`, pure `layout.js` |
 | `src/train/coaches.js` (+ `src/train/coaches/*`) | **coaches** | `createCoaches()` |
+| `src/train/people.js` (+ `src/train/people/*`) | **people** | `createPeople()` |
 | `src/main.js`, `src/render/*`, `src/view/*` (except `xray.js`), `src/world/plan.js`, `index.html` | coordinator | |
 
 All `create*` may be async. All return `{ group, update(state, dt, ctx), ... }` where `state` is `sim.state`.
@@ -213,6 +214,20 @@ down, and operates what a passenger can. (No way through between locomotive and 
   `audio.event(type, data)`): `coachDoor` ({ open, kind: 'saloon' | 'gangway' | 'toilet' }), `toiletLock` ({ locked }),
   `toiletFlush`, `tap` ({ on }), `handDryer` ({ on }), `seat` ({ sit }), `tableFold`. `audio.update` gets
   `ctx.inside = 'coach'` when the player is in one.
+
+### The bar and the family (owner, 2026-12-27)
+A mother, a boy and their two cats ride in the train, and there is a bar to fetch them something from.
+- **coaches** gives the places: `rake.bar = { coach, wine: Object3D, iceCream: Object3D }` (anchors on the bistro counter:
+  origin on the surface, +Y up, +Z towards the customer, about 0.35 x 0.35 m kept free at each) and
+  `rake.family = { coach, seats: { mum, boy, catBlack, catTabby }, table }` (anchors in a facing bay of four with a
+  table, in the coach next to the bistro: a seat anchor has its origin on the cushion top where it meets the backrest,
+  on the seat's centre line, +Z the way the sitter faces, +Y up; `table` is the centre of the table top, +Y up).
+- **people** (`src/train/people.js` + `src/train/people/*`, owner **people**): `createPeople()` ->
+  `{ mum, boy, catBlack, catTabby, barWine, barIceCream (Object3D, each built in its anchor's frame; the coordinator
+  adds each to its anchor), operate(object, dir), update(state, dt, { camera, daylight, inCoach: index | -1 }), onEvent }`.
+  Its controls carry ids starting `family:`; the coordinator forwards them to `people.operate`. Things in the hand are
+  drawn by the people module itself, following `camera`. Sounds through `people.onEvent?.(type, data)` ->
+  `audio.event`: `pour`, `glass`, `freezer`, `purr` ({ on }), `meow`, `thanks` ({ who }).
 
 ## Where things stand
 The coordinator keeps this section current.

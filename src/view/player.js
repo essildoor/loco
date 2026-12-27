@@ -131,7 +131,10 @@ export function createPlayer({ camera, dom, groundHeight, world, loco }) {
         const nx = p.pos.x + dx * v, nz = p.pos.z + dz * v
         if (len > 0) {
           if (inRects(nx, p.pos.z)) p.pos.x = nx
-          if (inRects(p.pos.x, nz)) p.pos.z = nz
+          let shut = false   // a closed machine-room door stops you
+          for (const b of loco.barriers?.() ?? []) if ((p.pos.z - b.z) * (nz - b.z) < 0 && !b.open) shut = true
+          if (shut) p.prompt = 'The machine room door is closed (aim at it and click)'
+          else if (inRects(p.pos.x, nz)) p.pos.z = nz
         }
         _v.set(p.pos.x, FLOOR_Y + EYE, p.pos.z)
         for (const [cab, side, xo, xi, z] of doors) {

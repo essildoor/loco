@@ -105,7 +105,9 @@ async function start() {
     rects, seats,
     doorOpen: (cab, side, x = (cab === 1) === (side === 'L') ? 1 : -1, z = cab === 1 ? 1 : -1) => { const d = doorAt(x, z); return !d || (d.obj.userData.open ?? 0) > 0.5 },
     speed: () => state.speed || 0,
+    barriers: () => bulkheads,
   }
+  const bulkheads = []
 
   // ---- player and interaction ----------------------------------------------------------------------------------
   const world = { colliders: [...(railway.colliders || []), ...(landscape.colliders || [])], floors: railway.floors || [] }
@@ -116,7 +118,7 @@ async function start() {
     handlers: {
       door(id, o) {
         const door = doorOf(o)
-        door.userData.open = (door.userData.open ?? 0) > 0.5 ? 0 : 1
+        door.userData.open = (door.userData.open ?? (id.startsWith('door:bulkhead') ? 1 : 0)) > 0.5 ? 0 : 1
         audio.door?.(door.userData.open)
       },
       seat(cab) { if (player.mode === 'seated') player.stand(); else if (player.mode === 'aboard') player.sit(cab) },
@@ -125,6 +127,10 @@ async function start() {
     },
   })
   interact.scan([locoRoot, railway.group, landscape.group])
+  for (const o of interact.targets) {
+    const m = /^door:bulkhead:(\d)$/.exec(o.userData.control.id)
+    if (m) bulkheads.push({ z: m[1] === '1' ? 6.9 : -6.9, get open() { return (o.userData.open ?? 1) > 0.5 } })
+  }
 
   // ---- sound, on-screen layer, system views --------------------------------------------------------------------
   progress(0.9, 'sound')

@@ -8,6 +8,8 @@
 // ASSUMPTION: `state.wheelAngle` grows when the loco moves towards cab 1 (speed > 0).
 // ASSUMPTION: the leading end for the lamps is `state.direction`, or the active cab when no direction is set; with
 //   neither, lit lamps show white at both ends and no beams.
+// ASSUMPTION: door ids use the loco frame for both cabs: L = the +X side, R = the -X side (`door:<cab>:<L|R>`); the
+//   door group itself carries the same `userData.control` as its two handles, so a click anywhere on the leaf works.
 // ASSUMPTION: the cab side windows are trapezoidal inside the envelope of the table (front edge raked parallel to
 //   the windscreen pillar: z = 8.53 at the bottom, 8.08 at the top), as on the real machine.
 import * as THREE from 'three'
@@ -54,7 +56,7 @@ export async function createExterior() {
       const gl = mk(dg[s].glass, mats.glass, 'doorGlass'); gl.castShadow = false; gl.renderOrder = 3
       const control = { id: `door:${cab}:${sideName}`, kind: 'toggle', label: 'Cab door' }
       for (const h of [mk(dg[s].hOut, mats.multi, 'doorHandleOutside'), mk(dg[s].hIn, mats.multi, 'doorHandleInside')]) h.userData.control = control
-      Object.assign(door.userData, { open: 0, pos: 0, sign: -s, cab, side: sideName })
+      Object.assign(door.userData, { open: 0, pos: 0, sign: -s, cab, side: sideName, control })   // the leaf answers too, not only the handles
       holder.add(door); doors.push(door)
     }
   }

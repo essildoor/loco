@@ -252,6 +252,14 @@ export function buildFront(group, mats) {
       hg.box(0.03, 0.06, 0.04, s * 0.62, B.YT + 0.03, 7.40, C.steelDark, 0.6, 0.6, { r: 0.004 })
     }
     add(hg, 'air', `horn${e}`)
+    // balise (ETCS / train protection) antenna under the cab, hung from the floor pan
+    const ba = new Geo()
+    ba.box(0.56, 0.05, 0.46, 0, 0.245, 8.02, 0x1d1e20, 0.55, 0.1, { r: 0.012 })
+    ba.box(0.50, 0.006, 0.40, 0, 0.217, 8.02, C.yellow, 0.6, 0, { r: 0.002 })
+    for (const sx of [-0.24, 0.24]) for (const dz of [-0.19, 0.19]) ba.box(0.03, 0.80, 0.03, sx, 0.66, 8.02 + dz, C.sill, 0.7, 0.3, { r: 0.004 })
+    ba.box(0.54, 0.03, 0.03, 0, 0.62, 7.83, C.sill, 0.7, 0.3, { r: 0.004 }); ba.box(0.54, 0.03, 0.03, 0, 0.62, 8.21, C.sill, 0.7, 0.3, { r: 0.004 })
+    ba.tube([[0.20, 0.27, 8.20], [0.26, 0.5, 8.28], [0.30, 1.04, 8.30]], 0.012, C.cable, 0.65, 0, { radial: 6, seg: 8 })
+    add(ba, 'aux', `baliseAntenna${e}`)
     // lamps
     const white = shell(lenses('white').mesh(makeLens(0xfff1d8), `lampsWhite${e}`)), red = shell(lenses('red').mesh(makeLens(0xff0500, true), `lampsRed${e}`))
     white.applyMatrix4(R); red.applyMatrix4(R); white.castShadow = red.castShadow = false

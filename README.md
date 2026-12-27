@@ -7,6 +7,9 @@ the way a driver does and work a passenger service round a 15 km loop that never
 gallery, a lake, a village, farms and a sawmill. Each main system of the locomotive can be shown in a see-through view
 that follows its live state.
 
+**Play it in the browser: <https://essildoor.github.io/loco/>** (Chrome on a computer with a decent graphics chip,
+keyboard and mouse; the first visit downloads tens of MB).
+
 ## Run it
 
 ```sh

@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { rgb } from './kit.js'
 
-const TEX = '/tex/'
+const TEX = import.meta.env.BASE_URL + 'tex/'
 const NORMAL_SIZE = 512
 /** asset, tile size in metres, mean linear colour of the diffuse map (so a vertex tint gives a chosen average colour).
  *  All maps are 1k files; the normal maps go to the graphics card at 512 px (4 mm a pixel at worst: enough for relief). */

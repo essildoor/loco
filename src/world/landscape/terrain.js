@@ -111,7 +111,7 @@ export function makeNoiseTexture(size = 256) {
 }
 
 const LAYERS = ['rocky_trail', 'forest_leaves_02', 'leaves_forest_ground', 'forest_ground_04', 'rock_face_03', 'gray_rocks']
-async function loadArrays(renderer, base = '/tex/') {
+async function loadArrays(renderer, base = import.meta.env.BASE_URL + 'tex/') {
   const R = 1024, n = LAYERS.length
   const diff = new Uint8Array(R * R * 4 * n), nor = new Uint8Array(R * R * 4 * n)
   const cv = document.createElement('canvas'); cv.width = cv.height = R

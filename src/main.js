@@ -5,6 +5,7 @@ import { poseAt, PLACES } from './sim/track.js'
 import { createPost } from './render/post.js'
 import { createPlayer } from './view/player.js'
 import { createInteract } from './view/interact.js'
+import { createGuide } from './view/guide.js'
 
 const Q = new URLSearchParams(location.search)
 const num = (k, d) => (Q.has(k) ? +Q.get(k) : d)
@@ -107,8 +108,7 @@ async function start() {
     camera, dom: canvas, sim, getCab: () => player.cabHere(),
     handlers: {
       door(id, o) {
-        let d = o; while (d && !doorList.some(q => q.obj === d)) d = d.parent
-        const door = d ?? o
+        const door = doorOf(o)
         door.userData.open = (door.userData.open ?? 0) > 0.5 ? 0 : 1
         audio.door?.(door.userData.open)
       },
@@ -145,6 +145,14 @@ async function start() {
   if (hud.dom) document.body.appendChild(hud.dom)
   hud.setKeys?.(KEYS)
   hud.setChecklist?.('startup')
+
+  const doorOf = o => { let d = o; while (d && !doorList.some(q => q.obj === d)) d = d.parent; return d ?? o }
+  const guide = createGuide({
+    scene, camera, sim, procedures, interact, player, locoRoot,
+    getProcedure: () => hud.procedure ?? 'startup',
+    doorOpen: handle => (doorOf(handle).userData.open ?? 0) > 0.5,
+  })
+  if (Q.has('nohints')) guide.setOn(false)
 
   const post = createPost(renderer, scene, camera, { quality })
 
@@ -230,7 +238,7 @@ async function start() {
       for (let t = 0; t < seconds; t += 5) { sim.press('sifaPedal', 1); ff(0.3); sim.release('sifaPedal', 1); ff(4.7) }
     },
   }
-  window.__loco = { sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
+  window.__loco = { guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
 
   if (Q.has('scenario')) { const [n, ...a] = Q.get('scenario').split(':'); scenarios[n]?.(...a.map(Number)) }
   if (Q.has('ff')) ff(num('ff'))
@@ -277,9 +285,11 @@ async function start() {
     camera.near = player.mode === 'walk' || player.mode === 'free' ? 0.2 : 0.06
     camera.updateProjectionMatrix()
     xray.update?.(dt)
+    if (!Q.has('nohints')) guide.setOn(started && !xray.active && player.mode !== 'free' && (hud.hintsOn ?? true))
+    guide.update(dt)
     const dist = camera.position.distanceTo(locoRoot.position)
     audio.update?.(state, dt, { inside: player.where(), distance: dist, side: Math.sign(locoRoot.worldToLocal(camera.position.clone()).z) || 1, speedOfListener: player.where() ? Math.abs(state.speed || 0) : 0 })
-    hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt })
+    hud.update?.(state, dt, { mode: xray.active ? 'xray' : player.mode === 'seated' ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
     post.setCamera(cam)
     post.render(dt)
     frames++; fpsT += dt

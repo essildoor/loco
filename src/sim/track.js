@@ -98,8 +98,31 @@ export const MAIN_CLOSED = true
 const wrap = s => ((s % MAIN_LENGTH) + MAIN_LENGTH) % MAIN_LENGTH
 /** Main s where the turning tunnel begins (its south portal); it ends at MAIN_LENGTH (= s 0, the north portal). */
 export const TUNNEL_S0 = mainPath.segs.find(g => g.tag === 'tunnel').s0
-/** True when main s lies inside the tunnel bore. */
-export const inTunnel = (edge, s) => edge === 'main' && wrap(s) >= TUNNEL_S0
+/** Tunnels on the main line (main s; the turning tunnel ends where s wraps). */
+export const TUNNELS = [
+  { id: 'rabenstein', name: 'Rabenstein-Tunnel', s0: 11000, s1: 11260 },                 // straight, through a ridge
+  { id: 'kehr', name: 'Kehrtunnel Hirschbach', s0: TUNNEL_S0, s1: MAIN_LENGTH },         // the turning tunnel
+]
+/** Bridges on the main line: the ground drops away below them (water level y, rail top is 0). */
+export const BRIDGES = [
+  { id: 'wildbach', name: 'Wildbach bridge', kind: 'truss', s0: 4620, s1: 4780, water: -18 },      // steel truss over the river gorge
+  { id: 'viaduct', name: 'Hirschbach viaduct', kind: 'arch', s0: 9440, s1: 9620, water: -24 },      // curved stone arch viaduct (R 600)
+]
+/** A rockfall gallery (concrete shed, open on one side) on the ledge of the 450 m curve. side: -1 = left of increasing s. */
+export const GALLERIES = [{ id: 'felsenenge', name: 'Felsenenge gallery', s0: 3200, s1: 3320, openSide: -1 }]
+/** Level crossings (main s). */
+export const CROSSINGS = [{ id: 'saegewerk', s: 2440 }, { id: 'hirschbach', s: 6095 }]
+/** True when main s lies inside a tunnel bore. */
+export const inTunnel = (edge, s) => { if (edge !== 'main') return false; const q = wrap(s); return TUNNELS.some(t => q >= t.s0 && q <= t.s1) }
+/** How deep a main position is inside a tunnel: metres to the nearer portal (0 outside). For light and sound. */
+export function tunnelDepth(edge, s) {
+  if (edge !== 'main') return 0
+  const q = wrap(s)
+  for (const t of TUNNELS) if (q >= t.s0 && q <= t.s1) return Math.min(q - t.s0, t.s1 - q)
+  return 0
+}
+/** The bridge a main position is on, or null. */
+export const bridgeAt = (edge, s) => { if (edge !== 'main') return null; const q = wrap(s); return BRIDGES.find(b => q >= b.s0 && q <= b.s1) ?? null }
 
 // ---- depot spur --------------------------------------------------------------------------------------------------
 // Built westward from J (so it is tangent to the main line there), then re-parametrised from the buffer stop.

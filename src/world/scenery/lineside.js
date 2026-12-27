@@ -9,7 +9,7 @@ import { bench } from './landmarks.js'
 import { archetype } from './village.js'
 import { fence, hikingPost } from './props.js'
 import { raisedHide, powerPole, wires, bale, waysideCross } from './farmprops.js'
-import { frameAt, CLEARINGS, sampleRoad, ROADS, ALP, ALP_UV } from './layout.js'
+import { frameAt, CLEARINGS, sampleRoad, ROADS, ALP, ALP_UV, SEEUFER } from './layout.js'
 import { buildRoad } from './roads.js'
 import { landing } from './country.js'
 
@@ -31,6 +31,12 @@ export function powerLine(S) {
   }
 }
 
+/** Build the roads of the network that belong to site S (layout.js ROADS with site = S.id): { id: samples }. */
+function siteRoads(S) {
+  const out = {}
+  S.b.at(0, 0, 0, 0, () => { for (const r of ROADS) if (r.site === S.id) { out[r.id] = buildRoad(S.b, r, S.gh, { lod: S.lod }); for (const q of r.pts) S.touch(q[0], q[1], 4); if (r.landing) landing(S, r, out[r.id]) } })
+  return out
+}
 /** Mini sites along the line. mk(id, x, z, radius) -> Site. */
 export function buildLineside(mk, gh) {
   const open = PLAN.open
@@ -47,16 +53,19 @@ export function buildLineside(mk, gh) {
     S.place(w[0], w[1], G.face(0.2, -1), P.w, P.d, P.plinth, (drop) => house(b, S, { ...P, drop }))
     { const c = G.p(-30, 17); S.put(c[0], c[1], G.face(0, -1), () => waysideCross(b)) }
   }
-  // ---- the lake shore by Hirschsee station: a bench with the view, a yellow signpost, a fence along the meadow ---------
-  {
-    const st = STATIONS.find(q => q.id === 'hirschsee'), o = open.find(q => q[0] < 8200 && q[1] > 8200) ?? [7900, 8480, 1, 120]
-    const side = o[2], F = frameAt(st ? st.s1 + 60 : 8320, side), S = mk('seeufer', ...F.p(0, 40), 90), b = S.b
-    const toLake = (u, v) => { const p = F.p(u, v), d = [PLAN.lake.x - p[0], PLAN.lake.z - p[1]]; return Math.atan2(-d[0], d[1]) }
-    // walk out from the line towards the lake until the bank is near, and put the bench there
-    let vb = 20; for (let v = 18; v < o[3]; v += 2) { const p = F.p(8, v + 6); if (gh(p[0], p[1]) < PLAN.lake.level + 0.5) break; vb = v }
-    { const p = F.p(8, vb); S.put(p[0], p[1], toLake(8, vb), () => bench(b, 0, 0, 0, 1.9)) }
-    { const p = F.p(-44, 17); S.put(p[0], p[1], F.head(1, 0), () => hikingPost(b, [[1, Math.PI * 0.5], [3, 0], [0, Math.PI]])) }
-    fence(S, [F.p(30, 16), F.p(130, 16)], { type: 'pasture' })
+  // ---- the lake shore by Hirschsee station: a footpath from the platform end to a bench at the water, a signpost ------
+  if (SEEUFER) {
+    const F = SEEUFER, S = mk('seeufer', ...F.p(0, 60), 80), b = S.b, lvl = PLAN.lake.level
+    const path = siteRoads(S).seeweg, e = path[path.length - 1]
+    // from the end of the planned path on towards the middle of the lake until the bank is near: the bench stands there
+    const dx = PLAN.lake.x - e.x, dz = PLAN.lake.z - e.z, dl = Math.hypot(dx, dz), ux = dx / dl, uz = dz / dl
+    let d = 0; while (d < 70 && gh(e.x + ux * (d + 5), e.z + uz * (d + 5)) > lvl + 0.35) d += 1
+    const bx = e.x + ux * d, bz = e.z + uz * d
+    if (d > 3) b.at(0, 0, 0, 0, () => buildRoad(b, { id: 'seeweg2', kind: 'path', width: 1.6, pts: [[e.x - ux * 2, e.z - uz * 2], [e.x + ux * d * 0.5, e.z + uz * d * 0.5], [bx - ux * 1.2, bz - uz * 1.2]] }, gh, { lod: S.lod }))
+    S.put(bx - uz * 1.6, bz + ux * 1.6, Math.atan2(-ux, uz), () => bench(b, 0, 0, 0, 1.9))
+    S.touch(bx, bz, 6)
+    { const p = F.p(2.2, 9.4); S.put(p[0], p[1], F.head(1, 0), () => hikingPost(b, [[1, Math.PI * 0.5], [3, 0], [0, Math.PI]])) }
+    S.info = { bank: Math.round(d), benchY: +gh(bx, bz).toFixed(2) }
     void rgb; void tint
   }
   // ---- pasture fence along the open stretch opposite Lindenhof ------------------------------------------------------
@@ -104,7 +113,7 @@ export function buildLineside(mk, gh) {
         balcony: 0, shutters: 0x6b2a22, smoke: true, woodpile: 'left', plinth: 0.4, flowers: false }
       S.place(best.x, best.z, down, P.w, P.d, P.plinth, (drop) => house(b, S, { ...P, drop: drop + 0.5 }))
       // the track up from the village (layout.js 'alpweg'), with its turning place beside the hut
-      b.at(0, 0, 0, 0, () => { for (const r of ROADS) if (r.site === 'alphuette') { const sm = buildRoad(b, r, gh, { lod: S.lod }); for (const q of r.pts) S.touch(q[0], q[1], 4); if (r.landing) landing(S, r, sm) } })
+      siteRoads(S)
       const c = Math.cos(down), sn = Math.sin(down)
       fence(S, [[best.x + c * 9 - sn * 8, best.z + sn * 9 + c * 8], [best.x - c * 9 - sn * 8, best.z - sn * 9 + c * 8]], { type: 'rail' })
       if (!best.pure) CLEARINGS.push({ x: best.x, z: best.z, r: 45, id: 'alphuette', towards: [best.p.x, best.p.z] })

@@ -1,7 +1,7 @@
 // Where the human landscape is: site frames, the road network, clearings. PURE (no three.js, no DOM), so the terrain
 // builder can import it too: `roadDistance(x, z)` for keeping trees and grass off the roads, `CLEARINGS` for the
 // solitary things in the forest. Everything is derived from the track model and the plan, never from remembered numbers.
-import { trackPose, CROSSINGS, PLACES, MAIN_LENGTH } from '../../sim/track.js'
+import { trackPose, CROSSINGS, PLACES, MAIN_LENGTH, STATIONS } from '../../sim/track.js'
 import { FOOT } from './footprints.gen.js'
 import { PLAN } from '../plan.js'
 
@@ -81,6 +81,18 @@ if (SAWMILL) {
   // the forest road over the old crossing: down from the woods in the north, through the sawmill yard, on into the forest
   road('forestN', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, -XING_APPROACH], [0, -26], [-5, -48], [-20, -72], [-42, -94], [-66, -108], [-88, -123], [-110, -140]]), { endAtCrossing: 'start', landing: 'end' })
   road('forestS', 'track', 3.8, 'saegewerk', via(SAWMILL, [[0, XING_APPROACH], [0, 32], [-2, 54], [-4, 82], [-14, 104], [-40, 114], [-75, 112], [-110, 102], [-142, 92]]), { endAtCrossing: 'start', landing: 'end' })
+}
+/** The lake shore by Hirschsee station: the frame at the platform end nearer the lake, v towards the water. */
+export const SEEUFER = (() => {
+  const st = STATIONS.find(q => q.id === 'hirschsee'); if (!st || !LAKE) return null
+  const d = (s) => { const t = trackPose('main', s); return Math.hypot(t.x - LAKE.x, t.z - LAKE.z) }
+  return frameAt(d(st.s0) < d(st.s1) ? st.s0 - 5 : st.s1 + 5, st.side)
+})()
+if (SEEUFER) {
+  // a footpath from the platform end down the meadow to the bank (it stops 20 m short of the nominal shore: the real
+  // bank wanders, the builder takes the path on to the bench at the water)
+  const F = SEEUFER, [lu, lv] = F.inv(LAKE.x, LAKE.z), D = Math.hypot(lu, lv - 16), reach = Math.max(10, D - LAKE.radius - 20), eu = lu / D, ev = (lv - 16) / D
+  road('seeweg', 'path', 1.6, 'seeufer', via(F, [[0, 8.6], [0, 16], [eu * reach * 0.5 + 3, 16 + ev * reach * 0.5], [eu * reach, 16 + ev * reach]]))
 }
 if (CHAPEL) road('chapelPath', 'path', 1.5, 'chapel', via(CHAPEL, [[-52, 16], [-46, 40], [-34, 72], [-18, 104], [-6, 122], [0, 127]]))
 if (FORSTHAUS) road('forstTrack', 'track', 3.0, 'forsthaus', via(FORSTHAUS, [[3, 54], [-8, 38], [-36, 29], [-84, 27], [-124, 31], [-150, 42]]), { landing: 'end' })

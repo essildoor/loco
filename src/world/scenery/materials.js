@@ -29,7 +29,7 @@ function load(loader, path, srgb, aniso, size = 0) {
       if (size && t.image.width > size) {
         // a map that does not need its full size on the graphics card (normal maps of roofs and road surfaces)
         const c = document.createElement('canvas'); c.width = c.height = size
-        c.getContext('2d').drawImage(t.image, 0, 0, size, size)
+        c.getContext('2d', { willReadFrequently: true }).drawImage(t.image, 0, 0, size, size)
         t.dispose(); t = new THREE.CanvasTexture(c); t.name = path
       }
       t.wrapS = t.wrapT = THREE.RepeatWrapping
@@ -48,7 +48,7 @@ export const decalUV = (name) => regions[name]
 
 function buildAtlas() {
   const cv = document.createElement('canvas'); cv.width = AW; cv.height = AH
-  const g = cv.getContext('2d')
+  const g = cv.getContext('2d', { willReadFrequently: true })     // kept in main memory: it is only a texture source
   g.fillStyle = '#777'; g.fillRect(0, 0, AW, AH)
   let sx = 0, sy = 0, rowH = 0
   // regions are queued and packed tallest first (shelves), which keeps the atlas 2048 x 1536

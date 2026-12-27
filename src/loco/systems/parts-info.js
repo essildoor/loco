@@ -52,7 +52,7 @@ const P = [
   ['pantoAirPipe', 'air', 'Pantograph air line', 'A thin copper pipe along the roof edge taking air to the pantograph drives and to the main circuit breaker.'],
   ['horn', 'air', 'Horns', 'Two air horns, a high and a low note.'],
   // ---- cooling ----
-  ['coolingTower1', 'cooling', 'Cooling tower 1', 'Outside air comes in through the side grille and passes two radiators, one after the other: first the coolant of converter 1, then the transformer oil. A hood leads the warm air to the fan in the roof.'],
+  ['coolingTower1', 'cooling', 'Cooling tower 1', 'Outside air comes in through the grilles in the roof edge and passes two radiators, one after the other: first the coolant of converter 1, then the transformer oil. A hood leads the warm air to the fan in the roof.'],
   ['coolingTower2', 'cooling', 'Cooling tower 2', 'The same again for the second oil circuit and for the coolant of converter 2.'],
   ['roofFan1', 'cooling', 'Roof fan 1', 'The fan of cooling tower 1. It draws the air through the radiators and blows it out upwards. It turns faster the hotter the oil and coolant are.'],
   ['roofFan2', 'cooling', 'Roof fan 2', 'The fan of cooling tower 2.'],
@@ -62,7 +62,7 @@ const P = [
   ['coolantPump1', 'cooling', 'Converter coolant circuit 1', 'A pump pushes a water and antifreeze mix through cooled plates under the power semiconductors and on to the radiator in the tower.'],
   ['coolantPump2', 'cooling', 'Converter coolant circuit 2', 'A pump pushes a water and antifreeze mix through cooled plates under the power semiconductors and on to the radiator in the tower.'],
   ['coolantPipes', 'cooling', 'Coolant pipes', 'Flow and return pipes between a traction converter and the water cooler in its tower.'],
-  ...[1, 2, 3, 4].map(n => ['motorBlower' + n, 'cooling', 'Traction motor blower ' + n, 'A radial fan that draws filtered air from outside and blows it down a duct through traction motor ' + n + ', which would overheat without it.']),
+  ...[1, 2, 3, 4].map(n => ['motorBlower' + n, 'cooling', 'Traction motor blower ' + n, 'A radial fan that draws air through the roof-edge grille and a filter and blows it down a duct through traction motor ' + n + ', which would overheat without it.']),
   // ---- auxiliaries ----
   ['battery', 'aux', 'Battery (110 V)', 'Nickel-cadmium cells in two boxes under the floor. They power the controls, the lights and the auxiliary compressor before the pantograph is up.'],
   ['batteryCharger', 'aux', 'Battery charger', 'Once the auxiliary converter runs, the charger feeds the whole 110 V system and recharges the battery.'],

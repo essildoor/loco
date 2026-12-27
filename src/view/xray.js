@@ -28,7 +28,7 @@ export function createXray(ctx) {
   const canvas = ctx.pointerTarget || renderer.domElement
   const partInfo = new Map(); for (const p of ctx.parts || []) partInfo.set(p.id, p)
   const sysById = new Map(SYSTEMS.map(s => [s.id, s]))
-  for (const s of SYSTEMS) { s.rampCss = RAMP_CSS; s.alsoSet = new Set(s.also || []) }
+  for (const s of SYSTEMS) { s.rampCss = RAMP_CSS; s.alsoSet = new Set(s.also || []); s.fadeSet = new Set(s.fade || []) }
   const shared = makeShared()
   const camera = new THREE.PerspectiveCamera(FOV, 16 / 9, 0.5, 700); camera.layers.set(LAYER); camera.name = 'xrayCamera'
   const rig = new THREE.Group(); rig.name = 'xrayRig'; rig.visible = false; locoRoot.add(rig)
@@ -73,7 +73,8 @@ export function createXray(ctx) {
     if (o.isMesh && !o.userData.xrayOverlay) entries.push({ o, sys, shell, chain, encl: !!o.userData.enclosure, skip: skipMesh(o), proxy: null })
     for (let i = 0; i < o.children.length; i++) collect(o.children[i], sys, shell, chain)
   }
-  const isSolid = e => !e.shell && (e.sys === S.id || e.chain.some(p => S.alsoSet.has(p)))
+  const isFaded = e => e.shell || (S.fadeSet.size > 0 && e.chain.some(p => S.fadeSet.has(p)))       // `fade`: shell in this view only
+  const isSolid = e => !isFaded(e) && (e.sys === S.id || e.chain.some(p => S.alsoSet.has(p)))
   function makeProxy(m) {
     const p = m.isInstancedMesh ? new THREE.InstancedMesh(m.geometry, ghostOther, m.count) : new THREE.Mesh(m.geometry, ghostOther)
     if (m.isInstancedMesh) p.instanceMatrix = m.instanceMatrix
@@ -92,7 +93,7 @@ export function createXray(ctx) {
       if (real) { e.o.layers.enable(LAYER); pickList.push(e.o) } else e.o.layers.disable(LAYER)
       if (e.skip) continue
       if (!e.proxy) e.proxy = makeProxy(e.o)
-      e.proxy.material = real ? rim : solid ? glass : e.shell ? ghostShell : ghostOther
+      e.proxy.material = real ? rim : solid ? glass : isFaded(e) ? ghostShell : ghostOther
       e.proxy.renderOrder = real ? 6 : 0
       if (solid && !real) pickList.push(e.proxy)
     }
@@ -187,6 +188,41 @@ export function createXray(ctx) {
     ar.mat.color.setHex(color)
   }
 
+  // ---------- brake pads (air view) ----------
+  // The exterior's callipers are one rigid mesh each. In this view a bright pad pair per calliper stands off the disc
+  // (the clearance drawn large enough to see) and closes on it as the brake cylinder pressure rises.
+  let pads = null
+  const DISC_IN = 0.696, DISC_OUT = 0.799, PAD_OPEN = 0.05
+  function buildPads() {
+    const geo = new THREE.BoxGeometry(0.026, 0.23, 0.16)
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })
+    const list = []
+    for (let n = 1; n <= 8; n++) {
+      const cal = findPart('brakeCaliper' + n); if (!cal?.isMesh) continue
+      if (!cal.geometry.boundingBox) cal.geometry.computeBoundingBox()
+      cal.geometry.boundingBox.getCenter(v)
+      const s = Math.sign(v.x) || 1, z = 1.5 + (v.z > 1.5 ? 0.42 : -0.42)
+      for (const out of [1, -1]) {
+        const m = new THREE.Mesh(geo, mat); m.userData.xrayOverlay = true; m.layers.set(LAYER); m.name = 'xrayPad'; m.renderOrder = 7
+        m.position.set(0, 0.625, z)
+        list.push({ m, cal, s, x: out > 0 ? DISC_OUT + 0.014 : DISC_IN - 0.014, out })
+      }
+    }
+    return { list, mat, on: false }
+  }
+  function attachPads(on) {
+    if (!pads || pads.on === on) return
+    pads.on = on
+    for (const p of pads.list) { if (on) p.cal.add(p.m); else p.m.removeFromParent() }
+  }
+  const padCol = new THREE.Color(), padIdle = new THREE.Color(0x8098aa)
+  function updatePads(state) {
+    if (!pads || !pads.on) return
+    const c = state.brakeCyl || 0, a = Math.min(1, c / 0.5), gap = PAD_OPEN * (1 - a * a * (3 - 2 * a))
+    for (const p of pads.list) p.m.position.x = p.s * (p.x + p.out * gap)
+    pads.mat.color.copy(padIdle).lerp(padCol.setHex(COLORS.BRAKE), a)
+  }
+
   // ---------- sand (air view) ----------
   let sand = null
   function buildSand() {
@@ -268,7 +304,8 @@ export function createXray(ctx) {
   function preset(opts = {}) {
     const c = S.cam || {}
     goal.az = opts.az ?? c.az ?? 50; goal.el = opts.el ?? c.el ?? 18; goal.dist = opts.dist ?? fitDist() * (c.zoom || 1)
-    goal.tx = 0; goal.ty = c.ty ?? 2.0; goal.tz = 0
+    const t = opts.target
+    goal.tx = t?.[0] ?? 0; goal.ty = t?.[1] ?? c.ty ?? 2.0; goal.tz = t?.[2] ?? 0
   }
   function placeCamera(dt) {
     const k = 1 - Math.exp(-dt * 7)
@@ -382,6 +419,8 @@ export function createXray(ctx) {
     if (sys.arrows && !arrows) arrows = buildArrows()
     if (arrows) arrows.g.visible = !!sys.arrows
     if (id === 'air' && !sand) sand = buildSand()
+    if (id === 'air' && !pads) pads = buildPads()
+    attachPads(id === 'air')
     if (sand && id !== 'air') sand.pts.visible = false
     ui.setSystem(sys); buildLabels(); ui.showCard(null)
     W = H = 0
@@ -395,7 +434,7 @@ export function createXray(ctx) {
   }
   function exit() {
     if (!active) return
-    clearGlows(); restore(); release()
+    clearGlows(); restore(); release(); attachPads(false)
     if (flowSets.has(active)) flowSets.get(active).group.visible = false
     rig.visible = false; ui.show(false)
     active = null; S = null; ease = null
@@ -451,6 +490,7 @@ export function createXray(ctx) {
     stage.scroll = (stage.scroll - (state.speed || 0) * dt) % 0.6
     stage.sleepers.position.z = stage.scroll
     if (sand) updateSand(state, time)
+    updatePads(state)
     if (arrows && S.arrows) {
       const dir = state.direction || Math.sign(state.speed) || 1, te = state.te || 0, fd = Math.sign(te) * dir || 1
       const col = te < 0 ? COLORS.REGEN : COLORS.FORCE, bf = state.brakeForce || 0, bd = -(Math.sign(state.speed) || dir)

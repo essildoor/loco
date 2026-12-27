@@ -227,7 +227,7 @@ export const SYSTEMS = [
   },
   {
     id: 'cooling', name: 'Cooling', sub: 'oil · coolant · air', color: '#5fe0c0', cam: { az: 56, el: 22 },
-    blurb: 'Losses turn into heat in the transformer, the converters and the motors, and it all has to go outside. Pumps move the hot transformer oil and the converter coolant up to the radiators in the two cooling towers; the roof fans draw outside air in through the side grilles, through the radiators, and blow it out upwards. Four blowers push filtered air down ducts through the traction motors.',
+    blurb: 'Losses turn into heat in the transformer, the converters and the motors, and it all has to go outside. Pumps move the hot transformer oil and the converter coolant up to the radiators in the two cooling towers; the roof fans draw outside air in through the grilles in the roof edge, through the radiators, and blow it out upwards. Four blowers push filtered air down ducts through the traction motors.',
     status: s => (!live.dc(s) ? 'Everything is switched off and cold: the pumps and fans start once the main circuit breaker is closed.'
       : 'Oil ' + degC(s.temps?.transformerOil) + ', converter coolant ' + degC(s.temps?.converter) + ', motors ' + degC(s.temps?.motors) + '. Tower fans at ' + pct(s.fans?.cooling) + ', motor blowers at ' + pct(s.fans?.motorBlowers) + '.'),
     readouts: s => [['Transformer oil', degC(s.temps?.transformerOil)], ['Converter coolant', degC(s.temps?.converter)], ['Traction motors', degC(s.temps?.motors)], ['Tower fans', pct(s.fans?.cooling)], ['Motor blowers', pct(s.fans?.motorBlowers)]],
@@ -294,6 +294,7 @@ export const SYSTEMS = [
     legend: [['Tractive force', FORCE], ['Electric braking force', REGEN], ['Friction braking force', BRAKE]],
     labels: ['bogieFrame1', 'suspension1', 'tractionRod1', 'tractionRod2', 'underframe', 'wheelset1', 'wheelset4', 'motor2', 'gearbox2', 'body', 'buffers', 'coupler'],
     also: ['wheelset1', 'wheelset2', 'wheelset3', 'wheelset4', 'motor1', 'motor2', 'motor3', 'motor4', 'gearbox1', 'gearbox2', 'gearbox3', 'gearbox4'],
+    fade: ['underframe', 'floorPan'],        // ghosted here, or the bogies and the traction rods hide behind the frame
     flows: mechFlows(),
     glows: [],
     arrows: true,

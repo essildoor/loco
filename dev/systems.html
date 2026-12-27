@@ -6,7 +6,7 @@
 // Dev page of the `systems` module: equipment + system views.
 // ?view=hv|traction|air|cooling|aux|mech|none   state: &panto=1|2|3&mcb=1&power=3000&speed=20&brakeCyl=2&comp=1&sand=1&battery=0
 // ?cam=x,y,z&look=x,y,z (normal view)   &card=<partId> (open an info card)   &standin=1 (force the stand-in exterior)
-// &hide=shell (normal view without the body)   &az=..&el=..&dist=.. (view camera)
+// &hide=shell (normal view without the body)   &az=..&el=..&dist=..&look=x,y,z (view camera)
 import * as THREE from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -59,7 +59,7 @@ try {
   const xrayUrl = '/src/view/' + 'xray.js', m = await import(/* @vite-ignore */ xrayUrl)
   xray = m.createXray({ scene, renderer, locoRoot, parts: systems.parts, getState: () => state, getPlayerCamera: () => camera })
   document.body.append(xray.dom)
-  if (view !== 'none') { xray.enter(view, { instant: true, az: q.has('az') ? +q.get('az') : undefined, el: q.has('el') ? +q.get('el') : undefined, dist: q.has('dist') ? +q.get('dist') : undefined }); controls.enabled = false }
+  if (view !== 'none') { xray.enter(view, { instant: true, az: q.has('az') ? +q.get('az') : undefined, el: q.has('el') ? +q.get('el') : undefined, dist: q.has('dist') ? +q.get('dist') : undefined, target: q.has('look') ? vec('look') : undefined }); controls.enabled = false }
   if (q.get('card')) xray.showCard(q.get('card'))
 } catch (e) { if (view !== 'none') throw e; console.warn('xray not loaded:', e.message) }
 

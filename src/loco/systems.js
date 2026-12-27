@@ -7,7 +7,7 @@
 // ASSUMPTION: the auxiliary converter is fed from the DC link of traction converter 2 (as on the prototype);
 //   the sim has one `auxConverterOn` flag, which is all the views need.
 import * as THREE from 'three'
-import { makeMaterials } from './systems/build.js'
+import { makeMaterials, PB } from './systems/build.js'
 import { BAYS, FRONT, WALL, FLOOR, HEIGHT, bp } from './systems/layout.js'
 import { buildMachineRoom, buildRoomShell } from './systems/machine-room.js'
 import { buildUnderfloor } from './systems/underfloor.js'
@@ -72,7 +72,24 @@ function makeAtlas() {
   return { tex, uv }
 }
 
+function floorTexture() {
+  const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N
+  const c = cv.getContext('2d')
+  c.fillStyle = '#9a9d9f'; c.fillRect(0, 0, N, N)
+  let seed = 77; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
+  for (let i = 0; i < 2600; i++) { const v = 110 + rnd() * 70; c.fillStyle = `rgba(${v},${v},${v},0.25)`; c.fillRect(rnd() * N, rnd() * N, 1 + rnd() * 3, 1 + rnd() * 2) }   // scuffs
+  // five-bar style lozenges, alternating direction, 4 x 4 per tile
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+    c.save(); c.translate(i * 64 + 32, j * 64 + 32); c.rotate((i + j) % 2 ? Math.PI / 4 : -Math.PI / 4)
+    const g = c.createRadialGradient(0, 0, 1, 0, 0, 24); g.addColorStop(0, '#dcdedf'); g.addColorStop(0.6, '#c2c5c7'); g.addColorStop(1, 'rgba(160,163,165,0)')
+    c.fillStyle = g; c.beginPath(); c.ellipse(0, 0, 23, 6.5, 0, 0, Math.PI * 2); c.fill(); c.restore()
+  }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
+  return t
+}
+
 export function createSystems() {
+  let floorMat = null
   const group = new THREE.Group(); group.name = 'systems'
   const mats = makeMaterials()
   const atlas = makeAtlas()
@@ -94,17 +111,28 @@ export function createSystems() {
   }
 
   group.add(buildRoomShell(ctx))
+  // floor: aluminium tread plate (raised lozenges), one texture for colour and relief
+  {
+    const tex = floorTexture(); tex.repeat.set(2 * WALL / 0.24, 13.76 / 0.24)
+    const mat = mats.make('sys-pbr-floor', true, { map: tex, bumpMap: tex, bumpScale: 1.6 })
+    const b = new PB({ pbr: mat }); b.box('f', 0xd0d2d3, 2 * WALL, 0.03, 13.76, 0, FLOOR - 0.015, 0)
+    const f = b.build(null, null); f.name = 'floorPlate'; f.userData.shell = true; group.add(f)
+    floorMat = mat
+  }
   group.add(buildMachineRoom(ctx))
   const under = buildUnderfloor({ ...ctx, mats: { pbr: mats.outside } })
   group.add(under.root)
   group.add(buildRuns(ctx))
 
   // decals
-  const plateMat = new THREE.MeshStandardMaterial({ map: atlas.tex, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  const plateMat = mats.make('sys-pbr-plates', true, { map: atlas.tex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(dNor, 3))
     g.setAttribute('uv', new THREE.Float32BufferAttribute(dUv, 2)); g.setIndex(dIdx)
+    const nv = dPos.length / 3, col = new Float32Array(nv * 3).fill(1), mr = new Float32Array(nv * 4)
+    for (let i = 0; i < nv; i++) mr[i * 4 + 1] = 0.65
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('mr', new THREE.BufferAttribute(mr, 4))
     const m = new THREE.Mesh(g, plateMat)
     m.name = 'equipmentPlates'; m.userData.noShadow = true; m.userData.shell = true; group.add(m)
   }
@@ -122,10 +150,9 @@ export function createSystems() {
   // aisle lighting: five fittings on the ceiling, two real lights
   const lightMat = new THREE.MeshStandardMaterial({ color: 0xdadad6, emissive: 0xfff1dc, emissiveIntensity: 0, roughness: 0.5 })
   const lights = new THREE.Group(); lights.name = 'aisleLights'; lights.userData.system = 'aux'; lights.userData.part = 'aisleLights'
-  const fit = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.025, 0.85), lightMat, 5)
+  const fit = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.02, 1.1), lightMat, 5)
   { const m4 = new THREE.Matrix4(); [-5.5, -2.75, 0, 2.75, 5.5].forEach((z, i) => { m4.makeTranslation(0, 3.408, z); fit.setMatrixAt(i, m4) }) }
   lights.add(fit)
-  const pls = [-4.6, 0, 4.6].map(z => { const l = new THREE.PointLight(0xfff1dc, 0, 9, 1.5); l.position.set(0, 3.3, z); lights.add(l); return l })
   group.add(lights)
 
   // nothing inside the body needs to be drawn into the shadow map (src/main.js honours userData.noShadow);
@@ -149,8 +176,15 @@ export function createSystems() {
   // ---- animation ----
   const rot = ctx.rotors.map(r => ({ ...r, v: 0 }))
   let ledState = -1, lit = 0, sceneRef = null, envSeen
-  const insideMats = [mats.pbr, plateMat, lightMat, leds.bat, leds.mcb, leds.aux]
-  const INSIDE_SKY = 0.2        // how much of the sky's light reaches the closed machine room
+  const insideMats = [mats.pbr, floorMat, plateMat, lightMat, leds.bat, leds.mcb, leds.aux]
+  // Calibrated in the main page (ACES, exposure 0.6, bloom, ambient occlusion), not on the dev page.
+  // The strip lights are not real lights: a light 0.4 m from a cabinet front burns it out, and every real light costs
+  // the whole scene. The inside materials compute them (build.js `roomLight`); the fittings only glow.
+  const INSIDE_SKY = 0.1         // how much of the sky's light reaches the closed machine room
+  const ROOM_LIGHT = 1.55        // strength of the strip lights in the inside materials
+  const LAMP_GLOW = 2.2          // emissive of the fittings themselves
+  const LAMP_COLOR = new THREE.Color(0xfff0dc)
+  const inv = new THREE.Matrix4()
   function update(state, dt) {
     // scene.environment lights everything as if there were no walls, and since three r163 a material can only turn
     // it down for itself when it carries the map: so the inside materials take the scene's map, dimmed
@@ -159,6 +193,7 @@ export function createSystems() {
       envSeen = sceneRef.environment
       for (let i = 0; i < insideMats.length; i++) { const m = insideMats[i]; m.envMap = envSeen; m.envMapIntensity = INSIDE_SKY * (sceneRef.environmentIntensity ?? 1); m.needsUpdate = true }
     }
+    mats.uniforms.uLocoInv.value.copy(inv.copy(group.matrixWorld).invert())
     if (!state) return
     const fans = state.fans
     for (let i = 0; i < rot.length; i++) {
@@ -177,8 +212,8 @@ export function createSystems() {
     const want = state.batteryOn ? 1 : 0
     if (lit !== want) {
       lit += Math.sign(want - lit) * Math.min(Math.abs(want - lit), dt * 6)
-      lightMat.emissiveIntensity = lit * 1.3
-      for (let i = 0; i < pls.length; i++) pls[i].intensity = lit * 4.2
+      lightMat.emissiveIntensity = lit * LAMP_GLOW
+      mats.uniforms.uRoom.value.copy(LAMP_COLOR).multiplyScalar(lit * ROOM_LIGHT)
     }
   }
 

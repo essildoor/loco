@@ -3,7 +3,7 @@
 // z along the loco (see layout.js `bp`).
 import * as THREE from 'three'
 import { PB, C, rng } from './build.js'
-import { BAYS, DEPTH as D, HEIGHT as H, FRONT, FLOOR, WALL, EXT, bp, blowerDuct } from './layout.js'
+import { BAYS, DEPTH as D, HEIGHT as H, FRONT, FLOOR, WALL, EXT, TOWER, bp, blowerDuct } from './layout.js'
 
 function place(g, bay) {
   g.position.set(bay.side * FRONT, FLOOR, bay.zc)
@@ -142,30 +142,32 @@ function converter(ctx, bay, n) {
 }
 
 // ---------- cooling tower ----------
-// The radiators sit high up behind the side grilles; a hood leads the air over the aisle to the roof fan on the
-// centre line (the fan and its outlet are the exterior's `roofFan` parts). Below: pipework and the coolant tank.
+// Outside air comes down from the cant-rail duct behind the radiators, passes them towards the aisle, and a hood
+// leads it over the aisle to the roof fan on the centre line (the fan and its outlet are the exterior's `roofFan`).
+// Below: pipework and the coolant tank.
 function tower(ctx, bay, n) {
   const L = bay.len, g = place(new THREE.Group(), bay)
   const b = new PB(ctx.mats)
   // lower casing with inspection doors
   carcass(b, L, { doors: 2, top: 1.3, louvre: [0.2] })
-  // air box: from the radiators to the aisle edge, then the hood over the aisle (headroom 1.80 m) and the duct into the roof
-  b.box('e', C.cab, 0.7, 0.6, L - 0.02, 0.35, 1.63, 0)
+  // air box from the radiators to the aisle edge, the hood over the aisle (headroom 1.80 m), the duct into the roof
+  b.box('e', C.cab, 0.58, 0.6, L - 0.02, 0.29, 1.63, 0)
   b.box('e', C.cab, 0.76, 0.13, L - 0.02, -0.37, 1.865, 0)
-  for (const z of [-L / 2 + 0.03, L / 2 - 0.03]) b.box('e', C.cab, D - 0.7, 0.6, 0.04, 0.7 + (D - 0.7) / 2, 1.63, z)
-  b.cyl('m', C.galv, 0.5, 0.13, 'y', -FRONT, 1.985, 0, 28, 0.5, true)
+  for (const z of [-L / 2 + 0.03, L / 2 - 0.03]) b.box('e', C.cab, D - 0.58, 0.6, 0.04, 0.58 + (D - 0.58) / 2, 1.63, z)
+  b.box('e', C.cab, 0.02, 0.6, L - 0.02, D - 0.01, 1.63, 0)                                    // back of the intake shaft
+  b.cyl('m', C.galv, 0.5, 0.07, 'y', -FRONT, 1.965, 0, 28, 0.5, true)
   for (let k = 0; k < 6; k++) b.box('m', C.steel, 0.012, 0.02, 0.02, -0.2, 1.795, -L / 2 + 0.15 + k * (L - 0.3) / 5)      // hood fixings
-  // two radiators in series in the air stream: coolant (water / glycol) cooler outside, transformer oil cooler inside
+  // two radiators in series in the air stream: coolant (water / glycol) cooler first, transformer oil cooler second
   const z0 = -L / 2 + 0.1, z1 = L / 2 - 0.19, rw = z1 - z0, zc = (z0 + z1) / 2
-  for (const [x, col] of [[0.97, C.alu], [0.79, C.alu]]) {
-    b.box('m', col, 0.12, 0.44, rw, x, 1.61, zc)
-    b.fins('m', col, 0.14, 0.44, rw, x, 1.61, zc, 'z', Math.round(rw / 0.022))
-    for (const y of [1.365, 1.855]) b.box('p', C.graphite, 0.16, 0.05, rw + 0.02, x, y, zc)
-    b.box('p', C.graphite, 0.16, 0.54, 0.07, x, 1.61, z1 + 0.045)                               // header tank at the pipe end
+  for (const x of [TOWER.waterX, TOWER.oilX]) {
+    b.box('m', C.alu, 0.11, 0.44, rw, x, 1.61, zc)
+    b.fins('m', C.alu, 0.13, 0.44, rw, x, 1.61, zc, 'z', Math.round(rw / 0.022))
+    for (const y of [1.365, 1.855]) b.box('p', C.graphite, 0.15, 0.05, rw + 0.02, x, y, zc)
+    b.box('p', C.graphite, 0.15, 0.54, 0.07, x, 1.61, z1 + 0.045)                               // header tank at the pipe end
   }
-  // coolant expansion tank with sight glass, de-aeration line
-  b.box('p', C.white, 0.3, 0.3, 0.36, 0.55, 1.05, 0.25); b.cyl('p', C.black, 0.04, 0.03, 'y', 0.55, 1.215, 0.25, 10)
-  b.box('p', C.blue, 0.01, 0.16, 0.03, 0.396, 1.05, 0.25)
+  // coolant expansion tank with sight glass
+  b.box('p', C.white, 0.3, 0.3, 0.36, 0.5, 1.05, 0.25); b.cyl('p', C.black, 0.04, 0.03, 'y', 0.5, 1.215, 0.25, 10)
+  b.box('p', C.blue, 0.01, 0.16, 0.03, 0.346, 1.05, 0.25)
   b.build('coolingTower' + n, 'cooling', g)
   ctx.decal(bay, 'KT' + n, 1.14, -L / 4, 0.3, 0.058)
   return g
@@ -176,10 +178,11 @@ function blower(ctx, bay, n) {
   const L = bay.len, g = place(new THREE.Group(), bay)
   const b = new PB(ctx.mats)
   frame(b, L)
-  // intake: filter box under the roof, drawing air from the side-wall grille, round duct down into the fan eye
+  // intake: filter box under the cant-rail duct (the grilles are right above), round duct down into the fan eye
   b.box('m', C.galv, 0.86, 0.5, L - 0.14, 0.58, 1.62, 0)
-  b.box('p', C.filter, 0.03, 0.4, L - 0.26, 0.14, 1.62, 0)
-  for (let k = 0; k < 8; k++) b.box('m', C.galv, 0.012, 0.4, 0.012, 0.122, 1.62, -0.33 + k * 0.094)
+  b.box('p', C.filter, 0.3, 0.03, L - 0.26, 0.84, 1.88, 0)                               // filter mat under the cant-rail duct
+  for (let k = 0; k < 8; k++) b.box('m', C.galv, 0.3, 0.012, 0.012, 0.84, 1.9, -0.33 + k * 0.094)
+  for (const y of [1.5, 1.74]) b.box('m', C.steel, 0.012, 0.03, 0.03, 0.144, y, L / 2 - 0.16)   // access cover catches
   b.cyl('m', C.galv, 0.2, 0.34, 'y', 0.55, 1.2, 0, 18, 0.2, true)
   b.torus('m', C.galv, 0.2, 0.012, 'y', 0.55, 1.08, 0, 18)
   // radial fan: scroll housing (glass in a system view), motor underneath
@@ -281,21 +284,22 @@ function brakeRack(ctx, bay) {
   // anodised manifold panels carry the valves; pipes run behind
   b.box('m', C.alu, 0.05, 1.05, 1.5, 0.42, 1.12, 0)
   b.box('m', C.galv, 0.008, 1.2, 1.7, 0.75, 1.1, 0)
-  const r = rng(7)
+  const r = rng(7), VALVE = 0x8b9094                    // valve bodies: bare cast aluminium
   // distributor valve (control valve of the automatic brake) and two relay valves
-  b.box('p', C.cast, 0.16, 0.26, 0.22, 0.31, 1.35, -0.5); b.cyl('p', C.cast, 0.085, 0.14, 'x', 0.22, 1.35, -0.5, 14)
-  b.cyl('p', C.cast, 0.06, 0.08, 'y', 0.31, 1.52, -0.5, 10)
-  for (const z of [-0.12, 0.2]) { b.cyl('p', C.cast, 0.085, 0.2, 'x', 0.3, 1.38, z, 14); b.cyl('p', C.cast, 0.1, 0.03, 'x', 0.38, 1.38, z, 14); b.cyl('m', C.steel, 0.03, 0.05, 'x', 0.18, 1.38, z, 8) }
+  b.box('m', VALVE, 0.16, 0.26, 0.22, 0.31, 1.35, -0.5); b.cyl('m', VALVE, 0.085, 0.14, 'x', 0.22, 1.35, -0.5, 28)
+  for (const [dy, dz] of [[0.1, 0.08], [0.1, -0.08], [-0.1, 0.08], [-0.1, -0.08]]) b.cyl('m', C.steel, 0.012, 0.012, 'x', 0.226, 1.35 + dy, -0.5 + dz, 6)
+  b.cyl('m', VALVE, 0.06, 0.08, 'y', 0.31, 1.52, -0.5, 20)
+  for (const z of [-0.12, 0.2]) { b.cyl('m', VALVE, 0.085, 0.2, 'x', 0.3, 1.38, z, 28); b.cyl('m', VALVE, 0.1, 0.03, 'x', 0.38, 1.38, z, 28); b.cyl('m', C.steel, 0.03, 0.05, 'x', 0.18, 1.38, z, 14) }
   // electro-pneumatic valves, pressure transducers, isolating cocks with red handles, test points
   for (let k = 0; k < 9; k++) {
     const z = -0.66 + k * 0.165
-    b.box('p', C.black, 0.07, 0.085, 0.06, 0.36, 0.98, z); b.cyl('p', C.cast, 0.024, 0.07, 'x', 0.3, 0.98, z, 8)
+    b.box('p', C.black, 0.07, 0.085, 0.06, 0.36, 0.98, z); b.cyl('m', VALVE, 0.024, 0.07, 'x', 0.3, 0.98, z, 12)
     b.box('m', C.alu, 0.05, 0.05, 0.05, 0.37, 0.8, z)
     if (k % 2) b.cyl('m', C.steel, 0.016, 0.09, 'x', 0.33, 0.8, z, 8)
     else { b.cyl('m', C.brass, 0.022, 0.05, 'x', 0.35, 0.8, z, 8); b.box('p', C.red, 0.012, 0.022, 0.1, 0.31, 0.8, z + 0.03, r() * 0.6, 0, 0) }
     b.cyl('m', C.brass, 0.009, 0.03, 'x', 0.38, 0.68, z, 6)
   }
-  for (const z of [0.5, 0.68]) { b.cyl('p', C.black, 0.05, 0.03, 'x', 0.38, 1.4, z, 16); b.cyl('p', C.white, 0.044, 0.004, 'x', 0.363, 1.4, z, 16) }   // test gauges
+  for (const z of [0.5, 0.68]) { b.cyl('p', C.black, 0.05, 0.03, 'x', 0.38, 1.4, z, 24); b.cyl('p', C.white, 0.044, 0.004, 'x', 0.363, 1.4, z, 24) }   // test gauges
   b.box('p', C.cab, 0.2, 0.3, 0.36, 0.3, 1.72, -0.45)                                         // brake control electronics
   b.box('p', C.black, 0.012, 0.26, 0.3, 0.196, 1.72, -0.45)
   // small reservoirs low down: control, auxiliary and timing reservoirs
@@ -452,8 +456,9 @@ export function buildMachineRoom(ctx) {
 export function buildRoomShell(ctx) {
   const g = new THREE.Group(); g.name = 'machineRoomLining'; g.userData.shell = true
   const b = new PB(ctx.mats), Z = 6.88
-  b.box('r', C.floor, 2 * WALL, 0.03, 2 * Z, 0, FLOOR - 0.015, 0)
   b.box('p', C.white, 0.8, 0.02, 2 * Z, 0, 3.43, 0)                                           // ceiling panel over the aisle
+  // sheet-metal floor of the cant-rail air ducts: closes the room above the cabinets (the intake grilles are above it)
+  for (const s of [-1, 1]) b.box('p', C.cab, 1.07, 0.016, 2 * Z, s * 0.925, 3.456, 0)
   for (const s of [-1, 1]) {
     b.box('p', C.cabDark, 0.02, 1.98, 2 * Z, s * (WALL + 0.012), 2.48, 0)
     b.box('m', C.galv, 0.3, 0.008, 2 * Z - 0.1, s * 0.8, 3.412, 0)                            // cable trays over the cabinets

@@ -16,16 +16,18 @@ export const WHEEL_X = 0.7525, WHEEL_R = 0.625
 // The exterior agent's parts that our cables, pipes and ducts connect to (loco frame).
 export const EXT = {
   motorZ: [5.93, 3.97, -3.97, -5.93], motorY: 0.66,
-  motorCable: [[-0.12, 1.27, 5.79], [0.12, 1.27, 4.11], [-0.12, 1.27, -4.11], [0.12, 1.27, -5.79]],   // top of the motor's cable tails
+  motorCable: [[-0.12, 1.29, 5.79], [0.12, 1.29, 4.11], [-0.12, 1.29, -4.11], [0.12, 1.29, -5.79]],   // top of the motor's cable tails
   bellows: [[-0.30, 1.23, 5.88], [0.30, 1.23, 4.02], [-0.30, 1.23, -4.02], [0.30, 1.23, -5.88]],      // top of the cooling-air bellows
   brushCable: [[-1.02, 1.0, 6.27], [1.02, 1.0, 3.63], [-1.02, 1.0, -3.63], [1.02, 1.0, -6.27]],       // end of the earth brush cable
-  hoseZ: 0.79,                          // brake cylinder hose end: |z| further out than its axle, at x = +-0.88, y = 0.865
+  hoseZ: 0.83,                          // brake cylinder hose end: |z| further out than its axle, at x = +-0.88, y = 0.865
   vcb: [-0.05, 4.05, 2.2],
   hvBushing: [0.22, 3.56, 1.62],        // roof bushing: the HV cable leaves the roof here
   pantoBase: [[0, 3.8, 6.6], [0, 3.8, -6.6]],
   roofFan: [-1.35, -3.75],              // cooling tower outlets on the centre line of the roof well (z)
   rodBody: [3.06, -3.06], rodBogie: [4.75, -4.75], rodY: 0.27,   // traction rods: body pin, bogie pin
-  grilleY: [2.88, 3.36],
+  // air intakes: louvred panels in the inclined cant rail above the side wall, both sides, |z| in these ranges;
+  // behind them the cant rail is an air duct along the whole machine room
+  cantGrilles: [[3.74, 5.06], [5.14, 6.46]], cantMid: [1.385, 3.625], cantDuct: [1.26, 3.56],
 }
 
 // side: +1 = left (+X), -1 = right. z0 > z1 (front to rear).
@@ -149,11 +151,13 @@ R.vcbAir = { sys: 'air', part: 'pantoAirPipe', r: 0.008, col: 'copper', mat: 'm'
 // Cooling: transformer oil <-> oil coolers; converter coolant <-> water coolers. Both towers stand on the left, their
 // radiators high up behind the side grilles; the pipes come up inside the tower casing.
 const [op1, op2] = UNDER.oilPump, t1 = BAYS.tower1.zc, t2 = BAYS.tower2.zc, RY = FLOOR + 1.42     // RY: cooler header height
+export const TOWER = { oilX: 0.66, waterX: 0.84 }        // bay-local depth of the two radiator cores
+const OX = FRONT + TOWER.oilX, OY = FLOOR + 1.36            // oil pipes come up under the oil cooler
 const OIL = { sys: 'cooling', part: 'oilPipes', r: 0.04, col: 'graphite', mat: 'p', bend: 0.1 }
-R.oilSupply1 = { ...OIL, pts: [op1, [1.0, op1[1], op1[2]], [1.0, RY, op1[2]], [1.2, RY, op1[2]]] }
-R.oilReturn1 = { ...OIL, pts: [[1.2, RY, t1 + 0.3], [1.0, RY, t1 + 0.3], [1.0, 1.14, t1 + 0.3], [0.6, 1.14, t1 + 0.3], [0.6, T.y1 + 0.02, t1 + 0.3]] }
-R.oilSupply2 = { ...OIL, pts: [op2, [op2[0], 1.26, op2[2]], [op2[0], 1.26, t2 + 0.55], [1.0, 1.26, t2 + 0.55], [1.0, RY, t2 + 0.55], [1.2, RY, t2 + 0.55]] }
-R.oilReturn2 = { ...OIL, pts: [[1.2, RY, t2 + 0.25], [1.0, RY, t2 + 0.25], [1.0, 1.36, t2 + 0.25], [0.45, 1.36, t2 + 0.25], [0.45, 1.36, -1.2], [0.45, T.y1 + 0.02, -1.2]] }
+R.oilSupply1 = { ...OIL, pts: [op1, [OX, op1[1], op1[2]], [OX, OY, op1[2]]] }
+R.oilReturn1 = { ...OIL, pts: [[OX, OY, t1 + 0.3], [OX, 1.14, t1 + 0.3], [0.6, 1.14, t1 + 0.3], [0.6, T.y1 + 0.02, t1 + 0.3]] }
+R.oilSupply2 = { ...OIL, pts: [op2, [op2[0], 1.26, op2[2]], [op2[0], 1.26, t2 + 0.55], [OX, 1.26, t2 + 0.55], [OX, OY, t2 + 0.55]] }
+R.oilReturn2 = { ...OIL, pts: [[OX, OY, t2 + 0.25], [OX, 1.36, t2 + 0.25], [0.45, 1.36, t2 + 0.25], [0.45, 1.36, -1.2], [0.45, T.y1 + 0.02, -1.2]] }
 const COOL = { sys: 'cooling', part: 'coolantPipes', r: 0.026, col: 'steel', mat: 'm' }
 const cs1 = bp('converter1', 0.92, 1.72, -0.7), cr1 = bp('converter1', 0.84, 1.6, -0.7), h1 = t1 + 0.71
 R.coolantS1 = { ...COOL, pts: [cs1, [cs1[0], cs1[1], h1], [cs1[0], RY, h1]] }
@@ -194,9 +198,12 @@ export const ROUTES = R
 
 // Air streams (system view only, no geometry): cooling towers and motor blowers
 export const AIR = {}
+// outside air comes in through the cant-rail grilles (rear pair on the left), runs along the cant duct to each tower,
+// down behind the radiators, through them, and out through the roof fan
 EXT.roofFan.forEach((z, i) => {
-  AIR['towerIn' + (i + 1)] = [[2.7, 3.12, z], [1.56, 3.12, z], [1.12, 3.12, z]]
-  AIR['towerOut' + (i + 1)] = [[1.12, 3.12, z], [0.45, 3.2, z], [0, 3.42, z], [0, 3.8, z], [0, 5.1, z]]
+  const [gx, gy] = EXT.cantMid, [dx, dy] = EXT.cantDuct, zg = -(i ? 4.1 : 4.75)
+  AIR['towerIn' + (i + 1)] = [[gx + 1.0, gy + 0.9, zg], [gx, gy, zg], [dx, dy, zg + 0.25], [dx, dy, z + 0.2], [1.36, 3.3, z], [1.3, 3.1, z]]
+  AIR['towerOut' + (i + 1)] = [[1.3, 3.1, z], [0.6, 3.14, z], [0.05, 3.36, z], [0, 3.8, z], [0, 5.1, z]]
 })
 // blower n -> duct -> motor n: the duct's centre line (also built as real ducting by the blower)
 export function blowerDuct(n) {
@@ -207,7 +214,7 @@ export function blowerDuct(n) {
 }
 for (let n = 1; n <= 4; n++) {
   const id = 'blower' + n, b = BAYS[id], top = bp(id, 0.55, 1.5, 0)
-  AIR['blowerIn' + n] = [[b.side * 2.5, 3.12, b.zc], [b.side * 1.56, 3.12, b.zc], [top[0], 3.12, b.zc], [top[0], 2.45, b.zc]]
+  AIR['blowerIn' + n] = [[b.side * (EXT.cantMid[0] + 0.9), EXT.cantMid[1] + 0.8, b.zc], [b.side * EXT.cantMid[0], EXT.cantMid[1], b.zc], [b.side * 1.22, 3.38, b.zc], [top[0], 3.2, b.zc], [top[0], 2.45, b.zc]]
   const d = blowerDuct(n), e = d[d.length - 1]
   AIR['blowerOut' + n] = d.concat([[e[0], 0.5, e[2]]])
 }

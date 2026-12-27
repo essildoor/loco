@@ -2,17 +2,16 @@
 // frame (interior envelope x +-1.38, y 1.50 ... 3.50, z 6.90 ... 9.05, windscreen ahead at +Z); the coordinator
 // rotates the cab 2 instance by 180 degrees about Y.
 //
-// Layout (driver sits LEFT of the centre line, at x = +0.45, as in the Vectron):
-//   desk front edge z = 8.12, top y = 2.30; instrument band on an arc of 0.86 m around the driver's eye:
+// Layout (driver sits RIGHT of the centre line, at x = -0.45, as on the real Vectron: wall at the right elbow):
+//   desk front edge z = 8.12, top y = 2.30; instrument band on an arc of 0.86 m around the driver's eye, left to right:
 //   indicator lamps | timetable (EBuLa) | diagnostics | driving display | train protection | brake gauges.
-//   left wing: power / el. brake lever, AFB lever, direction switch + key.  right wing: driver's brake valve,
-//   direct brake, emergency stop, horn, radio.  front edge: push-button row.  footrest: Sifa pedal.
-//   rear wall, driver's side: switch cabinet with the battery main switch (cab 1 only) and Sifa isolating switch.
+//   left wing (towards the cab centre): power / el. brake lever, AFB lever, direction switch + key; beyond it the second
+//   man's side table with the radio and handset.  right wing (wall side): driver's brake valve, direct brake, emergency
+//   stop, horn.  front edge: push-button row.  footrest: Sifa pedal.
+//   rear wall behind the driver: switch cabinet with the battery main switch (cab 1 only) and Sifa isolating switch.
 //
 // The bulkhead door to the machine room is a control: id 'door:bulkhead:<cabNo>' (toggle); the coordinator sets
 //   leaf.userData.open (0 | 1, default 1) and update() swings the leaf (open: against the aisle wall, x = +0.31 ... +0.36).
-// KNOWN DEVIATION: on the real Vectron the driver sits on the RIGHT of the cab (wall at the right elbow, second man's
-//   console and radio to the left). This model has the mirror arrangement (seat at x = +0.45, the left side).
 // ASSUMPTION: desk lamps and button lamps are live only in the active cab (state.activeCab === cabNo, battery on);
 //   the displays also boot while no cab is active yet, so the boot sequence is seen whatever the sim's order is.
 // ASSUMPTION: momentary controls read as truthy in sim.controls[id] while held (horn, sander, Sifa pedal).
@@ -113,9 +112,9 @@ export function createCab(cabNo = 1) {
     walkRects: [
       { min: [-1.24, 7.08], max: [1.24, 7.30] },      // the cross passage behind the driver's seat, door to door
       { min: [-0.22, 6.85], max: [0.22, 7.30] },      // through the bulkhead door into the machine room aisle
-      { min: [-1.24, 7.08], max: [-0.72, 7.97] },     // second man's side, up to the side table
-      { min: [-0.72, 7.30], max: [0.08, 7.58] },      // beside the driver's seat (the way into the seat)
-      { min: [0.93, 7.08], max: [1.24, 7.56] },       // inside the left door
+      { min: [0.72, 7.08], max: [1.24, 7.97] },       // second man's side (left), up to the side table
+      { min: [-0.08, 7.30], max: [0.72, 7.58] },      // beside the driver's seat (the way into the seat)
+      { min: [-1.24, 7.08], max: [-0.93, 7.56] },     // inside the right door
     ],
     door,                             // the bulkhead door leaf (userData.open 0 | 1)
     controls: cx.controls,            // every Object3D that carries userData.control (for tests and the coordinator)

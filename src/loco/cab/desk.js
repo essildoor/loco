@@ -6,7 +6,8 @@ import { decal } from './labels.js'
 import { button, lever, rotary, mushroom, lampBlock, gauge, scalePlate, twoLine, label, plate, screw, ctlGroup, blink, gateY } from './controls.js'
 
 const D2R = Math.PI / 180
-export const DX = 0.45, DZ = 7.74       // the driver's reference point in plan (the seated eye)
+export const DX = -0.45, DZ = 7.74      // the driver's reference point in plan (the seated eye): RIGHT of the centre line,
+//                                          as on the real machine (wall at the right elbow, second man's console to the left)
 export const DESK_Y = 2.30, FLOOR = 1.50
 const R_PANEL = 0.86, PANEL_Y = 2.452, TILT = 20 * D2R
 const FACETS = { lamps: 44, d1: 25.5, d2: 8.5, d3: -8.5, d4: -25.5, gauges: -44 }
@@ -25,9 +26,9 @@ export function buildDesk(cx, displayTextures) {
   const b = cx.batch, top = (x, z, yaw = 0) => frameFlat(x, DESK_Y, z, yaw * D2R)
 
   // ---- the console body -----------------------------------------------------------------------------------------
-  const TOP = [[1.38, 7.76], [1.07, 7.80, 0.05], [0.75, 8.12, 0.06], [0.15, 8.12, 0.06], [-0.17, 7.80, 0.05], [-0.50, 7.76, 0.04], [-0.50, 8.17, 0.03], [-1.38, 8.17], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70]]
+  const TOP = [[-1.38, 7.76], [-1.07, 7.8, 0.05], [-0.75, 8.12, 0.06], [-0.15, 8.12, 0.06], [0.17, 7.8, 0.05], [0.5, 7.76, 0.04], [0.5, 8.17, 0.03], [1.38, 8.17], [1.38, 8.7], [1.06, 9.04], [-1.06, 9.04], [-1.38, 8.7]]
   b.add('aux/deskDark', extrudePlan(TOP, 2.24, DESK_Y, { bevel: 0.014 }))
-  const BODY = [[1.38, 7.80], [1.085, 7.835, 0.04], [0.80, 8.12, 0.02], [0.80, 8.74], [0.10, 8.74], [0.10, 8.12, 0.02], [-0.185, 7.835, 0.04], [-0.47, 7.80, 0.03], [-0.47, 8.21, 0.02], [-1.38, 8.21], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70]]
+  const BODY = [[-1.38, 7.8], [-1.085, 7.835, 0.04], [-0.8, 8.12, 0.02], [-0.8, 8.74], [-0.1, 8.74], [-0.1, 8.12, 0.02], [0.185, 7.835, 0.04], [0.47, 7.8, 0.03], [0.47, 8.21, 0.02], [1.38, 8.21], [1.38, 8.7], [1.06, 9.04], [-1.06, 9.04], [-1.38, 8.7]]
   b.add('aux/pedestal', extrudePlan(BODY, FLOOR, 2.245))
   b.add('aux/seam', extrudePlan(BODY.map(p => [p[0], p[1] + 0.012, p[2]]), FLOOR, FLOOR + 0.09))          // recessed kick strip
   // instrument band: riser, back shell, hood, end cheeks
@@ -36,14 +37,14 @@ export function buildDesk(cx, displayTextures) {
   b.add('aux/dashTop', extrudePlan(arcBand(0.832, 0.957, -ARC - 0.6, ARC + 0.6, 36), 2.556, 2.582, { bevel: 0.009 }))
   // silver dash cover from the instrument band to the windscreen, with the demister slots
   {
-    const pts = [[1.38, 8.34]]
-    for (let i = 0; i <= 22; i++) { const a = (55 - 110 * i / 22) * D2R; pts.push([DX + Math.sin(a) * 0.953, DZ + Math.cos(a) * 0.953]) }
-    pts.push([-0.40, 8.53], [-1.38, 8.53], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70])
+    const pts = [[-1.38, 8.34]]
+    for (let i = 0; i <= 22; i++) { const a = (-55 + 110 * i / 22) * D2R; pts.push([DX + Math.sin(a) * 0.953, DZ + Math.cos(a) * 0.953]) }
+    pts.push([0.40, 8.53], [1.38, 8.53], [1.38, 8.70], [1.06, 9.04], [-1.06, 9.04], [-1.38, 8.70])
     b.add('aux/dashTop', extrudePlan(pts, DESK_Y - 0.002, DESK_Y + 0.007, { bevel: 0.003 }))
   }
   // black control plate of the centre section
-  b.add('aux/deskPanel', extrudePlan([[0.728, 8.148, 0.012], [0.172, 8.148, 0.012], [0.172, 8.468, 0.006], [0.31, 8.512], [0.45, 8.526], [0.59, 8.512], [0.728, 8.468, 0.006]], DESK_Y - 0.001, DESK_Y + 0.0021))
-  for (const [x, z] of [[0.716, 8.16], [0.184, 8.16], [0.184, 8.455], [0.716, 8.455], [0.45, 8.512]]) screw(cx, frameFlat(x, DESK_Y + 0.0021, z), 0, 0)
+  b.add('aux/deskPanel', extrudePlan([[DX + 0.278, 8.148, 0.012], [DX - 0.278, 8.148, 0.012], [DX - 0.278, 8.468, 0.006], [DX - 0.14, 8.512], [DX, 8.526], [DX + 0.14, 8.512], [DX + 0.278, 8.468, 0.006]], DESK_Y - 0.001, DESK_Y + 0.0021))
+  for (const [x, z] of [[DX + 0.266, 8.16], [DX - 0.266, 8.16], [DX - 0.266, 8.455], [DX + 0.266, 8.455], [DX, 8.512]]) screw(cx, frameFlat(x, DESK_Y + 0.0021, z), 0, 0)
   for (const s of [-1, 1]) b.add('aux/deskDark', rbox(0.014, 0.262, 0.15, 0.004, 1), M(DX + Math.sin(s * ARC * D2R) * 0.875, 2.43, DZ + Math.cos(s * ARC * D2R) * 0.875, 0, s * ARC * D2R, 0))
   // facet backing plates
   const fw = { lamps: 0.30, gauges: 0.30 }
@@ -127,15 +128,15 @@ export function buildDesk(cx, displayTextures) {
   {
     const f = top(DX, 8.33)
     b.add('aux/rubber', rbox(0.30, 0.2, 0.0016, 0.0006, 1), mul(f, M(-0.045, 0.008, 0.0029)))            // timetable mat
-    rotary(cx, mul(top(0.262, 8.39), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialHead', control: { id: 'headlights', kind: 'multi', values: [0, 1, 2], label: 'Signal lights' },
+    rotary(cx, mul(top(DX - 0.188, 8.39), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialHead', control: { id: 'headlights', kind: 'multi', values: [0, 1, 2], label: 'Signal lights' },
       marks: [{ deg: -45, text: '0' }, { deg: 0, text: 'SIG' }, { deg: 45, text: 'FERN' }], deg: c => ((c.headlights ?? 0) - 1) * 45, de: 'SIGNALLICHT', en: 'Signal lights / full beam' })
-    rotary(cx, mul(top(0.262, 8.265), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialWiper', control: { id: 'wiper', kind: 'multi', values: [0, 1, 2], label: 'Windscreen wiper' },
+    rotary(cx, mul(top(DX - 0.188, 8.265), M(0, 0, 0.0021)), { x: 0, y: 0, key: 'dialWiper', control: { id: 'wiper', kind: 'multi', values: [0, 1, 2], label: 'Windscreen wiper' },
       marks: [{ deg: -45, text: '0' }, { deg: 0, text: 'INT' }, { deg: 45, text: 'EIN' }], deg: c => ((c.wiper ?? 0) - 1) * 45, de: 'WISCHER', en: 'Wiper' })
   }
 
   // ---- left wing: power / electric brake lever, AFB lever, direction switch and key -----------------------------
   {
-    const f = top(1.04, 8.10)                       // panel x = -(loco x - 1.04)
+    const f = top(DX + 0.59, 8.10)                  // panel x = -(loco x - (DX + 0.59))
     plate(cx, f, -0.035, 0.005, 0.30, 0.26)
     const f2 = mul(f, M(0, 0, 0.0021)), A = 28 * D2R
     lever(cx, f2, { x: 0.04, y: 0, len: 0.105, knob: 'tbar', gateW: 0.052, gateL: 0.164, control: { id: 'throttle', kind: 'lever', min: -1, max: 1, step: 0.1, label: 'Power / electric brake lever' }, angle: c => (c.throttle ?? 0) * A })
@@ -148,7 +149,7 @@ export function buildDesk(cx, displayTextures) {
     scalePlate(cx, f2, 'scaleAfb', -0.085 + 0.044, -0.035, 34, 110, [0, 20, 40, 60, 80, 100, 120, 140, 160].map(v => ({ a: (v / 160 * 2 - 1) * B, text: v % 40 === 0 ? (v ? String(v) : 'AUS') : '', bold: v % 40 === 0 })))
     twoLine(cx, f2, 'AFB  km/h', 'Speed setter', -0.082, 0.064, 4.6)
     // direction switch and the driver's key, on the inner end of the wing
-    const fr = top(0.81, 8.275), R = 22 * D2R
+    const fr = top(DX + 0.36, 8.275), R = 22 * D2R
     plate(cx, fr, 0, 0.012, 0.115, 0.215)
     const fr2 = mul(fr, M(0, 0, 0.0021))
     lever(cx, fr2, { x: -0.02, y: -0.035, len: 0.05, knob: 'small', pivot: 0.06, gateW: 0.034, gateL: 0.09, rate: 22, control: { id: 'reverser', kind: 'multi', values: [-1, 0, 1], label: 'Direction switch' }, angle: c => (c.reverser ?? 0) * R })
@@ -161,7 +162,7 @@ export function buildDesk(cx, displayTextures) {
 
   // ---- right wing: driver's brake valve, direct brake, emergency stop, horn, radio handset ----------------------
   {
-    const f = top(-0.14, 8.10)                      // panel x = -(loco x + 0.14)
+    const f = top(DX - 0.59, 8.10)                  // panel x = -(loco x - (DX - 0.59))
     plate(cx, f, 0.035, 0.005, 0.30, 0.26, 'air')
     const f2 = mul(f, M(0, 0, 0.0021))
     const tb = v => (v <= 1 ? 22 - v * 34 : -12 - (v - 1) / 0.25 * 14) * D2R
@@ -175,9 +176,9 @@ export function buildDesk(cx, displayTextures) {
     scalePlate(cx, f2, 'scaleLB', 0.085 + 0.044, -0.03, 34, 96, [{ a: lb(0), text: 'LÖSEN', sub: 'release', bold: 1 }, { a: lb(0.25) }, { a: lb(0.5) }, { a: lb(0.75) }, { a: lb(1), text: 'BREMSEN', sub: 'apply', bold: 1 }])
     twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.1, 0.06, 4.4)
     // emergency stop, between the brake valve and the centre section
-    mushroom(cx, top(0.075, 8.31), { x: 0, y: 0, control: { id: 'emergencyStop', kind: 'toggle', label: 'Emergency stop' } })
+    mushroom(cx, top(DX - 0.375, 8.31), { x: 0, y: 0, control: { id: 'emergencyStop', kind: 'toggle', label: 'Emergency stop' } })
     // horn buttons at the outer front corner
-    const fh = top(-0.365, 7.905)
+    const fh = top(DX - 0.795, 7.905)
     plate(cx, fh, 0, 0.008, 0.14, 0.094)
     const fh2 = mul(fh, M(0, 0, 0.0021))
     button(cx, fh2, { x: -0.03, y: -0.006, big: true, color: 'black', control: { id: 'hornHigh', kind: 'momentary', label: 'Horn, high tone' }, de: 'HOCH', en: 'Horn high' })
@@ -186,7 +187,7 @@ export function buildDesk(cx, displayTextures) {
 
   // ---- train radio: operating panel on the side table, handset on the wing --------------------------------------
   {
-    const f = frameFacing(-0.66, DESK_Y + 0.062, 8.36, -52 * D2R, 52 * D2R)
+    const f = frameFacing(0.66, DESK_Y + 0.062, 8.36, 52 * D2R, 52 * D2R)
     b.add('aux/bezel', rbox(0.19, 0.125, 0.05, 0.008, 2), mul(f, M(0, 0, -0.025)))
     b.add('aux/deskDark', rbox(0.17, 0.09, 0.06, 0.006, 1), mul(f, M(0, -0.03, -0.062)))
     b.add('aux/labels', decal(cx.atlas.picture('radio', 176, 112, (g, w, h, k, FONT) => {
@@ -201,22 +202,22 @@ export function buildDesk(cx, displayTextures) {
       g.fillStyle = '#c9c9c4'; g.font = `600 ${Math.round(3.4 * k)}px ${FONT}`; g.fillText('ZUGFUNK   Train radio', w / 2, 103 * k)
     }, 3), 0, 0, 0.0005), f)
     // handset on its cradle
-    const fh = top(-0.435, 8.06)
+    const fh = top(0.435, 8.06)
     b.add('aux/bezel', rbox(0.062, 0.215, 0.012, 0.005, 1), mul(fh, M(0, 0, 0.006)))
     b.add('aux/knob', merged([[rbox(0.046, 0.205, 0.022, 0.009, 3), M(0, 0, 0.026)], [rbox(0.052, 0.05, 0.03, 0.012, 3), M(0, 0.08, 0.022)], [rbox(0.052, 0.046, 0.03, 0.012, 3), M(0, -0.082, 0.022)]]), fh)
     const pts = []
-    for (let i = 0; i <= 90; i++) { const t = i / 90, a = t * Math.PI * 2 * 11; pts.push(new THREE.Vector3(Math.cos(a) * 0.006 + t * t * 0.03, 0.105 + t * 0.09, 0.012 + Math.sin(a) * 0.006 + 0.004 - t * 0.004)) }
+    for (let i = 0; i <= 90; i++) { const t = i / 90, a = t * Math.PI * 2 * 11; pts.push(new THREE.Vector3(Math.cos(a) * 0.006 - t * t * 0.03, 0.105 + t * 0.09, 0.012 + Math.sin(a) * 0.006 + 0.004 - t * 0.004)) }
     b.add('aux/rubber', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 180, 0.0016, 5), fh)
-    twoLine(cx, top(-0.365, 8.195), 'FUNK', 'Radio', 0, 0, 3.6)
+    twoLine(cx, top(0.435, 8.275), 'FUNK', 'Radio', 0, 0, 3.6)
   }
 
   // ---- side table (second man's side): document tray, 110 V cabinet below ---------------------------------------
-  b.add('aux/rubber', rbox(0.36, 0.003, 0.26, 0.001, 1), M(-1.08, DESK_Y + 0.0008, 8.36))
+  b.add('aux/rubber', rbox(0.36, 0.003, 0.26, 0.001, 1), M(1.08, DESK_Y + 0.0008, 8.36))
   for (const x of [-0.64, 0.0, 0.64]) {        // demister slots along the windscreen base
     for (let r = 0; r < 2; r++) for (let i = 0; i < 12; i++) b.add('aux/seam', rbox(0.007, 0.002, 0.05, 0.0008, 1), M(x - 0.2 + i * 0.036 + r * 0.012, DESK_Y + 0.0066, 8.80 + r * 0.075, 0, 0.5, 0))
   }
   {
-    const f = frameFacing(-0.925, 1.88, 8.21, 0, 0)     // pedestal front under the side table, faces the cab
+    const f = frameFacing(0.925, 1.88, 8.21, 0, 0)     // pedestal front under the side table, faces the cab
     b.add('aux/seam', rbox(0.474, 0.564, 0.002, 0.001, 1), mul(f, M(0.17, 0.02, 0)))
     b.add('aux/deskPanel', rbox(0.468, 0.558, 0.012, 0.004, 1), mul(f, M(0.17, 0.02, 0.002)))
     b.add('aux/steel', rbox(0.014, 0.16, 0.012, 0.004, 2), mul(f, M(-0.03, 0.05, 0.016)))
@@ -226,8 +227,8 @@ export function buildDesk(cx, displayTextures) {
     twoLine(cx, f, 'HEIZUNG', 'Heater', -0.26, 0.0, 2.8)
   }
   // seams of the access covers on the driver's pedestals
-  b.add('aux/seam', box(0.002, 0.52, 0.30), M(-0.471, 1.92, 8.0))
-  b.add('aux/deskPanel', rbox(0.006, 0.50, 0.28, 0.002, 1), M(-0.472, 1.92, 8.0))
+  b.add('aux/seam', box(0.002, 0.52, 0.30), M(0.471, 1.92, 8.0))
+  b.add('aux/deskPanel', rbox(0.006, 0.50, 0.28, 0.002, 1), M(0.472, 1.92, 8.0))
 
   // ---- knee space: footrest with the Sifa pedal -----------------------------------------------------------------
   {

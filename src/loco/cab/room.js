@@ -55,19 +55,19 @@ export function buildRoom(cx) {
     // dark skirting
     b.add('shell/seam', box(0.006, 0.09, 0.16), M(s * 1.377, FLOOR + 0.045, 7.70))
   }
-  // driver's side wall above the desk wing: a moulded side console with the 230 V socket; at the foot of the pillar a
+  // driver's side wall (the right one) above the desk wing: a moulded side console with the 230 V socket; at the foot of the pillar a
   // service pod on the dash with the gooseneck reading lamp (as on the real desk's wall side)
   {
-    b.add('shell/lining', rbox(0.06, 0.36, 0.76, 0.026, 3), M(1.362, 2.45, 8.10))
-    b.add('shell/seam', box(0.004, 0.004, 0.70), M(1.331, 2.30, 8.10))
-    const f = frameFacing(1.3315, 2.47, 7.96, Math.PI / 2, 0)          // +X = towards the windscreen, +Z = into the cab
+    b.add('shell/lining', rbox(0.06, 0.36, 0.76, 0.026, 3), M(-1.362, 2.45, 8.10))
+    b.add('shell/seam', box(0.004, 0.004, 0.70), M(-1.331, 2.30, 8.10))
+    const f = frameFacing(-1.3315, 2.47, 7.96, -Math.PI / 2, 0)        // on the right wall, facing into the cab
     b.add('aux/bezel', rbox(0.085, 0.085, 0.008, 0.006, 2), mul(f, M(0, 0, 0.004)))
     b.add('aux/signs', decal(cx.atlas.picture('socket', 80, 80, (g, w, h, k, FONT) => {
       g.fillStyle = '#0c0c0d'; g.fillRect(0, 0, w, h); g.fillStyle = '#1d1e20'; g.beginPath(); g.arc(w / 2, h * 0.44, 24 * k, 0, 6.2832); g.fill()
       g.fillStyle = '#000'; for (const sx of [-1, 1]) { g.beginPath(); g.arc(w / 2 + sx * 9.5 * k, h * 0.44, 2.6 * k, 0, 6.2832); g.fill() }
       g.fillStyle = '#e9e9e4'; g.font = `700 ${Math.round(7.5 * k)}px ${FONT}`; g.fillText('230 V ~', w / 2, 74 * k)
     }, 3), 0, 0, 0.0084), f)
-    const pod = frameFacing(1.225, 2.405, 8.475, 46 * D2R, 8 * D2R)
+    const pod = frameFacing(-1.225, 2.405, 8.475, -46 * D2R, 8 * D2R)
     b.add('aux/dashTop', rbox(0.25, 0.21, 0.15, 0.03, 3), mul(pod, M(0, 0, -0.075)))
     b.add('aux/deskPanel', rbox(0.19, 0.13, 0.004, 0.004, 1), mul(pod, M(0, -0.005, 0.001)))
     for (const [sx, sy] of [[-0.085, -0.06], [0.085, -0.06], [-0.085, 0.05], [0.085, 0.05]]) screw(cx, mul(pod, M(0, 0, 0.003)), sx, sy)
@@ -79,9 +79,9 @@ export function buildRoom(cx) {
     b.add('aux/knob', merged([[cylZ(0.02, 0.016, 0.012, 18), M(0.05, 0.03, 0.003)], [new THREE.TubeGeometry(new THREE.CatmullRomCurve3(neck), 28, 0.0048, 8)], [new THREE.CylinderGeometry(0.019, 0.013, 0.05, 14), M(0.052, 0.222, 0.155, 1.0, 0, 0)]]), pod)
   }
   // second man's side wall: document pocket and cup holder
-  b.add('aux/liningMid', rbox(0.03, 0.24, 0.34, 0.008, 2), M(-1.362, 2.05, 7.96))
-  b.add('aux/seam', box(0.02, 0.006, 0.32), M(-1.358, 2.172, 7.96))
-  b.add('aux/knob', merged([[new THREE.CylinderGeometry(0.046, 0.042, 0.075, 20, 1, true), M(-1.32, 2.50, 7.86)], [box(0.06, 0.05, 0.03), M(-1.36, 2.50, 7.86)]]))
+  b.add('aux/liningMid', rbox(0.03, 0.24, 0.34, 0.008, 2), M(1.362, 2.05, 7.96))
+  b.add('aux/seam', box(0.02, 0.006, 0.32), M(1.358, 2.172, 7.96))
+  b.add('aux/knob', merged([[new THREE.CylinderGeometry(0.046, 0.042, 0.075, 20, 1, true), M(1.32, 2.50, 7.86)], [box(0.06, 0.05, 0.03), M(1.36, 2.50, 7.86)]]))
 
   // ---- windscreen header, sun blinds ----------------------------------------------------------------------------
   {
@@ -142,27 +142,27 @@ export function buildRoom(cx) {
   const R = (x, y) => frameFacing(x, y, 6.90, Math.PI, 0)      // rear-wall frame: +X = loco +X, +Z into the cab
   // switch cabinet, driver's side
   {
-    const f = R(0.87, 2.825)
+    const f = R(-0.87, 2.825)
     b.add('shell/seam', box(0.868, 0.958, 0.004), mul(f, M(0, 0, 0.001)))
     b.add('aux/cabinet', rbox(0.86, 0.95, 0.016, 0.004, 1), mul(f, M(0, 0, 0.008)))
     const f2 = mul(f, M(0, 0, 0.016))
-    for (const y of [-0.3, 0.3]) b.add('aux/darkSteel', (() => new THREE.CylinderGeometry(0.007, 0.007, 0.09, 10))(), mul(f2, M(0.432, y, 0.002)))
-    b.add('aux/steel', cylZ(0.011, 0.011, 0.006, 16), mul(f2, M(-0.40, 0.0, 0))); b.add('aux/bezel', box(0.004, 0.012, 0.002), mul(f2, M(-0.40, 0, 0.006)))
-    label(cx, f2, [['SCHALTSCHRANK  110 V', 7], ['Switch cabinet  110 V DC', 5, '#c9c9c4', 500]], 0.12, 0.40, { plate: '#1b1c1e', pad: 3 })
+    for (const y of [-0.3, 0.3]) b.add('aux/darkSteel', (() => new THREE.CylinderGeometry(0.007, 0.007, 0.09, 10))(), mul(f2, M(-0.432, y, 0.002)))
+    b.add('aux/steel', cylZ(0.011, 0.011, 0.006, 16), mul(f2, M(0.40, 0.0, 0))); b.add('aux/bezel', box(0.004, 0.012, 0.002), mul(f2, M(0.40, 0, 0.006)))
+    label(cx, f2, [['SCHALTSCHRANK  110 V', 7], ['Switch cabinet  110 V DC', 5, '#c9c9c4', 500]], -0.12, 0.40, { plate: '#1b1c1e', pad: 3 })
     // battery main switch (cab 1 only) and the Sifa isolating switch
-    b.add('aux/bezel', rbox(0.24, 0.62, 0.004, 0.003, 1), mul(f2, M(-0.26, -0.04, 0.002)))
+    b.add('aux/bezel', rbox(0.24, 0.62, 0.004, 0.003, 1), mul(f2, M(0.26, -0.04, 0.002)))
     const f3 = mul(f2, M(0, 0, 0.004))
     if (cx.cabNo === 1) {
-      rotary(cx, f3, { x: -0.26, y: 0.12, kind: 'battery', key: 'dialBatt', control: { id: 'battery', kind: 'toggle', label: 'Battery main switch' },
+      rotary(cx, f3, { x: 0.26, y: 0.12, kind: 'battery', key: 'dialBatt', control: { id: 'battery', kind: 'toggle', label: 'Battery main switch' },
         marks: [{ deg: -45, text: '0  AUS' }, { deg: 45, text: 'I  EIN' }], deg: c => (c.battery ? 45 : -45) })
-      label(cx, f3, [['BATTERIE-', 6], ['HAUPTSCHALTER', 6], ['Battery main switch', 4.4, '#c9c9c4', 500]], -0.26, 0.262)
+      label(cx, f3, [['BATTERIE-', 6], ['HAUPTSCHALTER', 6], ['Battery main switch', 4.4, '#c9c9c4', 500]], 0.26, 0.262)
     } else {
-      label(cx, f3, [['BATTERIE-', 6], ['HAUPTSCHALTER', 6], ['im Führerraum 1', 4.4, '#c9c9c4', 500], ['Battery switch: in cab 1', 4.4, '#c9c9c4', 500]], -0.26, 0.18)
+      label(cx, f3, [['BATTERIE-', 6], ['HAUPTSCHALTER', 6], ['im Führerraum 1', 4.4, '#c9c9c4', 500], ['Battery switch: in cab 1', 4.4, '#c9c9c4', 500]], 0.26, 0.18)
     }
-    rotary(cx, f3, { x: -0.26, y: -0.21, key: 'dialSifa', control: { id: 'sifaIsolate', kind: 'toggle', label: 'Sifa isolating switch' },
+    rotary(cx, f3, { x: 0.26, y: -0.21, key: 'dialSifa', control: { id: 'sifaIsolate', kind: 'toggle', label: 'Sifa isolating switch' },
       marks: [{ deg: -45, text: 'EIN' }, { deg: 45, text: 'AUS', color: '#ff5a48' }], deg: c => (c.sifaIsolate ? 45 : -45) })
-    label(cx, f3, [['SIFA-', 5.4], ['STÖRSCHALTER', 5.4], ['Sifa isolating switch', 4, '#c9c9c4', 500]], -0.26, -0.115)
-    label(cx, f3, [['EIN = Sifa on', 3.2, '#c9c9c4', 500], ['AUS = isolated', 3.2, '#ff7a68', 500]], -0.26, -0.285)
+    label(cx, f3, [['SIFA-', 5.4], ['STÖRSCHALTER', 5.4], ['Sifa isolating switch', 4, '#c9c9c4', 500]], 0.26, -0.115)
+    label(cx, f3, [['EIN = Sifa on', 3.2, '#c9c9c4', 500], ['AUS = isolated', 3.2, '#ff7a68', 500]], 0.26, -0.285)
     // miniature circuit breakers behind a window
     const mcb = cx.atlas.picture('mcbRow', 400, 250, (g, w, h, k, FONT) => {
       g.fillStyle = '#17181a'; g.fillRect(0, 0, w, h)
@@ -178,8 +178,8 @@ export function buildRoom(cx) {
         g.fillStyle = '#b9b9b4'; g.font = `500 ${Math.round(3.6 * k)}px ${FONT}`; g.fillText(n[1], x + 15.5 * k, y + 91 * k)
       }
     }, 2)
-    b.add('aux/signs', decal(mcb, 0.14, 0.06, 0.0008, 0.78), f2)
-    b.add('aux/darkSteel', rbox(0.45, 0.012, 0.012, 0.003, 1), mul(f2, M(0.14, 0.165, 0.005))); b.add('aux/darkSteel', rbox(0.45, 0.012, 0.012, 0.003, 1), mul(f2, M(0.14, -0.045, 0.005)))
+    b.add('aux/signs', decal(mcb, -0.14, 0.06, 0.0008, 0.78), f2)
+    b.add('aux/darkSteel', rbox(0.45, 0.012, 0.012, 0.003, 1), mul(f2, M(-0.14, 0.165, 0.005))); b.add('aux/darkSteel', rbox(0.45, 0.012, 0.012, 0.003, 1), mul(f2, M(-0.14, -0.045, 0.005)))
     const warn = cx.atlas.picture('hvSign', 150, 60, (g, w, h, k, FONT) => {
       g.fillStyle = '#f2c200'; g.fillRect(0, 0, w, h); g.strokeStyle = '#111'; g.lineWidth = 1.2 * k; g.strokeRect(1.5 * k, 1.5 * k, w - 3 * k, h - 3 * k)
       g.fillStyle = '#111'; g.beginPath(); g.moveTo(8 * k, 50 * k); g.lineTo(30 * k, 10 * k); g.lineTo(52 * k, 50 * k); g.closePath(); g.fill()
@@ -189,18 +189,18 @@ export function buildRoom(cx) {
       g.font = `700 ${Math.round(7 * k)}px ${FONT}`; g.fillText('Lebensgefahr', 58 * k, 34 * k)
       g.font = `600 ${Math.round(5.6 * k)}px ${FONT}`; g.fillText('High voltage  15 000 V', 58 * k, 46 * k)
     }, 3)
-    b.add('aux/signs', decal(warn, 0, 0, 0.0008, 1.2), R(-0.56, 3.0))
+    b.add('aux/signs', decal(warn, 0, 0, 0.0008, 1.2), R(0.56, 3.0))
     // lower cabinet door
-    const g = R(0.87, 1.93)
+    const g = R(-0.87, 1.93)
     b.add('shell/seam', box(0.868, 0.728, 0.004), mul(g, M(0, 0, 0.001)))
     b.add('aux/cabinet', rbox(0.86, 0.72, 0.014, 0.004, 1), mul(g, M(0, 0, 0.007)))
-    b.add('aux/steel', cylZ(0.011, 0.011, 0.006, 16), mul(g, M(0.39, 0.28, 0.014)))
-    for (let i = 0; i < 8; i++) b.add('aux/seam', box(0.30, 0.008, 0.002), mul(g, M(0.2, -0.26 + i * 0.022, 0.0145)))
-    twoLine(cx, mul(g, M(0, 0, 0.014)), 'GERÄTEFACH', 'Equipment locker', 0.2, 0.3, 3.2)
+    b.add('aux/steel', cylZ(0.011, 0.011, 0.006, 16), mul(g, M(-0.39, 0.28, 0.014)))
+    for (let i = 0; i < 8; i++) b.add('aux/seam', box(0.30, 0.008, 0.002), mul(g, M(-0.2, -0.26 + i * 0.022, 0.0145)))
+    twoLine(cx, mul(g, M(0, 0, 0.014)), 'GERÄTEFACH', 'Equipment locker', -0.2, 0.3, 3.2)
   }
   // fire extinguisher on the rear wall beside the bulkhead door
   {
-    const f = M(0.565, 1.60, 6.985)
+    const f = M(-0.565, 1.60, 6.985)
     b.add('aux/red', (() => { const g = new THREE.LatheGeometry([[0.0001, 0], [0.066, 0], [0.068, 0.012], [0.068, 0.33], [0.055, 0.375], [0.022, 0.40], [0.022, 0.42]].map(p => new THREE.Vector2(p[0], p[1])), 28); return g })(), f)
     b.add('aux/knob', merged([[new THREE.CylinderGeometry(0.024, 0.024, 0.035, 14), M(0, 0.437, 0)], [rbox(0.016, 0.02, 0.10, 0.005, 1), M(0, 0.465, 0.03)], [rbox(0.014, 0.014, 0.085, 0.005, 1), M(0, 0.44, 0.035, -0.25, 0, 0)]]), f)
     b.add('aux/rubber', new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.024, 0.44, 0), new THREE.Vector3(0.07, 0.43, 0.01), new THREE.Vector3(0.082, 0.34, 0.02), new THREE.Vector3(0.078, 0.2, 0.02)]), 20, 0.008, 8), f)
@@ -221,26 +221,26 @@ export function buildRoom(cx) {
   }
   // second man's folding seat (folded up), first-aid box, coat hooks, on the other side of the door
   {
-    const f = R(-0.57, 2.0)
+    const f = R(0.57, 2.0)
     b.add('aux/darkSteel', merged([[box(0.03, 0.34, 0.012), M(-0.16, 0.12, 0.006)], [box(0.03, 0.34, 0.012), M(0.16, 0.12, 0.006)], [(() => { const c = new THREE.CylinderGeometry(0.009, 0.009, 0.36, 10); c.rotateZ(Math.PI / 2); return c })(), M(0, 0, 0.022)]]), f)
     b.add('aux/cloth', rbox(0.36, 0.38, 0.045, 0.018, 3), mul(f, M(0, 0.20, 0.04, 0.03, 0, 0)))
     b.add('aux/knob', rbox(0.365, 0.385, 0.012, 0.005, 1), mul(f, M(0, 0.20, 0.066, 0.03, 0, 0)))
     b.add('aux/cloth', rbox(0.36, 0.26, 0.03, 0.013, 3), mul(f, M(0, 0.56, 0.017)))
     b.add('aux/knob', rbox(0.10, 0.02, 0.014, 0.005, 1), mul(f, M(0, 0.375, 0.076)))
-    twoLine(cx, R(-0.57, 2.78), 'KLAPPSITZ', 'Folding seat', 0, 0, 2.8)
-    const fa = R(-1.08, 2.72)
+    twoLine(cx, R(0.57, 2.78), 'KLAPPSITZ', 'Folding seat', 0, 0, 2.8)
+    const fa = R(1.08, 2.72)
     b.add('aux/green', rbox(0.25, 0.25, 0.06, 0.008, 2), mul(fa, M(0, 0, 0.03)))
     b.add('aux/signs', decal(cx.atlas.picture('firstAid', 60, 60, (g, w, h, k, FONT) => {
       g.fillStyle = '#fff'; g.fillRect(22 * k, 6 * k, 16 * k, 38 * k); g.fillRect(11 * k, 17 * k, 38 * k, 16 * k)
       g.font = `700 ${Math.round(5 * k)}px ${FONT}`; g.fillText('VERBANDKASTEN', w / 2, 52 * k); g.font = `500 ${Math.round(4 * k)}px ${FONT}`; g.fillText('First aid', w / 2, 58 * k)
     }, 3), 0, 0, 0.0608, 3.6), fa)
-    for (const x of [-1.16, -1.0, -0.84]) {
+    for (const x of [1.16, 1.0, 0.84]) {
       b.add('aux/steel', merged([[cylZ(0.013, 0.013, 0.004, 14)], [cylZ(0.005, 0.005, 0.04, 10)], [new THREE.SphereGeometry(0.009, 10, 8), M(0, 0, 0.042)]]), R(x, 3.18))
     }
     b.add('aux/signs', decal(cx.atlas.picture('doorSign', 120, 36, (g, w, h, k, FONT) => {
       g.fillStyle = '#1b1c1e'; g.fillRect(0, 0, w, h); g.fillStyle = '#e9e9e4'; g.font = `700 ${Math.round(9 * k)}px ${FONT}`; g.fillText('MASCHINENRAUM', w / 2, 15 * k)
       g.font = `500 ${Math.round(7 * k)}px ${FONT}`; g.fillText('Machine room', w / 2, 28 * k)
-    }, 3), 0, 0, 0.0008, 1.5), R(-0.56, 3.16))
+    }, 3), 0, 0, 0.0008, 1.5), R(0.56, 3.16))
   }
 
   // ---- driver's seat on its pedestal ----------------------------------------------------------------------------

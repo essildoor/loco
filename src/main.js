@@ -165,7 +165,7 @@ async function start() {
     getProcedure: () => hud.procedure ?? 'startup',
     doorOpen: handle => (doorOf(handle).userData.open ?? 0) > 0.5,
   })
-  if (Q.has('nohints')) guide.setOn(false)
+  if ((Q.has('nohints') || Q.has('nohud'))) guide.setOn(false)
 
   const post = createPost(renderer, scene, camera, { quality })
 
@@ -305,7 +305,7 @@ async function start() {
     camera.near = player.mode === 'walk' || player.mode === 'free' ? 0.2 : 0.06
     camera.updateProjectionMatrix()
     xray.update?.(dt)
-    if (!Q.has('nohints')) guide.setOn(started && !xray.active && player.mode !== 'free' && (hud.hintsOn ?? true))
+    if (!(Q.has('nohints') || Q.has('nohud'))) guide.setOn(started && !xray.active && player.mode !== 'free' && (hud.hintsOn ?? true))
     guide.update(dt)
     const dist = camera.position.distanceTo(locoRoot.position)
     audio.update?.(state, dt, { inside: player.where(), distance: dist, side: Math.sign(locoRoot.worldToLocal(camera.position.clone()).z) || 1, speedOfListener: player.where() ? Math.abs(state.speed || 0) : 0 })

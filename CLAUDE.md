@@ -270,4 +270,14 @@ The coordinator keeps this section current.
   resolution costs 37 - 53 ms there, so the governor's floor and start follow the pixel count (4K: starts at 0.6,
   settles at 0.5 - 0.7, i.e. 1080p - 1512p, at 60 fps) and the HUD is zoomed with the picture height (`?ui=`). The costliest things left: the sun's 4096 shadow map (about 5 ms
   in forest), ambient occlusion (3 - 7 ms), bloom (1 - 3 ms).
-- Not yet done by anybody: listening to the sound; playing in a real (non-headless) browser at Retina size.
+- 2026-12-27, third round (owner's requests): the coaches have walkable interiors (contract v3: `walk`, seats,
+  toilets, tables, displays, `passengerAlarm` handles; detail follows the player's coach +-1), the bistro bar is in
+  coach index 3 (`rake.bar`) and the family bay in coach index 4 (`rake.family`), `src/train/people.js` gives a mother,
+  a boy and two cats and the wine / ice cream errand (`family:` controls; events `pour`, `glass`, `freezer`,
+  `purr`, `meow`, `thanks`, `hello`). The player slides along walls into aisles and doorways (the walk rects are
+  narrow strips for the body's centre). Landscape: impostor and mesh trees share one lighting model and dissolve
+  into each other over the outer quarter of the switch radius (70 x height / 22 m); the sun's shadow map is 3072
+  over 180 m; the forest is drawn after everything else. Test views: `?coach=<i>,<x>,<z>,<yaw>,<pitch>`.
+  Measured at 2560 x 1440, a lap at 160 km/h: mean 16.7 ms, scale 0.8 ... 1 (average 0.93).
+- Frame-rate readings are only good on a quiet GPU: the owner's own browser with the page open halves them.
+- Not yet done by anybody: listening to the sound.

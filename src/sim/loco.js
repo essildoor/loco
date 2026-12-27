@@ -78,6 +78,7 @@ export const SPEC = Object.freeze({
   softContactKmh: 5, hardShuntKmh: 12,
   doorOpenTime: 3, doorCloseTime: 4, doorReleaseMaxKmh: 3,
   pointsReturnAfter: 8, pointsHold: 300,     // s
+  alarmDirectBelowKmh: 10, alarmOverrideTime: 10,   // passenger emergency brake: no override below; s to acknowledge
 })
 /** Where the locomotive stands at the start: coupled to the east end of the rake on the depot road. */
 export const DEFAULT_START = Object.freeze({ edge: 'spur', s: 215 })
@@ -105,6 +106,7 @@ const CONTROLS = {
   afbSpeed: { kind: 'lever', min: 0, max: 160, desk: true },
   coupling: { kind: 'toggle', desk: false },
   doors: { kind: 'multi', min: -1, max: 1, desk: true },
+  passengerAlarm: { kind: 'toggle', desk: false },
 }
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
@@ -112,6 +114,7 @@ const OK = Object.freeze({ ok: true, reason: null })
 const WHY_PIPE = `Brake pipe below ${SPEC.tractionPipeMin} bar`
 const WHY_OVERSPEED = `Overspeed: above ${SPEC.overspeedTripKmh} km/h`
 const WHY_DOORS = 'Doors not closed'
+const WHY_ZERO = 'Power lever must be returned to 0'
 const wrapL = (x) => ((x % MAIN_LENGTH) + MAIN_LENGTH) % MAIN_LENGTH
 const eqOf = (p) => (p.edge === 'spur' ? JUNCTION_S - (SPUR_LENGTH - p.s) : p.s)
 
@@ -154,7 +157,7 @@ export class LocoSim {
     this.controls = {
       battery: 0, deskKey: 0, deskKeyCab: 0, reverser: 0, panto: 0, mcb: 0, throttle: 0, trainBrake: 0, locoBrake: 0,
       parkingBrake: 1, sifaPedal: 0, sifaIsolate: 0, headlights: 0, cabLight: 0, deskLight: 0, hornHigh: 0, hornLow: 0,
-      sander: 0, wiper: 0, emergencyStop: 0, afbSpeed: 0, points, coupling: coupled ? 1 : 0, doors: 0,
+      sander: 0, wiper: 0, emergencyStop: 0, afbSpeed: 0, points, coupling: coupled ? 1 : 0, doors: 0, passengerAlarm: 0,
     }
     this.state = {
       t: 0, batteryOn: false, busVoltage: 0, batteryCharge: 0.82, displaysUp: 0, activeCab: 0,
@@ -175,6 +178,7 @@ export class LocoSim {
       buffered: coupled !== false,
       doors: { left: 0, right: 0, closed: true, trackLeft: 0, trackRight: 0, openFor: 0 },
       station: null,
+      passengerAlarm: false,       // false | 'pulled' (the driver is warned and may override) | 'braking'
       wheelAngle: 0, wheelSlip: 0, sanding: false,
       temps: { transformerOil: SPEC.ambient, converter: SPEC.ambient, motors: SPEC.ambient },
       fans: { cooling: 0, motorBlowers: 0 },
@@ -200,6 +204,10 @@ export class LocoSim {
     this._adhCap = SPEC.teMax          // N: wheel-slip controller's cap
     this._slipBurst = 0
     this._zeroLock = false             // power lever must go back to 0
+    this._zeroLockCause = null         // what locked traction while the lever was forward
+    this._zeroLockTold = false
+    this._paT = 0                      // passenger emergency brake: seconds since the handle was pulled
+    this._paAck = false                // ... and the driver has acknowledged (power off, brake applied)
     this._tractionOn = false
     this._emg = null                   // latched emergency brake reason
     this._emgText = null
@@ -383,6 +391,27 @@ export class LocoSim {
         } else {
           this._doorSide = 0
           this._emit('doorsClosing', {})
+        }
+        break
+      case 'passengerAlarm':
+        if (v === 1) {
+          if (!this._hasRake) return this._refuse('ALARM_NO_TRAIN', 'Passenger emergency brake: there are no coaches')
+          if (!s.rake.coupled) {
+            this._passengerAlarm('braking')
+            this._msg('info', 'PASSENGER_ALARM', 'Passenger emergency brake pulled in the standing coaches')
+          } else if (s.speedKmh < SPEC.alarmDirectBelowKmh || this._alongsidePlatform()) {
+            this._passengerAlarm('braking')          // at a platform or at walking pace: it brakes at once
+            this._emergency('Passenger emergency brake')
+          } else {
+            this._paT = 0
+            this._paAck = false
+            this._passengerAlarm('pulled')
+            this._msg('warn', 'PASSENGER_ALARM', 'Passenger emergency brake pulled in the train: stop at a suitable place')
+          }
+        } else {
+          if (moving) return this._refuse('ALARM_RESET_MOVING', 'Passenger emergency brake: the handle can only be reset at standstill')
+          this._passengerAlarm(false)
+          this._msg('info', 'PASSENGER_ALARM_RESET', 'Passenger emergency brake handle reset')
         }
         break
       case 'battery':
@@ -616,11 +645,37 @@ export class LocoSim {
     else if (!s.doors.closed) why = WHY_DOORS
     else if (s.brakePipe < SPEC.tractionPipeMin) why = WHY_PIPE
     else if (this._overMax) why = WHY_OVERSPEED
-    if (why && c.throttle > 0) this._zeroLock = true
-    if (c.throttle <= 0) this._zeroLock = false
-    if (!why && this._zeroLock) why = 'Power lever must be returned to 0'
+    if (why && c.throttle > 0) { this._zeroLock = true; this._zeroLockCause = why }
+    if (c.throttle <= 0) { this._zeroLock = false; this._zeroLockTold = false }
+    if (!why && this._zeroLock) {
+      why = WHY_ZERO
+      if (!this._zeroLockTold) {                                 // once per lock: say what to do
+        this._zeroLockTold = true
+        this._msg('warn', 'ZERO_LOCK', this._zeroLockCause === WHY_PIPE
+          ? 'Traction locked while the brake pipe refilled: power lever to 0, then forward again'
+          : `Traction was locked (${this._zeroLockCause}): power lever to 0, then forward again`)
+      }
+    }
     s.tractionInhibit = why
     s.tractionReady = why === null
+  }
+
+  _passengerAlarm(state) {
+    if (this.state.passengerAlarm === state) return
+    this.state.passengerAlarm = state
+    this._emit('passengerAlarm', { state })
+  }
+
+  /** Any part of the train alongside a station platform. */
+  _alongsidePlatform() {
+    const s = this.state
+    if (s.pos.edge !== 'main') return false
+    const a = wrapL(s.pos.s - this._westExt), len = this._westExt + this._eastExt
+    for (let i = 0; i < STATIONS.length; i++) {
+      const q = STATIONS[i]
+      if (wrapL(q.s0 - a) <= len || wrapL(a - q.s0) <= q.s1 - q.s0) return true
+    }
+    return false
   }
 
   _emergency(reason) {
@@ -762,7 +817,18 @@ export class LocoSim {
     }
 
     // ---- emergency brake sources and the latch (released only at standstill) ----
-    const src = c.emergencyStop ? 'Emergency stop button' : sf.stage === 3 ? 'Sifa penalty brake' : c.trainBrake > 1 ? "Driver's brake valve in emergency" : null
+    // passenger emergency brake with override: on the open line the driver is warned and chooses where to stop
+    if (s.passengerAlarm === 'pulled') {
+      this._paT += h
+      if (!this._paAck && c.throttle <= 0 && c.trainBrake > 0) {
+        this._paAck = true
+        this._msg('info', 'PASSENGER_ALARM_ACK', 'Passenger emergency brake acknowledged: stop at a suitable place')
+      }
+      if (av * 3.6 < SPEC.alarmDirectBelowKmh || (!this._paAck && this._paT >= SPEC.alarmOverrideTime) || this._alongsidePlatform()) this._passengerAlarm('braking')
+    }
+    const src = c.emergencyStop ? 'Emergency stop button'
+      : s.passengerAlarm === 'braking' && coupled ? 'Passenger emergency brake'
+      : sf.stage === 3 ? 'Sifa penalty brake' : c.trainBrake > 1 ? "Driver's brake valve in emergency" : null
     if (src) this._emergency(src)
     else if (this._emg && !moving) {
       this._emg = null

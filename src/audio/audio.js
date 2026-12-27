@@ -3,7 +3,10 @@
 //   const audio = createAudio()
 //   startButton.onclick = () => audio.resume()          // user gesture: creates the context and the fixed graph
 //   audio.attach(sim)                                    // subscribes to sim.on(...) events (may be called before resume)
-//   audio.update(sim.state, dt, { inside: 'cab'|'machineRoom'|null, distance, side, speedOfListener })   // every frame
+//   audio.update(sim.state, dt, { inside: 'cab'|'machineRoom'|null, distance, side, speedOfListener,     // every frame
+//                                 tunnel (0..1, how deep the listener is in a tunnel), bridge ('truss'|'arch'|null, the
+//                                 bridge the loco is on), crossing (0..1, nearness to a sounding level crossing) })
+//                                 // tunnel and bridge are optional: left out, they are taken from the loco's own position
 //   audio.setVolume(0..1); audio.setMuted(bool)
 //   audio.door(open); audio.step('gravel'|'metal'|'floor') // extras: the player's own noises (cab door, a footstep)
 //   audio.fire(type, payload)                            // extra (dev page): the same as a sim event
@@ -26,12 +29,17 @@
 //             contactor clunk, the rest are small relay clicks; 'mcb', 'compressor', 'auxCompressor' are silent here
 //             because their own events (mcbClose / mcbOpen, compressor, auxCompressor) carry the sound. `brakeApply` / `brakeRelease` { kind } matching
 //             /loco|direct|indep/ is the direct brake. `inside: 'cab'` means the cab at the nearer end (`side`).
+// ASSUMPTION: the rake (state.rake, RAKE in track.js): coach bogie wheelbase 2.5 m; `couple` / `uncouple` happen at the
+//             buffer beam (heard close when the listener is outside, muffled from inside); `buffer` { speed } is any
+//             buffering up (stop block or rake), above 1.2 m/s it is a hard shunt and the couplings run in down the train.
+// ASSUMPTION: level crossing warning = the older German electric bell (Laeutewerk, about two strokes a second); modern
+//             German crossings with light signals are mostly silent. Truss bridge floor beams every 5.2 m.
 // ASSUMPTION: the points are thrown by the hand lever next to the listener (the `points` event has no position);
 //             with { forced: true } (run through by the loco) the clank comes from under the loco.
 
-import { JUNCTION_S, SPUR_LENGTH, POINTS_ZONE, TURNOUT, trackPose } from '../sim/track.js'
+import { JUNCTION_S, SPUR_LENGTH, POINTS_ZONE, TURNOUT, trackPose, tunnelDepth, bridgeAt, RAKE } from '../sim/track.js'
 
-const EVENTS = ['relay', 'displayBoot', 'auxCompressor', 'pantoUp', 'pantoDown', 'pantoContact', 'mcbClose', 'mcbOpen',
+const EVENTS = ['couple', 'uncouple', 'doorsClosing', 'relay', 'displayBoot', 'auxCompressor', 'pantoUp', 'pantoDown', 'pantoContact', 'mcbClose', 'mcbOpen',
   'compressor', 'brakeApply', 'brakeRelease', 'parkingBrake', 'sifa', 'emergency', 'points', 'buffer', 'message', 'control']
 const NOP = Object.freeze({})
 const DEFAULT_PERSP = Object.freeze({ inside: null, distance: 8, side: 1, speedOfListener: 0 })
@@ -40,6 +48,10 @@ const DEFAULT_PERSP = Object.freeze({ inside: null, distance: 8, side: 1, speedO
 // points zone, the crossing (frog) and the stock-rail joint at the blade tips.
 const JOINTS = [[POINTS_ZONE[0] + 2, 0.7], [TURNOUT.toeS - 26, 1.0], [TURNOUT.toeS + 1, 0.6], [POINTS_ZONE[1] - 2, 0.7]]
 const AXLES = [-6.45, -3.45, 3.45, 6.45]
+// Wheelsets of the rake, metres from its east buffer face (state.rake.pos), towards decreasing s.
+const RAKE_AXLES = (() => { const out = [], L = RAKE?.coachLength ?? 26.4, bc = (RAKE?.bogieCentres ?? 19) / 2, n = RAKE?.coaches ?? 5
+  for (let i = 0; i < n; i++) for (const b of [-bc, bc]) for (const w of [-1.25, 1.25]) out.push(-(i + 0.5) * L + b + w)
+  return out })()
 // Inverter pulse patterns: n = pulses per stator period (0 = asynchronous carrier), used up to stator frequency `max`.
 const PATTERNS = [{ n: 0, max: 22 }, { n: 21, max: 28.6 }, { n: 15, max: 40 }, { n: 9, max: 66 }, { n: 7, max: 85 }, { n: 5, max: 1e9 }]
 const ASYNC_CARRIER = 550, HZ_PER_KMH = 0.593, MESH_PER_KMH = 7.71
@@ -114,6 +126,12 @@ function buildEngine(ctx) {
   /** A smooth random signal in -1..1 wandering at about `hz` (a tiny buffer played very slowly). */
   const lfoNoise = hz => noise(LFOBUF, hz / sr)
   const wave = amps => { const n = amps.length + 1, re = new Float32Array(n), im = new Float32Array(n); for (let i = 1; i < n; i++) im[i] = amps[i - 1]; return ctx.createPeriodicWave(re, im) }
+  /** A periodic wave from a shape f(phase 0..1) by its Fourier series (exact scale). Returns { wave, mean }: the oscillator gives f - mean. */
+  const shapeWave = (f, harmonics) => {
+    const N = 2048, re = new Float32Array(harmonics + 1), im = new Float32Array(harmonics + 1); let mean = 0
+    for (let n = 0; n < N; n++) { const y = f(n / N); mean += y / N; for (let k = 1; k <= harmonics; k++) { const a = 2 * Math.PI * k * n / N; re[k] += 2 * y * Math.cos(a) / N; im[k] += 2 * y * Math.sin(a) / N } }
+    return { wave: ctx.createPeriodicWave(re, im, { disableNormalization: true }), mean }
+  }
   const chain = (...nodes) => { for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]); return nodes[nodes.length - 1] }
 
   // ---------------------------------------------------------------------------------------------- master and buses
@@ -126,14 +144,36 @@ function buildEngine(ctx) {
   // 30 Hz high-pass first: nothing below it is audible, it would only eat the limiter's headroom
   chain(pre, biq('highpass', 30, 0.7), limiter, gain(0.72), soft, outGain, ctx.destination)
 
-  function makeBus() { const f = biq('lowpass', TOP, 0.5), g = gain(0); chain(f, g, pre); return { in: f, f: H(f.frequency), g: H(g.gain) } }
-  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus(), self: makeBus() }
+  function makeBus() { const f = biq('lowpass', TOP, 0.5), g = gain(0); chain(f, g, pre); return { in: f, out: g, f: H(f.frequency), g: H(g.gain) } }
+  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus(), self: makeBus(), train: makeBus() }
   bus.self.g.p.value = 1; bus.self.g.v = 1 // the player's own noises (footsteps, the door in the hand): never muffled
   // Hillside echo for the horns (and a little of the birds): one delay with a damped feedback, no convolution.
   const echoIn = gain(1), echoDelay = ctx.createDelay(1.5), echoLP = biq('lowpass', 1500, 0.5), echoFb = gain(0.34), echoOut = gain(0), echoH = H(echoOut.gain)
   echoDelay.delayTime.value = 0.63
   chain(echoIn, echoDelay, echoLP, echoOut, pre); chain(echoLP, echoFb, echoDelay)
   bus.horn.in.connect(echoIn)
+  // Tunnel: one generated impulse response (dense, about 3 s, the highs dying first, a few early wall reflections) in a
+  // convolver. It is fed with what the listener already hears of the loco (after each bus's muffling), so in the cab the
+  // tunnel is a muffled roar and on foot in the bore it is the full clatter.
+  const tunnel = (() => {
+    const len = Math.floor(4.2 * sr), ir = ctx.createBuffer(2, len, sr)
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c); let lp = 0, lo = 0
+      for (let i = 0; i < len; i++) {
+        const t = i / sr, w = Math.random() * 2 - 1, fc = 500 + 6500 * Math.exp(-t / 0.7), a = 1 - Math.exp(-2 * Math.PI * fc / sr)
+        lp += (w - lp) * a; lo += (w - lo) * 0.02                                  // lo: below about 150 Hz, the boom that lingers
+        d[i] = (lp * Math.exp(-t / 0.58) + lo * 0.7 * Math.exp(-t / 0.7)) * Math.min(1, t / 0.012)
+      }
+      for (const [ms, g] of [[9, 0.9], [16 + c * 3, 0.7], [27 - c * 2, 0.6], [41 + c * 5, 0.45], [63, 0.35]]) d[Math.floor(ms * sr / 1000)] += g * 0.5
+    }
+    const send = gain(0), conv = ctx.createConvolver(), wet = gain(1.45)
+    conv.buffer = ir
+    for (const b of [bus.under, bus.mach, bus.roof, bus.horn, bus.self, bus.train]) b.out.connect(send)
+    chain(send, conv, biq('lowshelf', 200, 0.7, 2), wet, pre)
+    // the bore's pressure rumble at speed
+    const n = noise(PINK, 0.6), g = gain(0); chain(n, biq('highpass', 30, 0.7), biq('lowpass', 115, 0.7), g, bus.under.in)
+    return { send: H(send.gain), rumble: H(g.gain), k: 0 }
+  })()
 
   // ---------------------------------------------------------------------------------------------- one-shot voices
   /** Filtered noise burst. o: { t delay, f, f2 end frequency, q, type, a attack, hold, d decay, g, pink } */
@@ -196,6 +236,17 @@ function buildEngine(ctx) {
       burst(b, { t, f: 2900, q: 1.5, d: 0.014, g: 0.36 * g, a: 0.001 }); tone(b, { t, f: 520, f2: 330, d: 0.05, g: 0.16 * g, type: 'triangle' })
       ring(b, t, [176, 311, 468, 742], 0.9, 0.05 * g)
     },
+    buffers(b, speed) { // two buffer pairs meet a moment apart; the harder, the higher and longer they ring
+      const sp = Math.abs(speed) || 0.3, g = clamp(0.25 + sp / 1.6, 0.25, 1.2), k = 1 + 0.22 * Math.min(sp, 2.5)
+      for (let i = 0; i < 2; i++) { const t = i * (0.05 + 0.03 / k)
+        tone(b, { t, f: 78 * k, f2: 36, d: 0.3, g: 0.6 * g }); burst(b, { t, pink: true, type: 'lowpass', f: 800 * k, q: 0.6, d: 0.12, g: 0.55 * g }); burst(b, { t, f: 2500 * k, q: 1, d: 0.025, g: 0.25 * g, a: 0.001 })
+        ring(b, t, [233 * k, 371 * k, 588 * k, 964 * k, 1510 * k], 0.5 + 0.3 * g, 0.09 * g) }
+    },
+    chain(b, t, g = 1) { // links of the screw coupling knocking together
+      for (let i = 0; i < 5; i++) { const tt = t + i * (0.07 + Math.random() * 0.06); burst(b, { t: tt, f: 3200 + Math.random() * 1800, q: 3, d: 0.02, g: 0.1 * g, a: 0.001 }); ring(b, tt, [1320 + Math.random() * 300, 2240, 3610], 0.09, 0.025 * g) }
+    },
+    shackle(b, t, g = 1) { tone(b, { t, f: 135, f2: 80, d: 0.12, g: 0.3 * g }); burst(b, { t, f: 950, q: 1, d: 0.05, g: 0.3 * g }); ring(b, t, [421, 733, 1180, 1934], 0.35, 0.06 * g) },
+    doorThud(b, t, g = 1) { tone(b, { t, f: 105, f2: 60, d: 0.14, g: 0.2 * g }); burst(b, { t, pink: true, type: 'lowpass', f: 650, q: 0.6, d: 0.07, g: 0.2 * g }); burst(b, { t: t + 0.05, f: 1900, q: 1.5, d: 0.02, g: 0.07 * g }) },
     crow(b, g) {
       const n = 2 + Math.floor(Math.random() * 3), base = 430 + Math.random() * 90
       for (let i = 0; i < n; i++) {
@@ -344,10 +395,40 @@ function buildEngine(ctx) {
     return { g: H(g.gain), bp: H(bp.frequency), lg: H(lg.gain), bird: { in: birdLP }, t: Math.random() * 100, next: 2.5 }
   })()
 
+  // Steel truss bridge, open deck: the girders ring under the wheels. Noise gated by the wheelsets' passage over the floor
+  // beams (two bogies: da-dum ... da-dum per 5.2 m) drives a bank of girder resonances, plus the dry clatter of the deck.
+  const truss = (() => {
+    const beats = [0.24, 0.337, 0.663, 0.76] // phases at which the four wheelsets meet a floor beam
+    const P = shapeWave(ph => { let y = 0; for (const b of beats) { let d = Math.abs(ph - b); if (d > 0.5) d = 1 - d; y += Math.exp(-d * d / (2 * 0.016 * 0.016)) } return y }, 48)
+    const beat = osc(P.wave, 1), gate = gain(P.mean + 0.2), ex = noise(WHITE, 0.93), sum = gain(0)
+    beat.connect(gate.gain); ex.connect(gate)
+    for (const [f, q, w] of [[72, 4, 1], [118, 5, 0.9], [187, 6, 0.8], [296, 7, 0.7], [455, 6, 0.5], [720, 5, 0.3], [1180, 4, 0.18]]) chain(gate, biq('bandpass', f, q), gain(w * 7), sum)
+    chain(gate, biq('bandpass', 2700, 0.8), gain(0.25), sum)
+    sum.connect(bus.under.in)
+    return { g: H(sum.gain), f: H(beat.frequency), mix: 0, arch: 0 }
+  })()
+  // The rake: rolling of five coaches, brake air along the train, the plug-door drives.
+  const rake = (() => {
+    const n = noise(PINK2, 1.1), bp = biq('bandpass', 220, 0.5), g = gain(0); chain(n, bp, g, bus.train.in)
+    const n2 = noise(PINK, 0.85), lp = biq('lowpass', 100, 0.6), g2 = gain(0); chain(n2, biq('highpass', 38, 0.7), lp, g2, bus.train.in)
+    const a = noise(WHITE, 1.02), ab = biq('bandpass', 2600, 0.6), ag = gain(0); chain(a, biq('highpass', 800, 0.5), ab, biq('lowpass', 7000, 0.5), ag, bus.train.in)
+    const m = osc('sawtooth', 168), mg = gain(0); chain(m, biq('bandpass', 900, 2), mg, bus.train.in); chain(noise(WHITE, 0.8), biq('bandpass', 2300, 1), gain(0.3), mg)
+    return { bp: H(bp.frequency), g: H(g.gain), lp: H(lp.frequency), g2: H(g2.gain), af: H(ab.frequency), ag: H(ag.gain), mg: H(mg.gain), mf: H(m.frequency), dBc: 0, dBp: 0 }
+  })()
+  // Level crossing: an electric warning bell, a steel gong struck about twice a second.
+  const bell = (() => {
+    const E = shapeWave(ph => (ph < 0.012 ? ph / 0.012 : Math.exp(-(ph - 0.012) / 0.17)), 64)
+    const strike = osc(E.wave, 2.05), env = gain(E.mean), out = gain(0)
+    strike.connect(env.gain)
+    for (const [f, w] of [[1174, 1], [2362, 0.5], [3248, 0.34], [588, 0.3], [4705, 0.14]]) chain(osc('sine', f), gain(w), env)
+    chain(env, out, bus.amb.in)
+    return { g: H(out.gain) }
+  })()
+
   // ---------------------------------------------------------------------------------------------- state memory
   const mem = {
     init: false, bp: 5, bc: 0, battery: false, compOn: false, mcb: false, sEq: 0, lastRelay: -1, lastTick: -1, wiperT: 0,
-    curv: 0, curvT: 0, listenerCab: 1, inside: null, t: 0, cabHere: 1, hornZ: 0, squealWob: 0,
+    rbc: 0, rbp: 0, rsEq: -1e6, rakeInit: false, door: 0, lastWave: -9, coupled: false, curv: 0, curvT: 0, ownTunnel: 0, ownBridge: null, tun: 0, listenerCab: 1, inside: null, t: 0, cabHere: 1, hornZ: 0, squealWob: 0,
   }
 
   // ---------------------------------------------------------------------------------------------- events
@@ -374,6 +455,10 @@ function buildEngine(ctx) {
       case 'compressor': V.contactor(bus.mach, 0.7); break
       case 'brakeApply': case 'brakeRelease': {
         V.leverTick(bus.cab, 1.2)
+        if (mem.coupled && !/loco|direct|indep/i.test(String(p.kind || '')) && now - mem.lastWave > 1.5) { // the distributors answer one after another down the train
+          mem.lastWave = now; const ap = type === 'brakeApply'
+          for (let i = 0; i < 5; i++) burst(bus.train, { t: 0.15 + i * 0.2, f: (ap ? 2200 : 3300) * Math.pow(0.9, i), f2: (ap ? 1500 : 2000) * Math.pow(0.9, i), q: 0.7, a: 0.01, hold: 0.08, d: 0.3, g: (ap ? 0.09 : 0.13) * Math.pow(0.78, i) })
+        }
         if (/loco|direct|indep/i.test(String(p.kind || ''))) V.hiss(bus.cab, type === 'brakeApply' ? 0.05 : 0.09, type === 'brakeApply' ? 0.35 : 0.5, type === 'brakeApply' ? 2000 : 3200)
         break
       }
@@ -392,14 +477,36 @@ function buildEngine(ctx) {
         burst(b, { t: 0.36, f: 900, q: 1, d: 0.05, g: 0.35 }); ring(b, 0.36, [287, 466, 803], 0.3, 0.06); burst(b, { t: 0.5, f: 1700, q: 2, d: 0.025, g: 0.14 })
         break
       }
-      case 'buffer': {
-        const g = clamp((Math.abs(p.speed) || 0.5) / 2, 0.15, 1.2)
-        tone(bus.under, { f: 66, f2: 30, d: 0.45, g: 0.9 * g }); burst(bus.under, { pink: true, type: 'lowpass', f: 700, q: 0.6, d: 0.2, g: 0.8 * g })
-        ring(bus.under, 0, [212, 347, 563, 921, 1480], 0.9, 0.12 * g); burst(bus.under, { f: 2600, q: 1, d: 0.03, g: 0.3 * g })
-        break
-      }
       case 'message':
         if (p.level === 'fault') for (let i = 0; i < 3; i++) tone(bus.cab, { t: i * 0.24, f: 2300, type: 'square', a: 0.004, hold: 0.13, d: 0.03, g: 0.085 })
+        break
+      case 'buffer': {
+        const sp = Math.abs(p.speed) || 0.3, b = mem.inside ? bus.under : bus.self
+        V.buffers(bus.under, sp)
+        if (sp > 1.2) for (let i = 1; i <= 4; i++) { // a hard shunt: the couplings and buffers run in down the train
+          const t = i * 0.13, g = 0.7 / i; tone(bus.train, { t, f: 95, f2: 45, d: 0.2, g: 0.5 * g }); burst(bus.train, { t, pink: true, type: 'lowpass', f: 900, q: 0.6, d: 0.1, g: 0.45 * g }); ring(bus.train, t, [262, 431, 705, 1130], 0.4, 0.07 * g) }
+        if (sp > 0.8) V.chain(b, 0.12, 0.6)
+        break
+      }
+      case 'couple': { // the shackle over the hook, the screw wound up, then the hoses: two cocks opened, two sharp "pfft"
+        const b = mem.inside ? bus.under : bus.self
+        V.chain(b, 0, 1); V.shackle(b, 0.75, 1)
+        for (let i = 0; i < 4; i++) { burst(b, { t: 1.25 + i * 0.3, pink: true, f: 700, f2: 1100, q: 2.5, a: 0.04, hold: 0.06, d: 0.1, g: 0.09 }); burst(b, { t: 1.25 + i * 0.3, f: 2600, q: 2, d: 0.015, g: 0.05 }) } // the screw
+        V.chain(b, 2.5, 0.5)
+        for (let i = 0; i < 2; i++) { const t = 3.2 + i * 0.7; burst(b, { t, f: 2300, q: 2, d: 0.012, g: 0.1 }); burst(b, { t: t + 0.02, f: 3600, f2: 2000, q: 0.6, a: 0.004, hold: 0.05, d: 0.28, g: 0.3 - i * 0.08 }) }
+        mem.coupled = true
+        break
+      }
+      case 'uncouple': { // cocks shut, the hoses parted (each vents with a bang), the screw slackened, the shackle lifted off
+        const b = mem.inside ? bus.under : bus.self
+        for (let i = 0; i < 2; i++) { const t = i * 0.6; burst(b, { t, f: 3000, f2: 1500, q: 0.5, a: 0.002, hold: 0.02, d: 0.16, g: 0.38 }); tone(b, { t, f: 210, f2: 120, d: 0.04, g: 0.12 }) }
+        for (let i = 0; i < 3; i++) burst(b, { t: 1.3 + i * 0.3, pink: true, f: 1000, f2: 650, q: 2.5, a: 0.04, hold: 0.06, d: 0.1, g: 0.08 })
+        V.chain(b, 2.2, 1); V.shackle(b, 2.75, 0.8)
+        mem.coupled = false
+        break
+      }
+      case 'doorsClosing': // the closing warning: quick beeps at every door
+        for (let i = 0; i < 9; i++) { tone(bus.train, { t: i * 0.28, f: 1900, type: 'triangle', a: 0.004, hold: 0.11, d: 0.02, g: 0.08 }); tone(bus.train, { t: i * 0.28, f: 2850, a: 0.004, hold: 0.11, d: 0.02, g: 0.03 }) }
         break
       case 'step': {
         const g = 0.5 + Math.random() * 0.5
@@ -455,28 +562,51 @@ function buildEngine(ctx) {
     mem.listenerCab = side > 0 ? 1 : 2; mem.inside = inside
     const act = state.activeCab || 0
     const deskHere = inside === 'cab' && (act === 0 || act === mem.listenerCab)
+    // where the loco is (4 times a second): curvature for the flange squeal, tunnel and bridge when the caller gives none
+    mem.curvT -= dt
+    if (mem.curvT <= 0) {
+      mem.curvT = 0.25
+      const pos = state.pos
+      mem.curv = pos && vms > 0.5 ? Math.abs(trackPose(pos.edge, pos.s).k) : 0
+      if (persp.tunnel === undefined) mem.ownTunnel = pos ? clamp(tunnelDepth(pos.edge, pos.s) / 60, 0, 1) : 0
+      if (persp.bridge === undefined) { const b = pos ? bridgeAt(pos.edge, pos.s) : null; mem.ownBridge = b ? b.kind : null }
+    }
+    const tun = clamp(persp.tunnel !== undefined ? +persp.tunnel || 0 : inside ? mem.ownTunnel : 0, 0, 1)
+    const bridge = persp.bridge !== undefined ? persp.bridge : mem.ownBridge
+    const open = 1 - tun
     let att = 1, airLp = TOP
-    if (!inside) { att = 5 / Math.max(5, dist); airLp = clamp(20000 / (1 + dist / 110), 700, TOP) }
-    const TP = 0.12
+    if (!inside) { att = Math.pow(5 / Math.max(5, dist), 1 - 0.45 * tun); airLp = clamp(20000 / (1 + dist / 110), 700, TOP) } // a bore carries sound far
+    const TP = 0.12, boom = 1 + 0.25 * tun
     if (inside === 'cab') {
       to(bus.cab.g, deskHere ? 1 : 0.04, TP); to(bus.cab.f, deskHere ? TOP : 700, TP)
-      to(bus.mach.g, 0.2, TP); to(bus.mach.f, 650, TP); to(bus.under.g, 0.33, TP); to(bus.under.f, 480, TP)
+      to(bus.mach.g, 0.2, TP); to(bus.mach.f, 650, TP); to(bus.under.g, 0.33 * boom, TP); to(bus.under.f, 480, TP)
       to(bus.roof.g, 0.28, TP); to(bus.roof.f, 900, TP); to(bus.horn.g, 0.4, TP); to(bus.horn.f, 1800, TP)
-      to(bus.amb.g, 0.09, TP); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06, TP)
+      to(bus.train.g, 0.14 * boom, TP); to(bus.train.f, 420, TP); to(bus.amb.g, 0.09 * open, 0.3); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06 * open, TP)
     } else if (inside === 'machineRoom') {
       to(bus.cab.g, 0.05, TP); to(bus.cab.f, 900, TP)
-      to(bus.mach.g, 1, TP); to(bus.mach.f, TOP, TP); to(bus.under.g, 0.42, TP); to(bus.under.f, 800, TP)
+      to(bus.mach.g, 1, TP); to(bus.mach.f, TOP, TP); to(bus.under.g, 0.42 * boom, TP); to(bus.under.f, 800, TP)
       to(bus.roof.g, 0.32, TP); to(bus.roof.f, 1200, TP); to(bus.horn.g, 0.25, TP); to(bus.horn.f, 1100, TP)
-      to(bus.amb.g, 0.01, TP); to(bus.amb.f, 400, TP); to(bus.wind.g, 0.15, TP); to(bus.wind.f, 300, TP); to(echoH, 0.02, TP)
+      to(bus.train.g, 0.2 * boom, TP); to(bus.train.f, 600, TP); to(bus.amb.g, 0.01 * open, 0.3); to(bus.amb.f, 400, TP); to(bus.wind.g, 0.15, TP); to(bus.wind.f, 300, TP); to(echoH, 0.02 * open, TP)
     } else {
       // an end-on listener is nearer to the horns and the pantograph of that end
       const hz = (state.direction || (act === 2 ? -1 : 1)) * 8.6, dh = Math.max(3, Math.sqrt(dist * dist + hz * hz - 1.4 * dist * hz * side))
       const attH = Math.min(1, 6 / dh)
       to(bus.cab.g, 0.06 * att, TP); to(bus.cab.f, Math.min(1600, airLp), TP)
-      to(bus.mach.g, 0.5 * att, TP); to(bus.mach.f, Math.min(6000, airLp), TP); to(bus.under.g, att, TP); to(bus.under.f, airLp, TP)
+      to(bus.mach.g, 0.5 * att, TP); to(bus.mach.f, Math.min(6000, airLp), TP); to(bus.under.g, att * (1 + 0.15 * tun), TP); to(bus.under.f, airLp, TP)
       to(bus.roof.g, att, TP); to(bus.roof.f, airLp, TP); to(bus.horn.g, attH, TP); to(bus.horn.f, airLp, TP)
-      to(bus.amb.g, 1, TP); to(bus.amb.f, TOP, TP); to(bus.wind.g, 1, TP); to(bus.wind.f, Math.min(8000, TOP), TP); to(echoH, 0.5 * Math.min(1, 40 / Math.max(40, dh)) + 0.12 * attH, TP)
+      to(bus.train.g, 0.9 * att, TP); to(bus.train.f, airLp, TP); to(bus.amb.g, open, 0.3); to(bus.amb.f, TOP, TP); to(bus.wind.g, 1, TP); to(bus.wind.f, Math.min(8000, TOP), TP); to(echoH, (0.5 * Math.min(1, 40 / Math.max(40, dh)) + 0.12 * attH) * open, TP)
     }
+    // ---- tunnel, bridge, level crossing
+    to(tunnel.send, inside === 'cab' ? 0.6 * tun : tun, 0.25)
+    to(tunnel.rumble, 0.4 * tun * Math.pow(clamp(v / 160, 0, 1.2), 1.2), 0.3)
+    if (inside && v > 25 && (mem.tun <= 0.02) !== (tun <= 0.02)) { // the pressure wave at the portal: "whoomp"
+      const g = clamp(v / 120, 0.3, 1.1)
+      tone(bus.self, { f: 58, f2: 30, a: 0.07, d: 0.55, g: 0.22 * g }); burst(bus.self, { pink: true, type: 'lowpass', f: 320, f2: 110, q: 0.7, a: 0.09, hold: 0.08, d: 0.6, g: 0.3 * g })
+    }
+    mem.tun = tun
+    truss.mix += ((bridge === 'truss' ? 1 : 0) - truss.mix) * Math.min(1, dt / 0.35); truss.arch += ((bridge === 'arch' ? 1 : 0) - truss.arch) * Math.min(1, dt / 0.5)
+    to(truss.f, Math.max(0.2, vms / 5.2), 0.05); to(truss.g, truss.mix > 0.01 ? 1.9 * truss.mix * Math.pow(clamp(v / 160, 0, 1.2), 0.9) * sm(0.5, 6, v) : 0, 0.1)
+    to(bell.g, inside === 'machineRoom' ? 0 : 0.16 * clamp(+persp.crossing || 0, 0, 1), 0.2)
 
     // ---- 110 V side
     if (!!state.batteryOn !== mem.battery) { mem.battery = !!state.batteryOn; if (now - mem.lastRelay > 0.25) { V.contactor(bus.mach, 1); V.contactor(bus.cab, 0.35) } }
@@ -531,8 +661,9 @@ function buildEngine(ctx) {
 
     // ---- rolling
     { const x = clamp(v / 160, 0, 1.2)
-      to(roll.bp, 170 + 5.2 * v); to(roll.g, 0.75 * Math.pow(x, 1.4), 0.1); to(roll.lp, 70 + 0.9 * v); to(roll.g2, 0.7 * x, 0.1)
-      to(roll.g3, 0.1 * x * x + 0.12 * slip, 0.1); to(roll.sl, Math.max(4, vms / 0.6), 0.05); to(roll.g4, vms > 2 ? 0.03 * Math.min(1, x * 2) : 0, 0.15)
+      const ar = truss.arch // on the stone viaduct: harder (no soft formation under the ballast) and more open
+      to(roll.bp, (170 + 5.2 * v) * (1 + 0.3 * ar)); to(roll.g, 0.75 * Math.pow(x, 1.4) * (1 + 0.2 * ar), 0.1); to(roll.lp, 70 + 0.9 * v); to(roll.g2, 0.7 * x * (1 - 0.25 * ar), 0.1)
+      to(roll.g3, 0.1 * x * x * (1 + 0.9 * ar) + 0.12 * slip, 0.1); to(roll.sl, Math.max(4, vms / 0.6), 0.05); to(roll.g4, vms > 2 ? 0.03 * Math.min(1, x * 2) : 0, 0.15)
       to(roll.sag, state.sanding ? 0.12 : 0, 0.05)
       // rail joints of the turnout: every wheelset over every joint
       const sEq = sEquivalent(state.pos), prev = mem.sEq
@@ -544,12 +675,10 @@ function buildEngine(ctx) {
         }
       }
       mem.sEq = sEq
-      // flange squeal in the 300 m curves of the turnout and the spur, at low speed
-      mem.curvT -= dt
-      if (mem.curvT <= 0) { mem.curvT = 0.25; mem.curv = state.pos && vms > 0.5 ? Math.abs(trackPose(state.pos.edge, state.pos.s).k) : 0 }
-      const sq = mem.curv > 1 / 340 ? sm(3, 9, v) * (1 - sm(32, 48, v)) : 0
+      // flange squeal in the 300 m curves (turnout, spur, the turning tunnel) at low and medium speed: it comes and goes
+      const sq = mem.curv > 1 / 340 ? sm(3, 9, v) * (1 - sm(60, 85, v)) : 0
       mem.squealWob = Math.sin(mem.t * 0.9) * Math.sin(mem.t * 0.37 + 1)
-      to(roll.flg, sq * 1.2 * Math.max(0, mem.squealWob * 1.5 - 0.3), 0.15); to(roll.flf, 3100 + 60 * Math.sin(mem.t * 2.3), 0.1); to(roll.flf2, 4350 + 80 * Math.sin(mem.t * 1.7), 0.1) }
+      to(roll.flg, sq * (0.25 + 1.1 * Math.max(0, mem.squealWob * 1.5 - 0.3)), 0.15); to(roll.flf, 3100 + 60 * Math.sin(mem.t * 2.3), 0.1); to(roll.flf2, 4350 + 80 * Math.sin(mem.t * 1.7), 0.1) }
     { const va = inside ? vms : Math.abs(persp.speedOfListener || 0), x = clamp(va / 45, 0, 1.2); to(wind.lp, 250 + 14 * va, 0.2); to(wind.g, 0.5 * x * x, 0.2) }
 
     // ---- air and friction brake
@@ -563,11 +692,43 @@ function buildEngine(ctx) {
       if (mem.bc < 0.25 && bcNow >= 0.25) V.padClunk(bus.under, 1)
       else if (mem.bc > 0.12 && bcNow <= 0.12) V.padRelease(bus.under, 1)
       mem.bp = bpNow; mem.bc = bcNow
-      const p = clamp(bcNow / 3.8, 0, 1) + (state.parkingBrakeApplied && vms > 0.05 ? 0.5 : 0)
+      const rk = state.rake // a coupled train's blocks add to the loco's own grinding and squeal
+      const p = clamp(bcNow / 3.8, 0, 1) + (state.parkingBrakeApplied && vms > 0.05 ? 0.5 : 0) + (rk && rk.coupled ? 0.6 * clamp((rk.brakeCyl || 0) / 3.8, 0, 1) : 0)
       const low = sm(0.15, 1.5, v) * (1 - sm(7, 18, v))
       to(fric.g, 0.22 * p * low, 0.08); to(fric.sg, 1.6 * p * sm(0.2, 1.2, v) * (1 - sm(4, 9, v)), 0.12)
       to(fric.s1, 2150 + 50 * Math.sin(mem.t * 3.1), 0.1); to(fric.s2, 3320 + 70 * Math.sin(mem.t * 2.2 + 1), 0.1)
       to(fric.rg, 0.16 * p * clamp(v / 60, 0, 1), 0.1) }
+
+    // ---- the rake and its doors
+    { const rk = state.rake
+      if (rk) {
+        const coupled = !!rk.coupled; mem.coupled = coupled
+        const rbc = rk.brakeCyl || 0, rbp = rk.brakePipe ?? 5, rv = Math.abs(rk.speed ?? (coupled ? state.speed || 0 : 0)), rkm = rv * 3.6, x = clamp(rkm / 160, 0, 1.2)
+        const rs = sEquivalent(rk.pos)
+        if (!mem.rakeInit) { mem.rakeInit = true; mem.rbc = rbc; mem.rbp = rbp; mem.rsEq = rs }
+        to(rake.bp, 190 + 5 * rkm); to(rake.g, 1.1 * Math.pow(x, 1.4), 0.1); to(rake.lp, 75 + 0.9 * rkm); to(rake.g2, 0.9 * x, 0.1)
+        const k = Math.min(1, dt / 0.15)
+        rake.dBc += ((rbc - mem.rbc) / dt - rake.dBc) * k; rake.dBp += ((rbp - mem.rbp) / dt - rake.dBp) * k
+        const mv = Math.abs(rake.dBc) > 0.02 ? Math.abs(rake.dBc) : 0, fill = rake.dBp > 0.012 ? rake.dBp : 0
+        to(rake.ag, Math.min(0.22, 0.1 * Math.sqrt(mv) + 0.1 * Math.sqrt(fill / 0.3)), 0.06); to(rake.af, rake.dBc < -0.02 ? 3300 : fill && !mv ? 1400 : 2000, 0.1)
+        if (mem.rbc < 0.25 && rbc >= 0.25) V.padClunk(bus.train, 0.8); else if (mem.rbc > 0.12 && rbc <= 0.12) V.padRelease(bus.train, 0.8)
+        mem.rbc = rbc; mem.rbp = rbp
+        // the coaches' wheelsets over the turnout's joints: five more pairs of double clacks
+        if (rs !== mem.rsEq && Math.abs(rs - mem.rsEq) < 20 && rv > 0.3 && rs > POINTS_ZONE[0] - 6 && rs < POINTS_ZONE[1] + 140) {
+          const g = clamp(rv / 11, 0.25, 0.85) * 0.6
+          for (let j = 0; j < JOINTS.length; j++) for (let a = 0; a < RAKE_AXLES.length; a++) {
+            const x0 = mem.rsEq + RAKE_AXLES[a] - JOINTS[j][0], x1 = rs + RAKE_AXLES[a] - JOINTS[j][0]
+            if ((x0 < 0) !== (x1 < 0)) V.railJoint(bus.train, g * JOINTS[j][1], j === 1)
+          }
+        }
+        mem.rsEq = rs
+      } else { to(rake.g, 0, 0.2); to(rake.g2, 0, 0.2); to(rake.ag, 0, 0.1) }
+      const d = state.doors
+      if (d) { const o = Math.max(d.left || 0, d.right || 0), sp = Math.abs(o - mem.door) / dt
+        to(rake.mg, 0.05 * clamp(sp / 0.2, 0, 1), 0.06); to(rake.mf, o > mem.door ? 176 : 158, 0.1)
+        if (mem.door <= 0.002 && o > 0.002) { tone(bus.train, { f: 988, a: 0.01, hold: 0.12, d: 0.25, g: 0.05 }); tone(bus.train, { t: 0.22, f: 784, a: 0.01, hold: 0.16, d: 0.4, g: 0.05 }); V.hiss(bus.train, 0.05, 0.3, 3000, 0.3) } // release chime, the plug doors unseal
+        else if (mem.door > 0.02 && o <= 0.02) for (let i = 0; i < 3; i++) V.doorThud(bus.train, i * 0.09 + Math.random() * 0.04, 1 - i * 0.25)
+        mem.door = o } }
 
     // ---- horns, Sifa, wiper
     const hs = state.horn

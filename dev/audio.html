@@ -24,6 +24,9 @@
     <label>nearer end <select id="side"><option value="1">cab 1</option><option value="-1">cab 2</option></select></label>
     <label class="s" style="width:280px">volume<input id="vol" type="range" min="0" max="1" value="1" step="0.01"><output></output></label>
     <button id="mute">Mute</button>
+    <label class="s" style="width:250px">tunnel<input id="tunnel" type="range" min="0" max="1" value="0" step="0.01"><output></output></label>
+    <label>bridge <select id="bridge"><option value="">none</option><option value="truss">steel truss</option><option value="arch">stone viaduct</option></select></label>
+    <label class="s" style="width:280px">level crossing<input id="crossing" type="range" min="0" max="1" value="0" step="0.01"><output></output></label>
   </div>
   <h2>Sequences (fake sim running)</h2>
   <div class="row">
@@ -56,7 +59,7 @@ $('#real').onclick = async e => { await audio.resume(); if (real) { real = null;
 $('#start').onclick = async () => { await audio.resume(); $('#start').textContent = 'Audio running'; $('#start').classList.add('on') }
 $('#mute').onclick = e => { const on = e.target.classList.toggle('on'); audio.setMuted(on) }
 const slider = (inp, fn, fmt = v => v) => { const o = inp.parentElement.querySelector('output'); const f = () => { o.textContent = fmt(+inp.value); fn(+inp.value) }; inp.addEventListener('input', f); f() }
-slider($('#vol'), v => audio.setVolume(v), v => v.toFixed(2)); slider($('#dist'), () => {})
+slider($('#vol'), v => audio.setVolume(v), v => v.toFixed(2)); slider($('#dist'), () => {}); slider($('#tunnel'), () => {}, v => v.toFixed(2)); slider($('#crossing'), () => {}, v => v.toFixed(2))
 for (const b of document.querySelectorAll('[data-script]')) b.onclick = async () => { await audio.resume(); real = null; $('#real').classList.remove('on'); $('#simrun').checked = true; if (b.dataset.script === 'startup') sim.preset('cold'); else if (!sim.state.tractionReady) sim.preset('ready'); player = scriptPlayer(sim, SCRIPTS[b.dataset.script]) }
 for (const b of document.querySelectorAll('[data-preset]')) b.onclick = () => { player = null; real = null; $('#real').classList.remove('on'); sim.preset(b.dataset.preset); syncLevers() }
 
@@ -80,7 +83,8 @@ const EV = [['relay', { what: 'aux relay' }, 'Relay click'], ['relay', { what: '
   ['brakeApply', { kind: 'loco' }, 'Direct brake apply'], ['brakeRelease', { kind: 'loco' }, 'Direct brake release'], ['parkingBrake', { applied: true }, 'Parking brake on'], ['parkingBrake', { applied: false }, 'Parking brake off'],
   ['sifa', { stage: 3 }, 'Sifa penalty valve'], ['emergency', { reason: 'test' }, 'Emergency vent'], ['points', { to: 'spur' }, 'Points lever'], ['buffer', { speed: 1 }, 'Buffer stop 1 m/s'],
   ['message', { level: 'fault', code: 'T', text: 'test' }, 'Fault buzzer'], ['control', { id: 'headlights', value: 1, cab: 1 }, 'Switch click'], ['control', { id: 'reverser', value: 1, cab: 1 }, 'Reverser notch'], ['control', { id: 'deskKey', value: 1, cab: 1 }, 'Key switch'],
-  ['step', { surface: 'gravel' }, 'Footstep: gravel'], ['step', { surface: 'metal' }, 'Footstep: cab steps'], ['step', { surface: 'floor' }, 'Footstep: floor'], ['door', { open: true }, 'Cab door opens'], ['door', { open: false }, 'Cab door shuts']]
+  ['step', { surface: 'gravel' }, 'Footstep: gravel'], ['step', { surface: 'metal' }, 'Footstep: cab steps'], ['step', { surface: 'floor' }, 'Footstep: floor'], ['door', { open: true }, 'Cab door opens'], ['door', { open: false }, 'Cab door shuts'],
+  ['buffer', { speed: 0.3 }, 'Buffer up 0.3 m/s'], ['buffer', { speed: 2 }, 'Hard shunt 2 m/s'], ['couple', {}, 'Couple: screw coupling, hoses'], ['uncouple', {}, 'Uncouple'], ['doorsClosing', {}, 'Doors closing beeps'], ['brakeApply', { kind: 'train' }, 'Train brake wave: apply'], ['brakeRelease', { kind: 'train' }, 'Train brake wave: release']]
 for (const [type, p, label] of EV) $('#events').append(el('button', { textContent: label, onclick: () => audio.fire(type, p) }))
 $('#events').append(el('button', { textContent: 'Pass the points at 40 km/h', onclick: () => { manualOn(); Object.assign(sim.state, { speedKmh: 40, speed: -11.1 }); sim.state.pos.edge = 'main'; sim.state.pos.s = JUNCTION_S + 70; passing = true } }))
 let passing = false
@@ -90,8 +94,9 @@ const manualOn = () => { $('#simrun').checked = false; player = null }
 const M = [['speedKmh', 'speed (km/h)', 0, 160, 1, v => { sim.state.speedKmh = v; sim.state.speed = v / 3.6 }], ['te', 'tractive effort (kN)', -240, 300, 5, v => { sim.state.te = v }],
   ['cool', 'cooling fans', 0, 1, 0.01, v => { sim.state.fans.cooling = v }], ['blow', 'motor blowers', 0, 1, 0.01, v => { sim.state.fans.motorBlowers = v }],
   ['bp', 'brake pipe (bar)', 0, 5, 0.01, v => { sim.state.brakePipe = v }], ['bc', 'brake cylinders (bar)', 0, 3.8, 0.01, v => { sim.state.brakeCyl = v }],
-  ['ph', 'pantograph 2 height', 0, 1, 0.005, v => { sim.state.panto[1].h = v; sim.state.panto[1].contact = v >= 1 }], ['sifa', 'Sifa stage', 0, 3, 1, v => { sim.state.sifa.stage = v }], ['slip', 'wheel slip', 0, 1, 0.01, v => { sim.state.wheelSlip = v }]]
+  ['ph', 'pantograph 2 height', 0, 1, 0.005, v => { sim.state.panto[1].h = v; sim.state.panto[1].contact = v >= 1 }], ['sifa', 'Sifa stage', 0, 3, 1, v => { sim.state.sifa.stage = v }], ['slip', 'wheel slip', 0, 1, 0.01, v => { sim.state.wheelSlip = v }], ['doors', 'coach doors open', 0, 1, 0.01, v => { sim.state.doors.right = v }], ['rbc', 'train brake cyl. (bar)', 0, 3.8, 0.01, v => { sim.state.rake.brakeCyl = v }]]
 for (const [id, label, min, max, step, fn] of M) { const inp = el('input', { type: 'range', min, max, step, value: id === 'bp' ? 5 : 0 }), o = el('output', { textContent: id === 'bp' ? 5 : 0 }); $('#manual').append(el('label', { className: 's' }, label, inp, o)); inp.addEventListener('input', () => { manualOn(); fn(+inp.value); o.textContent = inp.value }) }
+$('#flags').append(el('button', { textContent: 'Rake coupled', onclick: e => { const r = sim.state.rake; r.coupled = r.coupled ? false : 'east'; e.target.classList.toggle('on', !!r.coupled); if (!$('#simrun').checked) r.speed = sim.state.speed } }))
 for (const [key, label] of [['transformerOn', 'Transformer'], ['auxConverterOn', 'Aux converter'], ['compressorOn', 'Main compressor'], ['auxCompressorOn', 'Aux compressor'], ['sanding', 'Sanding']])
   $('#flags').append(el('button', { textContent: label, onclick: e => { manualOn(); sim.state[key] = !sim.state[key]; if (key === 'transformerOn') sim.state.mcbClosed = sim.state[key]; e.target.classList.toggle('on', sim.state[key]) } }))
 
@@ -102,7 +107,7 @@ function frame(t) {
   else if ($('#simrun').checked) { sim.step(dt); if (player && player(dt)) player = null }
   else if (passing) { sim.state.pos.s -= 11.1 * dt; if (sim.state.pos.s < JUNCTION_S - 60) { passing = false; sim.state.speed = sim.state.speedKmh = 0 } }
   const st = real ? real.sim.state : sim.state
-  audio.update(st, dt, { inside: $('#inside').value || null, distance: +$('#dist').value, side: +$('#side').value, speedOfListener: 0 })
+  audio.update(st, dt, { inside: $('#inside').value || null, distance: +$('#dist').value, side: +$('#side').value, speedOfListener: 0, tunnel: +$('#tunnel').value, bridge: $('#bridge').value || null, crossing: +$('#crossing').value })
   if ((acc += dt) > 0.15) { acc = 0; const s = st
     $('#read').textContent = `t ${s.t.toFixed(1)} s   ${s.speedKmh.toFixed(1)} km/h   TE ${s.te.toFixed(0)} kN   BP ${s.brakePipe.toFixed(2)}  BC ${s.brakeCyl.toFixed(2)}  MR ${s.mainRes.toFixed(2)} bar   panto air ${s.pantoAir.toFixed(1)}  h ${s.panto[1].h.toFixed(2)}   ` +
       `${s.batteryOn ? 'BATT ' : ''}${s.auxCompressorOn ? 'AUX-COMP ' : ''}${s.mcbClosed ? 'MCB ' : ''}${s.auxConverterOn ? 'AUX-CONV ' : ''}${s.compressorOn ? 'COMPRESSOR ' : ''}${s.tractionReady ? 'TRACTION-READY ' : ''}fans ${s.fans.cooling.toFixed(2)}/${s.fans.motorBlowers.toFixed(2)}   ${s.pos.edge} ${s.pos.s.toFixed(0)} m${player ? '   [script]' : ''}${real ? '   [real sim: ' + real.phase() + ']' : ''}`

@@ -1,7 +1,7 @@
 // Dev-only helpers for dev/audio.html: a tiny fake locomotive (state shaped as the contract says, with an emitter),
 // scripted sequences, offline rendering and spectrum measurement. Not used by the game.
 import { createAudio } from './audio.js'
-import { advance, JUNCTION_S } from '../sim/track.js'
+import { advance, JUNCTION_S, TUNNEL_S0 } from '../sim/track.js'
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
 
@@ -18,6 +18,7 @@ export function createFakeSim() {
     wheelAngle: 0, wheelSlip: 0, sanding: false, temps: { transformerOil: 20, converter: 20, motors: 20 }, fans: { cooling: 0, motorBlowers: 0 },
     sifa: { isolated: false, timer: 0, stage: 0 }, emergency: false, emergencyReason: null, lights: { head: 0, cab: 0, desk: 0 }, wiper: 0,
     horn: { high: false, low: false }, messages: [],
+    rake: { coupled: false, pos: { edge: 'spur', s: 100 }, speed: 0, brakeCyl: 0, brakePipe: 0 }, doors: { left: 0, right: 0, closed: true }, buffered: false, station: null,
   }
   const controls = { battery: 0, deskKey: 0, reverser: 0, panto: 0, mcb: 0, throttle: 0, trainBrake: 1, locoBrake: 0, parkingBrake: 1, headlights: 0, wiper: 0, emergencyStop: 0, sifaIsolate: 0, afbSpeed: 0 }
   let bootAt = 0, mcbT = 0
@@ -103,6 +104,8 @@ export function createFakeSim() {
         s.accel = F / 87; s.speed = s.speed !== 0 && Math.sign(v1) !== Math.sign(s.speed) && Math.abs(s.te) < fr + res ? 0 : v1
       }
       s.speedKmh = Math.abs(s.speed) * 3.6; s.power = s.te * va; s.brakeForce = fr
+      const rk = s.rake // a coupled rake trails the loco (its east buffer face at the loco's west buffer face)
+      if (rk.coupled) { rk.speed = s.speed; rk.pos.edge = s.pos.edge; rk.pos.s = s.pos.s - 9.49; rk.brakePipe += clamp(s.brakePipe - rk.brakePipe, -0.5 * dt, 0.25 * dt); rk.brakeCyl += clamp(clamp((5 - rk.brakePipe) / 1.5, 0, 1) * 3.8 * (rk.brakePipe > 0.2 || emerg ? 1 : 0) - rk.brakeCyl, -0.6 * dt, 0.9 * dt) }
       if (s.speed) { const n = advance(s.pos, s.speed * dt, s.points); s.pos.edge = n.edge; s.pos.s = n.s; if (n.hit) { emit('buffer', { speed: s.speed }); s.speed = 0 } s.odometer += va * dt; s.wheelAngle += s.speed * dt / 0.625 }
     },
   }
@@ -193,7 +196,8 @@ export function measure(buf, t0, t1, nPeaks = 6) {
   cand.sort((x, y) => y[1] - x[1])
   const peaks = []
   for (const cnd of cand) { if (peaks.length >= nPeaks) break; if (peaks.every(q => Math.abs(q[0] - cnd[0]) > Math.max(6, cnd[0] * 0.03))) peaks.push(cnd) }
-  return { rmsDb: db(rms), peakDb: db(peak), clipped, silent: rms < 3e-4, centroidHz: Math.round(cs / Math.max(ms, 1e-12) * sr / n),
+  let hf = 0; for (let i = Math.floor(2500 * n / sr); i < n / 2; i++) hf += mag[i] * mag[i]
+  return { rmsDb: db(rms), peakDb: db(peak), hfDb: db(Math.sqrt(hf * 0.5 / 1.5)), clipped, silent: rms < 3e-4, centroidHz: Math.round(cs / Math.max(ms, 1e-12) * sr / n),
     peaks: peaks.map(q => [Math.round(q[0] * 10) / 10, db(q[1])]) }
 }
 
@@ -244,6 +248,28 @@ export const TESTS = [
   ['player: footsteps on gravel (outside)', 1.6, [0.25, 1.4], OUT5, () => held('cold'), (m, t, a, once) => { once(0.3, () => a.fire('step', { surface: 'gravel' })); once(0.8, () => a.fire('step', { surface: 'gravel' })) }],
   ['player: cab door shuts (cab)', 1.2, [0.3, 0.7], CAB, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('door', { open: false }))],
   ['wheel slip 30 km/h, 300 kN, slip 0.6 (outside)', 3, [1.2, 2.8], OUT5, () => held('ready', { ...quiet, speedKmh: 30, speed: 8.3, te: 300, wheelSlip: 0.6 }, noFans), null],
+  ['80 km/h 100 kN, open line (outside 5 m)', 5, [2.5, 4.5], { ...OUT5, tunnel: 0, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, in the tunnel (outside 5 m)', 5, [2.5, 4.5], { ...OUT5, tunnel: 1, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, open line (cab)', 5, [2.5, 4.5], { ...CAB, tunnel: 0, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, in the tunnel (cab)', 5, [2.5, 4.5], { ...CAB, tunnel: 1, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, on the truss bridge (outside 5 m)', 5, [2.5, 4.5], { ...OUT5, tunnel: 0, bridge: 'truss' }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, on the truss bridge (cab)', 5, [2.5, 4.5], { ...CAB, tunnel: 0, bridge: 'truss' }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['80 km/h 100 kN, on the stone viaduct (outside 5 m)', 5, [2.5, 4.5], { ...OUT5, tunnel: 0, bridge: 'arch' }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['horn tail 0.3-1.3 s after it stops, open (outside 5 m)', 4, [1.8, 2.8], { ...OUT5, tunnel: 0, bridge: null }, () => held('ready', quiet, noFans), (m, t) => { m.state.horn.high = t > 0.3 && t < 1.5 }],
+  ['horn tail 0.3-1.3 s after it stops, tunnel (outside 5 m)', 4, [1.8, 2.8], { ...OUT5, tunnel: 1, bridge: null }, () => held('ready', quiet, noFans), (m, t) => { m.state.horn.high = t > 0.3 && t < 1.5 }],
+  ['tunnel portal whoomp at 100 km/h (cab)', 3, [1.0, 1.8], { ...CAB, tunnel: 0, bridge: null }, () => held('ready', { ...quiet, speedKmh: 100, speed: 27.8, pos: { edge: 'main', s: 1500 } }, noFans), (m, t, a, once, pp) => { pp.tunnel = clamp((t - 1) / 0.8, 0, 1) }],
+  ['flange squeal, turning tunnel R 300, 40 km/h (outside 5 m, 12 s)', 12, [1, 11.5], { ...OUT5, tunnel: 1, bridge: null }, () => held('ready', { ...quiet, speedKmh: 40, speed: 11.1, pos: { edge: 'main', s: TUNNEL_S0 + 500 } }, noFans), null],
+  ['level crossing bell (outside, at the crossing)', 4, [1, 3.9], { ...OUT5, distance: 300, tunnel: 0, bridge: null, crossing: 1 }, () => held('cold'), null],
+  ['flange squeal reference: same, straight track', 12, [1, 11.5], { ...OUT5, tunnel: 1, bridge: null }, () => held('ready', { ...quiet, speedKmh: 40, speed: 11.1, pos: { edge: 'main', s: 1500 } }, noFans), null],
+  ['train of six vehicles, 80 km/h 100 kN, open line (outside 5 m)', 5, [2.5, 4.5], { ...OUT5, tunnel: 0, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 }, rake: { coupled: 'east', pos: { edge: 'main', s: 1490 }, speed: 22.2, brakeCyl: 0, brakePipe: 5 } }, noFans), null],
+  ['train of six vehicles, 80 km/h 100 kN, open line (cab)', 5, [2.5, 4.5], { ...CAB, tunnel: 0, bridge: null }, () => held('ready', { ...quiet, speedKmh: 80, speed: 22.2, te: 100, pos: { edge: 'main', s: 1500 }, rake: { coupled: 'east', pos: { edge: 'main', s: 1490 }, speed: 22.2, brakeCyl: 0, brakePipe: 5 } }, noFans), null],
+  ['buffering up at 0.3 m/s (outside)', 2, [0.3, 1.2], OUT5, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('buffer', { speed: 0.3 }))],
+  ['hard shunt at 2 m/s (outside)', 2.5, [0.3, 1.5], OUT5, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('buffer', { speed: 2 }))],
+  ['coupling: chain, shackle, screw, two hoses (outside)', 5.5, [0.3, 4.8], OUT5, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('couple', {}))],
+  ['uncoupling: hoses vent, chain off (outside)', 4.5, [0.3, 3.8], OUT5, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('uncouple', {}))],
+  ['train brake wave along the rake (outside)', 5, [0.4, 3.5], OUT5, () => held('ready', { ...quiet, rake: { coupled: 'east', pos: { edge: 'main', s: 1490 }, speed: 0, brakeCyl: 0, brakePipe: 5 } }, noFans), (m, t, a, once) => { once(0.4, () => a.fire('brakeApply', { kind: 'train' })); if (t > 0.4) m.state.rake.brakeCyl = Math.min(3.8, m.state.rake.brakeCyl + 0.9 / 60) }],
+  ['coach doors: chime, open, warning beeps, shut (outside)', 9, [0.3, 8.5], OUT5, () => held('ready', { ...quiet, rake: { coupled: 'east', pos: { edge: 'main', s: 1490 }, speed: 0, brakeCyl: 3.8, brakePipe: 3.5 } }, noFans), (m, t, a, once) => { const d = m.state.doors; if (t > 0.3 && t < 4) d.right = Math.min(1, d.right + 1 / 150); once(4, () => a.fire('doorsClosing', {})); if (t > 6) d.right = Math.max(0, d.right - 1 / 120) }],
+  ['coaches over the points at 40 km/h (outside)', 14, [0.5, 13.5], OUT5, () => held('ready', { ...quiet, speedKmh: 40, speed: -11.1, pos: { edge: 'main', s: JUNCTION_S + 60 }, rake: { coupled: 'west', pos: { edge: 'main', s: JUNCTION_S + 60 + 9.49 + 132 }, speed: -11.1, brakeCyl: 0, brakePipe: 5 } }, noFans), (m) => { m.state.pos.s -= 11.1 / 60; m.state.rake.pos.s -= 11.1 / 60 }],
   ['ambience only (outside, 30 s)', 30, [2, 29], { ...OUT5, distance: 60 }, () => held('cold'), null],
   ['standing, all auxiliaries (outside 5 m)', 4, [2, 3.8], OUT5, () => held('ready', { compressorOn: true }), null],
   ['standing, all auxiliaries (cab)', 4, [2, 3.8], CAB, () => held('ready', { compressorOn: true }), null],
@@ -257,7 +283,8 @@ export async function runTest(test) {
     const m = make(); audio.attach(m)
     const fired = new Set(), once = (at, fn) => { if (!fired.has(at) && tNow >= at) { fired.add(at); fn() } }
     let tNow = 0
-    return (t, dt) => { tNow = t; if (drive) drive(m, t, audio, once); audio.update(m.state, dt, persp) }
+    const pp = { ...persp }
+    return (t, dt) => { tNow = t; if (drive) drive(m, t, audio, once, pp); audio.update(m.state, dt, pp) }
   })
   return { name, ...measure(buf, win[0], win[1]), buf }
 }
@@ -289,7 +316,7 @@ export async function runReport(log = () => {}) {
   return rows
 }
 export function formatReport(rows) {
-  return rows.map(r => `${r.name.padEnd(48)} rms ${String(r.rmsDb).padStart(6)} dB  peak ${String(r.peakDb).padStart(6)} dB  centroid ${String(r.centroidHz).padStart(5)} Hz  ${r.clipped ? 'CLIPPED ' + r.clipped : ''}${r.silent ? 'SILENT' : ''}  ${r.peaks.map(p => `${p[0]}Hz ${p[1]}`).join(', ')}${r.loudestSecondDb !== undefined ? `  [1 s windows: ${r.quietestSecondDb} .. ${r.loudestSecondDb} dB]` : ''}`).join('\n')
+  return rows.map(r => `${r.name.padEnd(48)} rms ${String(r.rmsDb).padStart(6)} dB  peak ${String(r.peakDb).padStart(6)} dB  centroid ${String(r.centroidHz).padStart(5)} Hz  >2.5k ${String(r.hfDb).padStart(6)} dB  ${r.clipped ? 'CLIPPED ' + r.clipped : ''}${r.silent ? 'SILENT' : ''}  ${r.peaks.map(p => `${p[0]}Hz ${p[1]}`).join(', ')}${r.loudestSecondDb !== undefined ? `  [1 s windows: ${r.quietestSecondDb} .. ${r.loudestSecondDb} dB]` : ''}`).join('\n')
 }
 
 /** Encode a rendered buffer as a 16-bit WAV blob (to listen to or keep an offline render). */

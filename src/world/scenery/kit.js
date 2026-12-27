@@ -50,15 +50,19 @@ const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const V = { sub, add, cross, len, norm, dot, scale: (a, k) => [a[0] * k, a[1] * k, a[2] * k] }
 
+/** A buffer that keeps nothing: every reservation starts again at 0. For a dry run (layout.js: what stands where). */
+class DryBuf extends Buf { need(nv, ni) { this.n = 0; this.ni = 0; super.need(nv, ni) } }
+const DRY = new DryBuf()
+
 export class Batch {
-  /** ox, oz: world origin of the batch (its group sits there), so the vertex numbers stay small. */
-  constructor(ox = 0, oz = 0) {
-    this.ox = ox; this.oz = oz
+  /** ox, oz: world origin of the batch (its group sits there), so the vertex numbers stay small. dry: keep no geometry. */
+  constructor(ox = 0, oz = 0, dry = false) {
+    this.ox = ox; this.oz = oz; this.dry = dry
     this.bufs = new Map()
     this.cs = 1; this.sn = 0; this.tx = 0; this.ty = 0; this.tz = 0   // local -> batch: yaw (cs, sn) then translate
     this.stack = []
   }
-  buf(key) { let b = this.bufs.get(key); if (!b) { b = new Buf(); this.bufs.set(key, b) } return b }
+  buf(key) { if (this.dry) return DRY; let b = this.bufs.get(key); if (!b) { b = new Buf(); this.bufs.set(key, b) } return b }
 
   /**
    * Run fn with a local frame at world (wx, y, wz) whose +X points along heading h (world dir (cos h, sin h)) and

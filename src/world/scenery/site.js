@@ -3,9 +3,9 @@ import * as THREE from 'three'
 import { Batch, rng } from './kit.js'
 
 export class Site {
-  constructor(id, x, z, radius, gh, seed = 1) {
-    this.id = id; this.x = x; this.z = z; this.radius = radius; this.gh = gh
-    this.b = new Batch(x, z); this.lod = new Batch(x, z)
+  constructor(id, x, z, radius, gh, seed = 1, dry = false) {
+    this.id = id; this.x = x; this.z = z; this.radius = radius; this.gh = gh; this.dry = dry
+    this.b = new Batch(x, z, dry); this.lod = new Batch(x, z, dry)
     this.colliders = []; this.floors = []; this.smoke = []; this.wires = []
     this.trees = {}              // kind -> [[x, y, z, yaw, scale]]: planted trees (see trees.js)
     this.rnd = rng(seed)

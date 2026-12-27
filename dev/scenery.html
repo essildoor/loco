@@ -12,6 +12,7 @@
 //   ?demo=cow,car,...          single models in a row on a flat floor (see `things` below); &dist &az &el &gap &turn
 //   ?daylight=0.2 ?fov=60 ?hud=0 ?shadows=0
 // Keys: WASD move, QE down/up, shift = fast, drag = look.  window.__info = { fps, drawCalls, triangles, scenery: {...} }
+import '/src/render/canvas2d.js'                  // first: keeps 2D canvases (texture sources) in main memory
 import * as THREE from 'three'
 import { trackPose } from '/src/sim/track.js'
 import { PLAN } from '/src/world/plan.js'
@@ -77,7 +78,6 @@ if (q.get('rail') === '1') {   // the railway too (track, platforms, crossings),
 const t1 = performance.now()
 const scenery = await createScenery({ scene, renderer, groundHeight, onProgress: (f, l) => { hud.textContent = `scenery ${l} ${(f * 100) | 0}%` } })
 info.buildMs = Math.round(performance.now() - t1); info.scenery = scenery.stats
-window.__footprints = () => scenery.footprintTable()      // -> out/scenery/genfoot.mjs writes src/world/scenery/footprints.gen.js
 if (q.has('demo')) {
   // a row of single things on flat ground 40 m above the world, for looking at models up close: ?demo=cow,car,tractor...
   const { Site } = await import('/src/world/scenery/site.js')

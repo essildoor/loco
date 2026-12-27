@@ -8,15 +8,11 @@
 // by distance from the camera. Everything stands on groundHeight() as it is at build time.
 import * as THREE from 'three'
 import { createMaterials } from './scenery/materials.js'
-import { Site } from './scenery/site.js'
-import { PLAN } from './plan.js'
-import { buildVillage } from './scenery/village.js'
-import { buildLindenhof, buildSonnhof, buildSawmill, buildChapel, buildForsthaus, buildBoathouse } from './scenery/country.js'
 import { makeVane } from './scenery/landmarks.js'
-import { buildLineside, powerLine } from './scenery/lineside.js'
 import { plantTrees } from './scenery/trees.js'
 
-import { builtDistance, footKey, footFrame } from './scenery/layout.js'
+import { builtDistance } from './scenery/layout.js'
+import { sitesInOrder, footprintsOf } from './scenery/built.js'
 export { roadDistance, builtDistance, FOOTPRINTS, ROADS, CLEARINGS } from './scenery/layout.js'
 
 const NEAR = 1300, FAR = 7000        // full detail inside NEAR (+ the site's reach), stand-in out to FAR, then nothing
@@ -29,48 +25,30 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
   const M = await createMaterials(renderer)
   const group = new THREE.Group(); group.name = 'scenery'
   const colliders = [], floors = [], sites = []
-  const plan = (id) => PLAN.sites.find(s => s.id === id)
-  const builders = [
-    ['hirschbach', 'village', (S, p) => buildVillage(S, p)],
-    ['boathouse', 'lake shore', (S) => buildBoathouse(S)],
-    ['lindenhof', 'Lindenhof', (S) => buildLindenhof(S)],
-    ['sonnhof', 'Sonnhof', (S) => buildSonnhof(S)],
-    ['saegewerk', 'sawmill', (S) => buildSawmill(S)],
-    ['chapel', 'chapel', (S) => buildChapel(S)],
-    ['forsthaus', "forester's lodge", (S) => buildForsthaus(S)],
-  ]
   const stats = { sites: {}, triangles: 0 }
-  const rects = []                    // [site id, site x, site z, x, z, heading, hx, hz] of every solid footprint built
+  const built = []                    // the footprints of what is built, to compare with the mask in layout.js
   const vanes = []
   const finish = (S, info) => {
     group.add(S.build(M))
     stats.sites[S.id] = { ...(info || {}), ...(S.info || {}), triangles: S.triangles }; stats.triangles += S.triangles
     for (const c of S.colliders) colliders.push(c)
     for (const f of S.floors) floors.push(f)
-    for (const r of S.colliders.rects ?? []) if (Math.min(r[3], r[4]) >= 0.45) rects.push([S.id, S.x, S.z, ...r])
+    for (const f of footprintsOf(S)) built.push(f)
     for (const kind of Object.keys(S.trees ?? {})) for (const m of plantTrees(kind, S.trees[kind], S.x, S.z)) S.detail.add(m)
     if (S.vane) { const v = makeVane(M.gloss); v.position.set(S.vane[0] - S.x, S.vane[1], S.vane[2] - S.z); S.detail.add(v); vanes.push(v) }
     sites.push(S)
   }
-  for (const [k, [id, label, fn]] of builders.entries()) {
-    const p = plan(id); if (!p) continue
-    progress(0.1 + 0.8 * k / builders.length, label)
-    const S = new Site(id, p.x, p.z, p.radius, gh, 1000 + k * 77)
-    let info = null
-    try { info = fn(S, p); if (id === 'hirschbach') powerLine(S) } catch (e) { console.error('scenery: site failed', id, e); continue }
-    finish(S, info)
+  // the sites, in the order and with the seeds that layout.js used for its footprints (built.js)
+  for (const S of sitesInOrder(gh)) {
+    if (S.failed) continue
+    progress(0.1 + 0.85 * S.step, S.label)
+    finish(S, S.buildInfo)
     await null
   }
-  progress(0.92, 'along the line')
-  try {
-    const minis = []
-    buildLineside((id, x, z, r) => { const S = new Site(id, x, z, r, gh, 5000 + minis.length * 31); minis.push(S); return S }, gh)
-    for (const S of minis) finish(S)
-  } catch (e) { console.error('scenery: lineside failed', e) }
-  // the pure mask (layout.js: FOOTPRINTS, builtDistance) is a generated table: check it against what was built
-  stats.footprints = rects.length
-  stats.maskMisses = rects.filter(r => builtDistance(r[3], r[4]) > 0.5).map(r => r[0])
-  if (stats.maskMisses.length) console.warn(`scenery: ${stats.maskMisses.length} of ${rects.length} footprints are not in the built mask (${[...new Set(stats.maskMisses)].join(', ')}): run node out/scenery/genfoot.mjs`)
+  // the mask in layout.js comes from a dry run of the same builders; they agree unless a builder lets the height of
+  // the ground decide where something stands (a bug: dev/scenery.html shows the count)
+  stats.footprints = built.length
+  stats.maskMisses = built.filter(f => builtDistance(f.x, f.z) > 0.3).map(f => f.site)
   stats.gpu = gpuReport(group)
   stats.buildMs = Math.round(performance.now() - t0)
   stats.colliders = colliders.length
@@ -81,15 +59,6 @@ export async function createScenery({ scene, renderer, groundHeight, onProgress 
   let lit = -1
   return {
     group, colliders, floors, stats, materials: M, sites,
-    /** The footprints as built, in their site frames: the content of footprints.gen.js. */
-    footprintTable() {
-      const out = {}, r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000
-      for (const [id, sx, sz, x, z, h, hx, hz] of rects) {
-        const key = footKey(id, sx, sz), F = footFrame(key), p = F.inv(x, z), q = F.inv(x + Math.cos(h), z + Math.sin(h));
-        (out[key] ||= []).push([r2(p[0]), r2(p[1]), r3(q[0] - p[0]), r3(q[1] - p[1]), r2(hx), r2(hz)])
-      }
-      return out
-    },
     update(state, dt, ctx) {
       const camera = ctx?.camera
       M.smoke.uniforms.uTime.value = ctx?.time ?? 0

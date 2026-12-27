@@ -9,7 +9,7 @@ import { drapedArea, fence, stoneWall, hikingPost, roadSign } from './props.js'
 import { car, tractor, trailer, timberTruck } from './vehicles.js'
 import { herd } from './animals.js'
 import { bale, baleStack, dungHeap, beehives, waysideCross, logStack, timberStack, feedingRack, boat } from './farmprops.js'
-import { ROADS, LINDENHOF, SONNHOF, SAWMILL, CHAPEL, FORSTHAUS, LAKE, XING_Y, area } from './layout.js'
+import { ROADS, LINDENHOF, SONNHOF, SAWMILL, CHAPEL, FORSTHAUS, LAKE, SHORE, XING_Y, area } from './layout-core.js'
 import { buildRoad, turningPlace } from './roads.js'
 
 const D2R = Math.PI / 180
@@ -223,12 +223,14 @@ export function buildForsthaus(S) {
 export function buildBoathouse(S) {
   const { b, rnd, gh } = S
   const roads = roadsOf(S, 'boathouse')
-  // the frame of the shore: +X = towards the middle of the lake. Find the water's edge along it.
-  const dx = LAKE.x - S.x, dz = LAKE.z - S.z, dl = Math.hypot(dx, dz), ux = dx / dl, uz = dz / dl, lvl = LAKE.level
-  let shore = null
-  for (let d = -20; d < 90; d += 0.5) if (gh(S.x + ux * d, S.z + uz * d) < lvl - 0.05) { shore = d; break }
-  const found = shore !== null; if (!found) shore = 18
-  const hd = Math.atan2(uz, ux), P = (a, c) => [S.x + ux * a - uz * c, S.z + uz * a + ux * c]       // a = out into the lake, c = along the shore (to the right)
+  // the frame of the shore: a = out into the lake, c = along the shore to the right. The bank is where the plan puts
+  // it (layout: SHORE, the edge of the site's pad), so that what stands here is known without the terrain; what the
+  // terrain really does is reported (bank: metres from the site to the water's edge as built).
+  const ux = SHORE.ux, uz = SHORE.uz, lvl = LAKE.level, shore = SHORE.at
+  let bank = null
+  for (let d = -20; d < 90; d += 0.5) if (gh(S.x + ux * d, S.z + uz * d) < lvl - 0.05) { bank = d; break }
+  const found = bank !== null && Math.abs(bank - shore) < 6
+  const hd = SHORE.heading, P = (a, c) => [S.x + ux * a - uz * c, S.z + uz * a + ux * c]
   const put = (a, c, h, fn, dy = 0) => { const w = P(a, c); return S.put(w[0], w[1], h, fn, dy) }
   const at = (a, c, y, h, fn) => { const w = P(a, c); S.touch(w[0], w[1], 6); return b.at(w[0], y, w[1], h, fn) }
   const wc = tint('wood', 0x4a3a2b), deck = tint('wood', 0x6f5d48), pileC = tint('wood', 0x3a2f25)
@@ -285,6 +287,6 @@ export function buildBoathouse(S) {
   }
   put(shore - 11, 9.5, hd + 1.9, () => car(b, S, { kind: 'estate', col: 0x4a4d50 }), 0.02)
   S.shoreFound = found
-  return { shoreFound: found, shore }
+  return { shoreFound: found, shore, bank }
 }
 void fence; void stoneWall; void roadSign; void leanTo

@@ -3,7 +3,7 @@
 import { rgb, mul } from './kit.js'
 import { tint } from './materials.js'
 import { house, PLASTER, TIMBER, ROOFS, SHUTTER } from './buildings.js'
-import { VILLAGE, VILLAGE_XING_U, ROADS, roadDistance, HALT, XING_Y } from './layout.js'
+import { VILLAGE, VILLAGE_XING_U, ROADS, roadDistance, HALT, XING_Y } from './layout-core.js'
 import { buildRoad, pavement } from './roads.js'
 import { buildChurch, buildInn, buildStation } from './landmarks.js'
 import * as props from './props.js'

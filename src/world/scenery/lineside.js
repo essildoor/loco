@@ -9,7 +9,7 @@ import { bench } from './landmarks.js'
 import { archetype } from './village.js'
 import { fence, hikingPost } from './props.js'
 import { raisedHide, powerPole, wires, bale, waysideCross } from './farmprops.js'
-import { frameAt, CLEARINGS, sampleRoad, ROADS, ALP, ALP_UV, SEEUFER } from './layout.js'
+import { frameAt, CLEARINGS, sampleRoad, ROADS, ALP, ALP_UV, SEEUFER } from './layout-core.js'
 import { buildRoad } from './roads.js'
 import { landing } from './country.js'
 
@@ -77,35 +77,10 @@ export function buildLineside(mk, gh) {
   }
   // ---- an alpine hut high on a slope, where it can be seen from the cab -----------------------------------------------
   {
-    let best = null
-    const planned = PLAN.sites.find(q => q.id === 'alphuette')
-    const slopeAt = (x, z) => Math.hypot(gh(x + 6, z) - gh(x - 6, z), gh(x, z + 6) - gh(x, z - 6)) / 12
-    if (!planned && ALP && gh(ALP.x, ALP.z) > 35 && slopeAt(ALP.x, ALP.z) < 0.5) best = { score: 0, x: ALP.x, z: ALP.z, y: gh(ALP.x, ALP.z), s: ALP.s, side: -1, p: trackPose('main', ALP.s), off: ALP_UV[1], pure: true }
-    else if (planned) { const n = trackPose('main', planned.s ?? 0); best = { score: 0, x: planned.x, z: planned.z, y: gh(planned.x, planned.z), s: planned.s ?? 0, side: 0, p: n, off: 0 } }
-    if (!best) for (const pass of [0, 1]) {
-      // first choice: above one of the open stretches, where the cab has a view over the meadow to the slope beyond
-      // and the sight line clears the forest's tree tops (26 m); second: anywhere the bare ground lets it be seen
-      if (best) break
-      const ranges = pass === 0 ? open.map(o => ({ s0: o[0] + 40, s1: o[1] - 40, side: o[2], depth: o[3] })) : [{ s0: 2600, s1: MAIN_LENGTH - 2500, side: 0, depth: 0 }]
-      for (const R of ranges) for (let s = R.s0; s <= R.s1; s += 40) {
-        if (!clearOf(s, 100)) continue
-        for (const side of R.side ? [R.side] : [-1, 1]) for (let off = Math.max(240, R.depth + 70); off <= R.depth + 340; off += 20) {
-          const p = trackPose('main', s), x = p.x - Math.sin(p.h) * side * off, z = p.z + Math.cos(p.h) * side * off
-          const y = gh(x, z); if (y < 55 || y > 220) continue
-          const sl = Math.hypot(gh(x + 6, z) - gh(x - 6, z), gh(x, z + 6) - gh(x, z - 6)) / 12
-          if (sl > 0.45 || sl < 0.08) continue
-          let seen = true
-          for (let t = 0.1; t < 0.93; t += 0.06) {
-            const qx = p.x + (x - p.x) * t, qz = p.z + (z - p.z) * t, d = off * t, trees = pass === 0 && d > R.depth && d < off - 40 ? 26 : 1
-            if (gh(qx, qz) + trees > 2.8 + (y + 3 - 2.8) * t) { seen = false; break }
-          }
-          if (!seen) continue
-          if (PLAN.sites.some(q => Math.hypot(q.x - x, q.z - z) < q.radius + 150)) continue
-          const score = y * 0.5 - Math.abs(off - R.depth - 160) * 0.2 - Math.abs(sl - 0.22) * 100
-          if (!best || score > best.score) best = { score, x, z, y, s, side, p, off }
-        }
-      }
-    }
+    // its place is fixed in the layout (ALP, above Hirschbach; a plan site 'alphuette' would take its place): where
+    // things stand must not depend on the terrain, only how high
+    const planned = PLAN.sites.find(q => q.id === 'alphuette'), at = planned ?? ALP
+    const best = at ? { x: at.x, z: at.z, y: gh(at.x, at.z), s: at.s ?? ALP.s, side: -1, p: trackPose('main', at.s ?? ALP.s), off: ALP_UV[1], pure: true } : null
     if (best) {
       const S = mk('alphuette', best.x, best.z, 30), b = S.b
       const down = Math.atan2(-(best.p.x - best.x), best.p.z - best.z)         // the gable looks down to the line

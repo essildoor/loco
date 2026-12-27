@@ -5,7 +5,7 @@ import { tint, decalUV } from './materials.js'
 import { bench } from './landmarks.js'
 import { car } from './vehicles.js'
 import { RESERVED } from './village.js'
-import { VILLAGE_XING_U, area } from './layout.js'
+import { VILLAGE_XING_U, area } from './layout-core.js'
 
 const STEEL = 0x6f7577, DARK = 0x1f2123
 

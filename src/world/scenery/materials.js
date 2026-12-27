@@ -47,10 +47,11 @@ const regions = {}
 /** uv rectangle [u0, v0, u1, v1] of an atlas region (v0 = bottom). */
 export const decalUV = (name) => regions[name]
 
-function buildAtlas() {
-  const cv = document.createElement('canvas'); cv.width = AW; cv.height = AH
-  const g = cv.getContext('2d', { willReadFrequently: true })     // kept in main memory: it is only a texture source
-  g.fillStyle = '#777'; g.fillRect(0, 0, AW, AH)
+/** paint = false: only lay the regions out (decalUV works without a canvas, e.g. for layout.js's dry run). */
+function buildAtlas(paint = true) {
+  const cv = paint ? document.createElement('canvas') : null
+  const g = paint ? (cv.width = AW, cv.height = AH, cv.getContext('2d', { willReadFrequently: true })) : null    // kept in main memory: it is only a texture source
+  if (paint) { g.fillStyle = '#777'; g.fillRect(0, 0, AW, AH) }
   let sx = 0, sy = 0, rowH = 0
   // regions are queued and packed tallest first (shelves), which keeps the atlas 2048 x 1536
   const queue = [], region = (name, w, h, draw) => queue.push({ name, w, h, draw })
@@ -58,9 +59,7 @@ function buildAtlas() {
     if (sx + w > AW) { sx = 0; sy += rowH + 4; rowH = 0 }
     const x = sx, y = sy
     sx += w + 4; rowH = Math.max(rowH, h)
-    g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x, y)
-    draw(g, w, h)
-    g.restore()
+    if (paint) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x, y); draw(g, w, h); g.restore() }
     const e = 1.0   // keep a pixel away from the neighbours
     regions[name] = [(x + e) / AW, 1 - (y + h - e) / AH, (x + w - e) / AW, 1 - (y + e) / AH]
   }
@@ -217,6 +216,7 @@ function buildAtlas() {
   region('white', 16, 16, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 16, 16) })
   queue.sort((a, b) => b.h - a.h); queue.forEach(pack)
   if (sy + rowH > AH) console.warn('scenery: the decal atlas is full', sy + rowH, AH)
+  if (!paint) return null
   const tex = new THREE.CanvasTexture(cv); tex.name = 'scenery-decal'; tex.userData.used = sy + rowH
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true
   return tex
@@ -262,6 +262,8 @@ function smokeMaterial() {
   mat.userData.cast = false; mat.userData.receive = false
   return mat
 }
+
+buildAtlas(false)          // the regions are known from the start
 
 export async function createMaterials(renderer) {
   const loader = new THREE.TextureLoader()

@@ -2,7 +2,7 @@
 // the ground under their whole width, with sloping verges that hide the difference.
 import { rgb, mul, mix } from './kit.js'
 import { tint } from './materials.js'
-import { sampleRoad } from './layout.js'
+import { sampleRoad } from './layout-core.js'
 
 /**
  * Heights for a sampled road: y per sample = the ground under centre and edges, smoothed along the road, never below

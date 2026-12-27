@@ -374,6 +374,7 @@ export class LocoSim {
           if (s.speedKmh >= SPEC.doorReleaseMaxKmh) return this._refuse('DOORS_MOVING', `Doors can only be released below ${SPEC.doorReleaseMaxKmh} km/h`)
           const side = v * (s.activeCab === 2 ? -1 : 1)
           this._doorSide = side
+          s.doors.closed = false
           const mid = advance(s.rake.pos, -RAKE.length / 2, s.points)
           const st = Math.abs(s.speed) < 0.03 ? stationAt(mid.edge, mid.s) : null
           if (!st || st.side !== side) this._msg('warn', 'DOORS_NO_PLATFORM', `No platform on the ${v < 0 ? 'left' : 'right'}!`)
@@ -392,6 +393,7 @@ export class LocoSim {
     c[id] = v
     this._emit('control', { id, value: v, cab: cab ?? s.activeCab })
     this._derive()
+    this._updateStation()
     return OK
   }
 
@@ -522,6 +524,12 @@ export class LocoSim {
     const fe = advance(s.pos, SPEC.halfLength, s.points), fw = advance(s.pos, -SPEC.halfLength, s.points)
     this._gapE = along(fe, this._rakeW, 1, s.points)
     this._gapW = along(fw, rk.pos, -1, s.points)
+    // coaches standing foul of the junction: coming up the other road from the west, the locomotive meets their side
+    // where the two tracks run together (from 45 m before the junction)
+    const ef = eqOf(fe), ew = eqOf(this._rakeW), FOUL = JUNCTION_S - 45
+    if (ef < JUNCTION_S && ew < JUNCTION_S && eqOf(rk.pos) > FOUL && fe.edge !== this._rakeW.edge && ef <= Math.max(ew, FOUL) + 1) {
+      this._gapE = Math.min(this._gapE, Math.max(0, Math.max(ew, FOUL) - ef))
+    }
     const g = Math.min(this._gapE, this._gapW)
     rk.gap = g < 500 ? Math.max(0, g) : null
   }
@@ -551,6 +559,7 @@ export class LocoSim {
     c.deskKeyCab = this._keyCab
     this._emit('control', { id: 'deskKey', value: v, cab: here })
     this._derive()
+    this._updateStation()
     return OK
   }
 

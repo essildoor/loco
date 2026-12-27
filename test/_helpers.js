@@ -56,3 +56,8 @@ export function recorder(sim) {
     first: (type, f) => log.find((e) => e[0] === type && (!f || f(e[1]))),
   }
 }
+
+/** The whole train (locomotive on the east end of the five coaches), started up and ready to take power. */
+export function readyTrain(opts = {}, cab = 1) {
+  return readySim({ rake: 'coupled', start: { edge: 'spur', s: 215 }, ...opts }, cab)
+}

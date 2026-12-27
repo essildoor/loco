@@ -463,9 +463,11 @@ export const PROCEDURE_NEXT = { startup: 'depart', depart: 'stationStop', statio
 const RESTART = {
   startup: (s) => !s.batteryOn,
   changeEnds: (s) => s.speedKmh > 0.5,
-  stationStop: (s) => s.speedKmh > 15 && (!s.station || s.station.distance > 100),   // on the way to the next station
   coupleTrain: (s) => !s.rake.coupled && !s.buffered,  // away from the train
 }
+// ... or when the train has moved this far (m) since the first latched step was passed. This does not depend on the
+// procedure being looked at all the time, so a procedure chosen again later starts fresh.
+const RESTART_AFTER_MOVING = { changeEnds: 1, coupleTrain: 1, stationStop: 35 }
 
 /** The value a step wants for its control (resolves a function value), or undefined. */
 export function stepValue(step, state, controls = NONE) {
@@ -477,18 +479,24 @@ const memory = new WeakMap()
 function memFor(state, name) {
   let m = memory.get(state)
   if (!m) memory.set(state, (m = {}))
-  return m[name] ?? (m[name] = { passed: new Set(), data: {} })
+  return m[name] ?? (m[name] = { passed: new Set(), data: {}, odo: null })
 }
 
 function firstOpen(name, state, controls) {
   const steps = PROCEDURES[name]
   if (!steps) throw new Error(`Unknown procedure '${name}'`)
   const m = memFor(state, name)
-  if (RESTART[name]?.(state, controls)) { m.passed.clear(); m.data = {} }
+  const far = RESTART_AFTER_MOVING[name]
+  if (RESTART[name]?.(state, controls) || (far !== undefined && m.odo !== null && Math.abs(state.odometer - m.odo) > far)) {
+    m.passed.clear(); m.data = {}; m.odo = null
+  }
   for (let i = 0; i < steps.length; i++) {
     const st = steps[i]
     if (st.latch && m.passed.has(st.id)) continue
-    if (st.done(state, controls, m.data)) { if (st.latch) m.passed.add(st.id); continue }
+    if (st.done(state, controls, m.data)) {
+      if (st.latch) { m.passed.add(st.id); if (m.odo === null) m.odo = state.odometer }
+      continue
+    }
     return i
   }
   return steps.length

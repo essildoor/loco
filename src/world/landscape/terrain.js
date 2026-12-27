@@ -331,6 +331,7 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
     const mesh = new THREE.Mesh(g, material)
     mesh.receiveShadow = true; mesh.castShadow = b.near; mesh.matrixAutoUpdate = false
     mesh.name = 'terrain-batch'
+    mesh.renderOrder = 9          // after the trains, the buildings and the forest: most of the ground is behind something
     group.add(mesh)
     tris += n * N * N * 2; done += n
     if (performance.now() - last > 40) { onProgress?.(done / leaves.length, 'terrain'); await new Promise(r => setTimeout(r, 0)); last = performance.now() }

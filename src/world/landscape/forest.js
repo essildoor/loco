@@ -1,11 +1,19 @@
 // The forest: a small pool of tree, shrub and boulder models (threejs-tree-gen), each instanced thousands of times.
-//   near    three mesh levels per model, drawn as instanced meshes whose instance lists are refilled from a 16 m grid
+//   near    two mesh levels per model, drawn as instanced meshes whose instance lists are refilled from a 16 m grid
 //           whenever the camera moves or turns (typed-array copies only, nothing allocated; culled to the view cone)
 //   beyond  depth impostors (two triangles each) in static 2 km sectors; the impostor shader itself drops the instances
 //           that are inside the mesh radius, so the two sets are complementary without any per-instance bookkeeping
 // The switch distances scale with the height of each plant, so a shrub becomes an impostor a few metres away and a
-// tall spruce stays a mesh for 70 m. Shadows of all plants come from the impostors (cheap, and good enough at
+// tall spruce stays a mesh for 100 m. Shadows of all plants come from the impostors (cheap, and good enough at
 // shadow-map resolution), and only from those that stand near open ground and near the camera.
+// No plant may be seen to change (owner, 2026-12-27: "the trees are being swapped as I approach them"), so:
+//   - nothing is cut over: in a band inside each switch distance both representations are drawn and share the pixels
+//     by a screen-door pattern (DISSOLVE), the share following the distance;
+//   - both are lit by one model (LIGHT, FAR_SHADE, SHADOW1, the crown-shaped normal BALL): same ambient, same sun term,
+//     same shadow map with the same fade, same highlight; the coarse mesh is as full as the atlas (COARSE, CUTOFF);
+//   - towards the band a mesh gives up the play of its branches and leaves and only leans, as its impostor does;
+//   - the species of a plant is decided once, where it stands (FAR_MODEL), never by where the camera is.
+// dev/landscape.html: ?lodAB=1 draws every other plant inside the mesh radius as an impostor, for comparing.
 import * as THREE from 'three'
 import { createForestModel, bakeImpostor, createImpostor } from 'threejs-tree-gen'
 import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, fpondE, builtDistance, clearing, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
@@ -30,59 +38,151 @@ const MODELS = [
 ]
 const M = Object.fromEntries(MODELS.map((m, i) => [m.id, i]))
 const FAR_MODEL = [0, 0, 2, 2, 2, 0, 6, 7, 7, 7]   // fewer kinds far from the line: fewer draw calls
-const REF_H = 22                             // a plant this tall switches levels at R0 / R1 / R2 metres
-const R0 = 19, R1 = 36, R2 = 64
-const CAP = [40, 110, 260]                   // instances per model per level
+const DBG = globalThis.__LANDSCAPE_DEBUG ?? {}
+const REF_H = 22                             // a plant this tall changes its representation at these distances (m)
+// impostor | coarse mesh | full mesh. Nothing is cut over: inside each radius lies a band (W of the radius
+// wide) in which both representations are drawn and each drops a complementary share of its pixels (a screen-door
+// pattern with an offset of the plant's own), the share following the distance.
+const RI = +(DBG.ri ?? 80), R0 = +(DBG.r0 ?? 17)
+const WI = +(DBG.wi ?? 0.25), W0 = 0.3
+const CAP = [60, 600]                        // instances per model per level
+// The coarse level keeps the crown as full as the atlas shows it (a sparser one reads as another tree where the two meet),
+// and the atlas is cut a little harder than the library's 0.39 for the same reason.
+const COARSE = +(DBG.lv ?? 0.12), CUTOFF = +(DBG.cut ?? 0.55)
+// Every plant takes the sun's shadow map out to SH0 and none of it beyond SH1 (the map ends about there); beyond, the
+// sun reaches the lower part of a crown less, as it does in a stand (FAR_SHADE of the height on the crown's ball).
+const SH0 = +(DBG.sh0 ?? 80), SH1 = +(DBG.sh1 ?? 130)
+const FAR_SHADE = 'mix(.3, 1., smoothstep(-.8, .1, BALL_Y))'
 const SECTOR = 2048, CELL = 16
-const CAST_R = 190                           // plants further than this from the camera cast no shadow
+const BELTS = [40]                       // distance from the line (m) at which one belt of impostors ends and the next begins
+const ORDER = DBG.noOrder ? 0 : 1            // render order: after the trains, the railway and the buildings (0), which hide much of the forest
+const CAST_R = 160                           // plants further than this from the camera cast no shadow
 const CAST_EDGE = 42                         // nor do trees deeper than this inside the forest (the ground there is shaded anyway)
 const SPACING = 7.0                          // one tree site per 7 m square
 const CLEAR = 10.0                           // no nominal crown (the table's r) closer than this to a track centre line (masts stand at 3.2 m)
 const EDGE = 9.0                             // and no leaf or twig at all (the model's real reach) closer than this: the vegetation line a railway keeps
-const DBG = globalThis.__LANDSCAPE_DEBUG ?? {}
+// the ambient light of every plant, mesh or impostor: the sky's colour from above, the ground's from below (as irradiance / pi)
+const LIGHT = `
+vec3 tgHemi(float up){ return mix(uAmbG, uAmbS, .5 + .5 * up); }
+`
+const BALL = +(DBG.ball ?? 0.7)                // how far a leaf's normal is turned towards the crown's own shape (away from its middle)
+const SHEEN = '.014'                          // what a leaf or a needle mirrors of that light (a rough dielectric: about 4.5 % / pi)
+// Foliage takes the shadow map with one filtered tap (three's five, each on a rotated disc, are for smooth surfaces: on
+// leaves the difference cannot be seen, and a crown is many layers of them).
+const SHADOW1 = `
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF )
+float tgShadow(sampler2DShadow m, vec2 size, float intensity, float bias, float radius, vec4 c){
+  c.xyz /= c.w;
+  #ifdef USE_REVERSED_DEPTH_BUFFER
+  c.z -= bias;
+  #else
+  c.z += bias;
+  #endif
+  if (c.x < 0. || c.x > 1. || c.y < 0. || c.y > 1. || c.z > 1.) return 1.;
+  return mix(1., texture(m, c.xyz), intensity);
+}
+#else
+#define tgShadow getShadow
+#endif
+`
+// the screen-door pattern (interleaved gradient noise on the pixel grid, shifted by the plant's seed) and the seed
+const DISSOLVE = `
+float tgScreen(vec2 fc, float seed){ return fract(52.9829189 * fract(dot(floor(fc), vec2(.06711056, .00583715))) + seed); }
+float tgSeed(vec2 p){ vec2 q = fract(p * vec2(.1031, .11369)); q += dot(q, q.yx + 19.19); return fract((q.x + q.y) * q.x); }
+`
 
-function patchImpostor(mesh, shared, height) {
+function patchImpostor(mesh, shared, height, rock) {
   const m = mesh.material, dm = mesh.customDepthMaterial
-  Object.assign(m.uniforms, shared, { uTreeH: { value: height / REF_H } })
-  const cull = (test) => `uniform vec3 uLodEye; uniform float uLodR, uCastR, uTreeH; attribute float aCast;
+  m.uniforms.cutoff.value = CUTOFF
+  Object.assign(m.uniforms, shared, { uTreeH: { value: height / REF_H }, uAOH: { value: rock ? -1 : height * 0.5 } })
+  const cull = (test, more = '') => `uniform vec3 uLodEye; uniform float uLodR, uCastR, uTreeH, uLodAB; attribute float aCast; flat varying vec3 vTg;
+${DISSOLVE}
 void main(){
  #ifdef USE_INSTANCING
  { vec4 lp = modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.); float ld = distance(lp.xz, uLodEye.xz);
    float lr = uLodR * clamp(uTreeH * length(instanceMatrix[1].xyz), .12, 1.6);
+   ${more}
    if (${test}) { gl_Position = vec4(2., 2., 2., 1.); return; } }
  #endif`
-  // colour pass: the instances inside the mesh radius are drawn as meshes instead
-  m.vertexShader = m.vertexShader.replace('void main(){', cull('ld < lr'))
-  // the impostor shader knows ambient and hemisphere lights only: give it the sky's share of the light, and shade the
-  // lower part of the crowns and the trunks, which stand in each other's shadow (no shadow map out there)
+  // colour pass: inside the mesh radius the plant is a mesh; in the band before it both are drawn, the mesh taking the
+  // share vTg.x of the pixels and the impostor the rest (vTg.y = the plant's seed, vTg.z = how much of the shadow map it takes)
+  m.vertexShader = m.vertexShader.replace('void main(){', cull('vTg.x >= 1.', `float tgM = 1. - smoothstep(lr * ${(1 - WI).toFixed(4)}, lr, ld);
+   if (uLodAB > .5 && ld < lr) tgM = uLodAB > 2.5 && uLodAB < 3.5 ? 0. : uLodAB > 1.5 ? 1. : mod(floor(instanceMatrix[3].x), 2.) < .5 ? 1. : 0.;
+   vTg = vec3(tgM, tgSeed(instanceMatrix[3].xz), 1. - smoothstep(${SH0.toFixed(1)}, ${SH1.toFixed(1)}, ld));`))
+  // One lighting model for both representations (LIGHT below is its ambient part, patchMesh gives the meshes the same):
+  // the sky's and the ground's light by where the point lies on the crown (its top sees the sky, its underside the ground), the sun by n.l through the shadow map, the light that comes through
+  // a leaf from behind, a faint sheen of the sky, and the shade the plants stand in among each other by height.
   m.fragmentShader = m.fragmentShader
-    .replace('uniform int diagnostic;', 'uniform int diagnostic; uniform vec3 uAmbS, uAmbG;')
-    .replace('vec3 light=ambientLightColor,spec=vec3(0);', `float tgUp=dot(n,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz));
- float tgOcc=mix(.3,1.,smoothstep(-.8,.1,point.y+.35*tgUp));
- vec3 light=ambientLightColor+mix(uAmbG,uAmbS,.5+.5*tgUp)*mix(.5,1.,tgOcc),spec=vec3(0);`)
-    .replace('illuminate(l.color*sh,l.direction,n,V,rough,light,spec);', 'illuminate(l.color*sh*tgOcc,l.direction,n,V,rough,light,spec);')
+    .replace('uniform int diagnostic;', `uniform int diagnostic; uniform vec3 uAmbS, uAmbG, center; uniform float uAOH; flat varying vec3 vTg;
+vec3 tgTrans = vec3(0.); float tgLeaf = 0., tgShd = 1.;${DISSOLVE}${LIGHT}`)
+    .replace(/if\(fade<1\.\)\{[\s\S]*?discard;\s*\}/, '')
+    .replace(/void main\(\)\s*\{/, 'void main(){\n if(vTg.x>0.&&tgScreen(gl_FragCoord.xy,vTg.y)<vTg.x)discard;')
+    .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>' + SHADOW1)
+    .replace(/sh=getShadow(\(directionalShadowMap\[i\][^;]*);/, 'sh=tgFar;if(vTg.z>0.)sh=mix(tgFar,tgShadow$1,vTg.z);tgShd=sh;')
+    .replace(/float nl=max\(0\.,dot\(n,direction\)\);\s*light\+=[^;]*;/, `float nl=max(0.,dot(n,direction));
+ light+=color*nl;
+ tgTrans+=color*(.42*max(0.,-dot(n,direction))+.024*pow(max(0.,-dot(V,direction)),4.));`)
+    .replace('s.a=mix(.88,.62,leaves);', 'tgLeaf+=leaves*w;s.a=mix(.88,.62,leaves);')
+    .replace('vec3 light=ambientLightColor,spec=vec3(0);', `vec3 tgP=point+ray*(depthSum/coverage);
+ n=normalize(mix(n,normalize(rotation*tgP),${BALL.toFixed(3)}*tgLeaf/coverage));
+ vec3 tgSky=tgHemi(tgP.y/max(length(tgP),.05));
+ float tgFar=${FAR_SHADE.replace('BALL_Y', 'tgP.y')};
+ vec3 light=ambientLightColor+tgSky,spec=vec3(0);`)
+    .replace('gl_FragColor=vec4(graphUnlit?base:base*light*.31831+spec*specularScale,1.);', `if(uAOH>0.)base*=mix(.42,1.,smoothstep(0.,uAOH,center.y+radius*(point.y+ray.y*(depthSum/coverage))));
+ gl_FragColor=vec4(base*light*.31831+mix(base,sqrt(base),.33)*tgTrans*(tgLeaf/coverage)+spec*specularScale+tgSky*${SHEEN},1.);
+ ${DBG.dbgOut ? `gl_FragColor.rgb = ${['', 'n*.5+.5', 'base', 'vec3(tgShd)', 'vec3(tgLeaf/coverage)', 'light*.05', 'tgTrans*.1'][+DBG.dbgOut]};` : ''}`)
     .replace('gl_FragDepth=gl_FragCoord.z;', '')
   // shadow pass: one view, no parallax, flat depth; only the plants near open ground and near the camera cast
   dm.defines = { ...dm.defines, FAST_VIEW: 1, PLANE_DEPTH: 1, PARALLAX_STEPS: 0 }
   delete dm.defines.ADAPTIVE_VIEW; delete dm.defines.TG_RECEIVE_SHADOW; delete dm.defines.BILINEAR_VIEW
-  dm.vertexShader = dm.vertexShader.replace('void main(){', cull('aCast < .5 || ld > uCastR'))
+  dm.vertexShader = dm.vertexShader.replace('void main(){', cull('aCast < .5 || ld > uCastR').replace('flat varying vec3 vTg;', ''))
   dm.fragmentShader = dm.fragmentShader.replace('gl_FragDepth=gl_FragCoord.z;', '').replace('gl_FragColor=vec4(vec3(gl_FragDepth),1.);', 'gl_FragColor=vec4(vec3(gl_FragCoord.z),1.);')
   m.needsUpdate = dm.needsUpdate = true
 }
 
-/** Mesh trees stand in each other's shade too: darken trunks and lower crowns by height. */
-function shadeByHeight(material, height) {
-  const prev = material.onBeforeCompile, key = material.customProgramCacheKey.bind(material), uH = { value: height * 0.5 }
+/**
+ * Mesh plants: the dissolve (aFade = the share of pixels this level's instance keeps against its outer and its inner
+ * neighbour), and for trees the shade they stand in among each other: trunks and lower crowns darker by height.
+ */
+function patchMesh(material, height, rock, shared, rough, ball) {
+  const prev = material.onBeforeCompile, key = material.customProgramCacheKey?.bind(material) ?? (() => ''), uH = { value: height * 0.5 }
   material.onBeforeCompile = function (sh, r) {
-    prev.call(this, sh, r)
-    sh.uniforms.uAOH = uH
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vAOy;').replace('#include <project_vertex>', 'vAOy = position.y;\n#include <project_vertex>')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAOy; uniform float uAOH;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.42, 1.0, smoothstep(0.0, uAOH, vAOy));')
+    prev?.call(this, sh, r)
+    sh.uniforms.uAOH = uH; sh.uniforms.uAmbS = shared.uAmbS; sh.uniforms.uAmbG = shared.uAmbG; sh.uniforms.uBall = ball
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vAOy; varying vec3 vBall, vBallN; uniform vec4 uBall; attribute vec3 aFade; flat varying vec4 vTg;' + DISSOLVE)
+      .replace('#include <project_vertex>', 'vAOy = position.y; vBall = (position - uBall.xyz) / uBall.w;\n#ifdef USE_INSTANCING\nvTg = vec4(aFade.xy, tgSeed(instanceMatrix[3].xz), 1. - smoothstep(' + SH0.toFixed(1) + ', ' + SH1.toFixed(1) + ', distance((modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xz, cameraPosition.xz))); vBallN = normalMatrix * (mat3(instanceMatrix) * vBall);\n#else\nvTg = vec4(1., -1., 0., 1.); vBallN = normalMatrix * vBall;\n#endif\n#include <project_vertex>')
+    // wind: an impostor only leans as a whole, so towards the band (aFade.z: 1 near, 0 from the band on) a mesh gives up the
+    // play of its branches and leaves and leans the same way
+    sh.vertexShader = sh.vertexShader
+      .replace('float tgLocalFlutter=tgFlutter;', 'float tgLocalFlutter=tgFlutter*aFade.z;')
+      .replace('dot(tgRest.xz,vec2(.35,.22))', 'dot(tgRest.xz,vec2(.35,.22))*aFade.z')
+      .replace('float tgSway=tgForce*tgWeight*tgWeight*', 'float tgSway=tgForce*tgWeight*mix(1.,tgWeight,aFade.z)*')
+      .replace('sin(tgAngle(2.45)+tgRest.y+tgOffset)', 'sin(tgAngle(2.45)+mix(tgHeight,tgRest.y,aFade.z)+tgOffset)')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAOy; varying vec3 vBall, vBallN; uniform float uAOH; uniform vec3 uAmbS, uAmbG; flat varying vec4 vTg; vec3 tgSpec = vec3(0.), tgSky; float tgShd = 1.;' + DISSOLVE + LIGHT)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${rough < 0.7 && !rock ? `normal = normalize(mix(normal, normalize(vBallN), ${BALL.toFixed(3)}));` : ''}`)
+      // (the sky's light as the impostors have it, not the scene's environment map: or the two would differ in the shade)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+tgSky = tgHemi(vBall.y / max(length(vBall), .05)); iblIrradiance = tgSky; radiance = vec3(0.);`)
+      .replace(/void main\(\)\s*\{/, 'void main() {\n{ float tgT = tgScreen(gl_FragCoord.xy, vTg.z); if (tgT >= vTg.x || tgT < vTg.y) discard; }')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+${rock ? '' : 'diffuseColor.rgb *= mix(0.42, 1.0, smoothstep(0.0, uAOH, vAOy));'}`)
+      // (and the impostors' plain highlight in place of the physical one, whose glancing reflections of the sky an atlas cannot follow)
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin)
+      .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>' + SHADOW1)
+      .replace('getShadow( directionalShadowMap[ i ]', 'tgShadow( directionalShadowMap[ i ]')
+      .replace(/(getDirectionalLightInfo\([\s\S]*?)(RE_Direct\()/, `$1
+  tgShd = mix(${FAR_SHADE.replace('BALL_Y', 'vBall.y')}, directLight.color.g / max(directionalLight.color.g, 1e-4), vTg.w);
+  directLight.color = directionalLight.color * tgShd;
+  tgSpec += directLight.color * .014 * max(0., dot(geometryNormal, directLight.direction)) * pow(max(0., dot(geometryNormal, normalize(geometryViewDir + directLight.direction))), ${(2 / rough ** 4).toFixed(2)});
+  $2`)
+      .replace('vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;',
+        `vec3 totalSpecular = tgSpec + tgSky * ${SHEEN};`)
+      .replace('#include <opaque_fragment>', (DBG.dbgOut ? `outgoingLight = ${['', 'normal*.5+.5', 'diffuseColor.rgb', 'vec3(tgShd)', 'vec3(${rough < 0.7 ? 1 : 0}.)', '(reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)/max(diffuseColor.rgb,vec3(.001))*3.14159*.05', 'vec3(0.)'][+DBG.dbgOut]};\n` : '') + '#include <opaque_fragment>')
       // autumn leaves glow when the sun is behind them: more of the library's transmitted light
       .replace('(.098 * max(0.,-dot(geometryNormal,directLight.direction))', '(.42 * max(0.,-dot(geometryNormal,directLight.direction))')
   }
-  material.customProgramCacheKey = () => key() + '-ao'
+  material.customProgramCacheKey = () => key() + (rock ? '-rk' : '-ao') + rough
   material.needsUpdate = true
 }
 
@@ -99,32 +199,36 @@ const yieldNow = () => new Promise(r => setTimeout(r, 0))
 
 export async function createForest({ renderer, onProgress }) {
   const group = new THREE.Group(); group.name = 'forest'
-  const shared = { uLodEye: { value: new THREE.Vector3(1e9, 0, 1e9) }, uLodR: { value: R2 }, uCastR: { value: CAST_R }, uAmbS: { value: AMBIENT_SKY.clone() }, uAmbG: { value: AMBIENT_GROUND.clone() } }
+  const shared = { uLodEye: { value: new THREE.Vector3(1e9, 0, 1e9) }, uLodR: { value: RI }, uLodAB: { value: DBG.lodAB ? 1 : 0 }, uCastR: { value: CAST_R }, uAmbS: { value: AMBIENT_SKY.clone() }, uAmbG: { value: AMBIENT_GROUND.clone() } }
 
-  // ---- models: three mesh levels and an impostor atlas each -------------------------------------------------------
+  // ---- models: two mesh levels and an impostor atlas each -- -------------------------------------------------------
   const models = []
   for (const [i, def] of MODELS.entries()) {
-    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3, 0.08] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [0.2, 0.06] })
+    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [COARSE] })
     const height = tree.bounds.max.y
     if (!def.rock) tree.updateWind(0, 0.4)
     const atlas = bakeImpostor(renderer, tree, { system: 'depth', grid: 5, tile: def.kind >= 2 ? 96 : 192, leafMask: !def.rock, backlight: def.rock ? 0 : 0.5, depthMode: 'plane', parallax: 'none' })
-    const levels = [tree, tree.reductions[0], tree.reductions[1]]
-    for (const part of tree.children) { part.material.envMapIntensity = 0.8; if (!def.rock) shadeByHeight(part.material, height) }
+    const levels = [tree, tree.reductions[0]]
+    const ball = { value: new THREE.Vector4(atlas.center.x, atlas.center.y, atlas.center.z, atlas.radius) }
+    for (const part of tree.children) { part.material.envMapIntensity = 0.8; patchMesh(part.material, height, !!def.rock, shared, part.name === 'leaf' ? 0.62 : 0.88, ball) }
     const near = levels.map((lv, L) => {
       const im = new THREE.InstancedBufferAttribute(new Float32Array(CAP[L] * 16), 16); im.setUsage(THREE.DynamicDrawUsage)
       const ic = new THREE.InstancedBufferAttribute(new Float32Array(CAP[L] * 3), 3); ic.setUsage(THREE.DynamicDrawUsage)
+      const fa = new THREE.InstancedBufferAttribute(new Float32Array(CAP[L] * 3), 3); fa.setUsage(THREE.DynamicDrawUsage)
       const meshes = []
       for (const part of lv.children) {
         if (!part.geometry.index.count) continue
+        part.geometry.setAttribute('aFade', fa)
         const mesh = new THREE.InstancedMesh(part.geometry, part.material, CAP[L])
         mesh.instanceMatrix = im
         if (part.name === 'leaf' || def.rock) mesh.instanceColor = ic
         mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false
         mesh.castShadow = false; mesh.receiveShadow = true
         mesh.name = `${def.id}-L${L}-${part.name}`
+        mesh.renderOrder = ORDER + L
         group.add(mesh); meshes.push(mesh)
       }
-      return { im, ic, meshes, n: 0, tris: lv.stats?.triangles ?? tree.stats.triangles }
+      return { im, ic, fa, meshes, n: 0, tris: lv.stats?.triangles ?? tree.stats.triangles }
     })
     // the real reach of the crown from the trunk axis (the table's r is only the nominal one), for the clearances
     let crownR = 0
@@ -292,26 +396,32 @@ export async function createForest({ renderer, onProgress }) {
   }
 
   // ---- impostor sectors --------------------------------------------------------------------------------------------
-  const buckets = new Map()
+  // Drawn from the line outwards (the camera is on it or beside it): the rows by the track first, every model's, then the
+  // belts behind, and within a batch nearest the line first, so what stands behind is rejected by depth before it is
+  // shaded. A forest is many layers deep and an impostor's pixel is dear, above all into a multisampled float target.
+  const buckets = new Map(), LD = new Float32Array(count)
   for (let t = 0; t < count; t++) {
-    const key = MODEL[t] + ':' + Math.floor(PX[t] / SECTOR) + ':' + Math.floor(PZ[t] / SECTOR)
-    let b = buckets.get(key); if (!b) buckets.set(key, b = { model: MODEL[t], ids: [] })
+    const ld = LD[t] = lineDistance(PX[t], PZ[t]), belt = DBG.noBelts ? 0 : ld < BELTS[0] ? 0 : ld < BELTS[1] ? 1 : ld < BELTS[2] ? 2 : 3
+    const key = MODEL[t] + ':' + belt + ':' + Math.floor(PX[t] / SECTOR) + ':' + Math.floor(PZ[t] / SECTOR)
+    let b = buckets.get(key); if (!b) buckets.set(key, b = { model: MODEL[t], belt, ids: [] })
     b.ids.push(t)
   }
+  if (!DBG.noBelts) for (const b of buckets.values()) b.ids.sort((p, q) => LD[p] - LD[q])
   const col = new THREE.Color(), sectors = []
   let impostors = 0
   for (const b of buckets.values()) {
     const n = b.ids.length, mats = new Float32Array(n * 16), cast = new Float32Array(n)
     for (let i = 0; i < n; i++) { mats.set(MAT.subarray(b.ids[i] * 16, b.ids[i] * 16 + 16), i * 16); cast[i] = CASTER[b.ids[i]] }
     const md = models[b.model]
-    const mesh = createImpostor(md.atlas, { matrices: mats, castShadow: true, receiveShadow: false, adaptive: !DBG.impFast, fast: !!DBG.impFast })
+    const mesh = createImpostor(md.atlas, { matrices: mats, castShadow: true, receiveShadow: !DBG.impNoShadow, adaptive: !DBG.impFast, fast: !!DBG.impFast })
     mesh.geometry.setAttribute('aCast', new THREE.InstancedBufferAttribute(cast, 1))
     for (let i = 0; i < n; i++) mesh.setColorAt(i, col.fromArray(TINT, b.ids[i] * 3))
-    patchImpostor(mesh, shared, md.height)
+    patchImpostor(mesh, shared, md.height, !!md.def.rock)
     if (md.wind) md.tree.bindImpostorWind(mesh)
     mesh.computeBoundingBox(); mesh.computeBoundingSphere()
     mesh.matrixAutoUpdate = false
     mesh.name = 'impostors-' + md.def.id
+    mesh.renderOrder = ORDER + 2 + b.belt
     group.add(mesh); impostors++; sectors.push(mesh)
   }
   onProgress?.(1, 'forest')
@@ -319,8 +429,20 @@ export async function createForest({ renderer, onProgress }) {
   // ---- run time ----------------------------------------------------------------------------------------------------
   const eye = shared.uLodEye.value
   const camPos = new THREE.Vector3(), fwd = new THREE.Vector3(), lastPos = new THREE.Vector3(1e9, 0, 0), lastFwd = new THREE.Vector3()
-  const r0 = R0 * R0, r1 = R1 * R1, r2 = R2 * R2, RMAX = R2 * 1.6
-  let lastTan = 0
+  const r2 = RI * RI, RMAX = RI * 1.6
+  const I0 = RI * (1 - WI), B0 = R0 * (1 - W0), W_CALM = RI * 0.4
+  let lastTan = 0, overflow = 0
+  // one instance of plant t at level L, keeping the pixels whose pattern value is in [inner, outer)
+  const add = (L, t, outer, inner, calm) => {
+    const lv = models[MODEL[t]].near[L]
+    if (lv.n >= CAP[L]) { overflow++; return }
+    const a = lv.im.array, o = lv.n * 16, s = t * 16
+    for (let q = 0; q < 16; q++) a[o + q] = MAT[s + q]
+    const cc = lv.ic.array
+    cc[lv.n * 3] = TINT[t * 3]; cc[lv.n * 3 + 1] = TINT[t * 3 + 1]; cc[lv.n * 3 + 2] = TINT[t * 3 + 2]
+    lv.fa.array[lv.n * 3] = outer; lv.fa.array[lv.n * 3 + 1] = inner; lv.fa.array[lv.n * 3 + 2] = calm
+    lv.n++
+  }
   function refill(camera) {
     const cx = camPos.x, cy = camPos.y, cz = camPos.z
     lastPos.copy(camPos); lastFwd.copy(fwd); eye.set(cx, 0, cz)
@@ -345,18 +467,20 @@ export async function createForest({ renderer, onProgress }) {
         const rad = hs * REF_H * 0.62, dy = PY[t] + rad - cy
         const along = dx * fwd.x + dy * fwd.y + dz * fwd.z, dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
         if (along < dist * cosA - rad * 1.2 && dist > rad) continue
-        const L = d2 < r0 ? 0 : d2 < r1 ? 1 : 2, lv = models[MODEL[t]].near[L]
-        if (lv.n >= CAP[L]) continue
-        const a = lv.im.array, o = lv.n * 16, s = t * 16
-        for (let q = 0; q < 16; q++) a[o + q] = MAT[s + q]
-        const cc = lv.ic.array
-        cc[lv.n * 3] = TINT[t * 3]; cc[lv.n * 3 + 1] = TINT[t * 3 + 1]; cc[lv.n * 3 + 2] = TINT[t * 3 + 2]
-        lv.n++
+        // the share of the pixels the mesh has against the impostor, the full level against the coarse one
+        const dn = Math.sqrt(d2)
+        const ab = shared.uLodAB.value, mI = ab === 0 ? 1 - sstep(I0, RI, dn) : ab === 3 ? 0 : ab === 2 ? 1 : (Math.floor(PX[t]) & 1) === 0 ? 1 : 0
+        if (mI <= 0) continue
+        if (ab > 3) { add(0, t, 1, -1, 1); continue }
+        const m0 = dn >= R0 ? 0 : 1 - sstep(B0, R0, dn)
+        const lively = ab === 0 ? 1 - sstep(W_CALM, I0, dn) : 0
+        if (m0 < 1) add(1, t, mI, m0, lively)
+        if (m0 > 0) add(0, t, Math.min(mI, m0), -1, lively)
       }
     }
     for (const md of models) for (const lv of md.near) {
       for (const mesh of lv.meshes) { mesh.count = lv.n; mesh.visible = lv.n > 0 }
-      if (lv.n) { lv.im.needsUpdate = true; lv.ic.needsUpdate = true }
+      if (lv.n) { lv.im.needsUpdate = true; lv.ic.needsUpdate = true; lv.fa.needsUpdate = true }
     }
   }
   const WIND_DIR = 35 * Math.PI / 180
@@ -365,11 +489,16 @@ export async function createForest({ renderer, onProgress }) {
     plants: count, trees, models: models.length, impostorBatches: impostors, nearestToTrack: +minClear.toFixed(2),
     levelTriangles: models.map(md => md.def.id + ' ' + md.near.map(lv => lv.tris).join('/')).join(', '),
     near: () => models.reduce((a, md) => a + md.near.reduce((b, lv) => b + lv.n, 0), 0),
+    overflow: () => overflow,
     nearTriangles: () => models.reduce((a, md) => a + md.near.reduce((b, lv) => b + lv.n * lv.tris, 0), 0),
   }
   return {
     group, stats, models,
     /** Every plant as placed (for checks): position of the foot, model index, horizontal scale; models[m].crownR, .height at scale 1. */
+    /** For comparisons: 0 as it is, 1 every other plant inside the mesh radius a mesh and the rest impostors, 2 all meshes there, 3 all impostors, 4 all meshes of the full level. */
+    lodForce(mode) { shared.uLodAB.value = mode; lastPos.set(1e9, 0, 0) },
+    /** The dissolve bands of plant t: [far, near] ground distances (m) of impostor / coarse, coarse / full. */
+    lodBands: (t) => [[RI * HS[t], I0 * HS[t]], [R0 * HS[t], B0 * HS[t]]],
     plants: { count, x: PX, y: PY, z: PZ, model: MODEL, scale: (t) => Math.hypot(MAT[t * 16], MAT[t * 16 + 2]), scaleY: (t) => MAT[t * 16 + 5] },
     /** For a view from anywhere (the reflection captures): every plant as an impostor; undone by the next update(). */
     allImpostors(on) {

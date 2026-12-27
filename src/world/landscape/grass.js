@@ -117,7 +117,7 @@ export function createGrass() {
     g.instanceCount = out.length / 4
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, (minY + maxY) / 2, z0 + CELL / 2), Math.hypot(CELL * 0.7072, (maxY - minY) / 2 + 1))
     const mesh = new THREE.Mesh(g, mat)
-    mesh.visible = false; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'grass-cell'
+    mesh.visible = false; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'grass-cell'; mesh.renderOrder = 8
     group.add(mesh); cells.set(key(ci, cj), mesh); total += out.length / 4
   }
   const shown = new Array(16).fill(null)

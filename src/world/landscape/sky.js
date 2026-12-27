@@ -107,8 +107,8 @@ export function createSky({ renderer, noiseTex }) {
   const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY)
   sun.name = 'sun'
   sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
-  const HALF = 110, DEPTH = 700
+  sun.shadow.mapSize.set(3072, 3072)
+  const HALF = 90, DEPTH = 700
   Object.assign(sun.shadow.camera, { left: -HALF, right: HALF, top: HALF, bottom: -HALF, near: 1, far: DEPTH })
   sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.06; sun.shadow.radius = 2.2

@@ -1,0 +1,116 @@
+// Shared materials and textures of the railway (track, catenary, buildings, signs).
+import * as THREE from 'three'
+import { canvasTexture, rng } from './util.js'
+
+const TEX = '/tex/'
+
+function load(loader, path, { srgb = false, aniso = 8 } = {}) {
+  return new Promise((res) => {
+    loader.load(TEX + path, (t) => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      t.anisotropy = aniso
+      res(t)
+    }, undefined, () => { console.warn('railway: texture missing', path); res(null) })
+  })
+}
+async function pbr(loader, asset, res, aniso) {
+  const [map, normalMap, roughnessMap] = await Promise.all([
+    load(loader, `${asset}/${asset}_diff_${res}.jpg`, { srgb: true, aniso }),
+    load(loader, `${asset}/${asset}_nor_gl_${res}.jpg`, { aniso }),
+    load(loader, `${asset}/${asset}_rough_${res}.jpg`, { aniso }),
+  ])
+  return { map, normalMap, roughnessMap }
+}
+
+/** The rail: u across the profile picks the band (0 = polished running surface ... 1 = rusty web and foot). */
+function railTextures() {
+  const W = 64, H = 512, r = rng(7)
+  const map = canvasTexture(W, H, (g) => {
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1)
+      let c
+      if (u < 0.22) c = 'rgb(176,178,182)'                                             // polished steel
+      else if (u < 0.36) { const t = (u - 0.22) / 0.14, v = 160 - t * 100; c = `rgb(${v | 0},${v - 6 * t | 0},${v - 16 * t | 0})` } // dull edge of the band
+      else { const v = u > 0.86 ? 1.12 : (u > 0.58 && u < 0.72 ? 0.86 : 1); c = `rgb(${70 * v | 0},${47 * v | 0},${35 * v | 0})` } // rust
+      g.fillStyle = c; g.fillRect(x, 0, 1, H)
+    }
+    for (let i = 0; i < 5200; i++) {                                                   // fine mottling and streaks along the rail
+      const x = r() * W, y = r() * H, d = r()
+      g.fillStyle = d < 0.5 ? `rgba(20,12,8,${0.05 + r() * 0.12})` : `rgba(150,96,60,${0.04 + r() * 0.1})`
+      g.fillRect(x, y, 1 + r() * 2, 2 + r() * 14)
+    }
+  }, { repeat: true })
+  const orm = canvasTexture(W, 4, (g) => {
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1)
+      let rough, metal
+      if (u < 0.22) { rough = 0.26; metal = 1 } else if (u < 0.36) { const t = (u - 0.22) / 0.14; rough = 0.3 + 0.5 * t; metal = 1 - 0.75 * t } else { rough = 0.88; metal = 0.15 }
+      g.fillStyle = `rgb(255,${rough * 255 | 0},${metal * 255 | 0})`; g.fillRect(x, 0, 1, 4)
+    }
+  }, { srgb: false, repeat: true })
+  map.wrapS = orm.wrapS = THREE.ClampToEdgeWrapping
+  return { map, orm }
+}
+
+function galvTexture() {
+  const r = rng(11)
+  return canvasTexture(128, 128, (g, w, h) => {
+    g.fillStyle = '#8f9496'; g.fillRect(0, 0, w, h)
+    for (let i = 0; i < 900; i++) { const v = 120 + r() * 60 | 0; g.fillStyle = `rgba(${v},${v + 3},${v + 6},0.35)`; const s = 3 + r() * 10; g.fillRect(r() * w, r() * h, s, s * (0.4 + r())) }
+  }, { repeat: true })
+}
+
+export async function createMaterials(renderer) {
+  const loader = new THREE.TextureLoader()
+  const aniso = Math.min(16, renderer?.capabilities?.getMaxAnisotropy?.() ?? 8)
+  const [ballastT, concreteT, wallT, paversT, corrT] = await Promise.all([
+    pbr(loader, 'gravel_stones', '2k', aniso), pbr(loader, 'concrete_floor_worn_001', '1k', aniso),
+    pbr(loader, 'concrete_wall_008', '1k', aniso), pbr(loader, 'concrete_pavers', '1k', aniso), pbr(loader, 'corrugated_iron_03', '1k', aniso),
+  ])
+  const rail = railTextures()
+  const galv = galvTexture()
+  const M = {}
+  const std = (o) => new THREE.MeshStandardMaterial(o)
+
+  // Ballast: the texture is a dark basalt; the vertex colour brightens the shoulders and browns the four-foot.
+  M.ballast = std({ ...ballastT, vertexColors: true, roughness: 1, normalScale: new THREE.Vector2(1.6, 1.6), color: 0xffffff })
+  M.concrete = std({ ...concreteT, vertexColors: true, roughness: 1, color: 0xffffff })           // sleepers + fastenings (vertex colour)
+  M.slab = std({ ...concreteT, vertexColors: true, roughness: 1, color: 0xffffff })               // apron, floors (world uv)
+  M.wall = std({ ...wallT, vertexColors: true, roughness: 1 })
+  M.pavers = std({ ...paversT, vertexColors: true, roughness: 1 })
+  M.corrugated = std({ ...corrT, vertexColors: true, roughness: 0.9, metalness: 0.35, side: THREE.DoubleSide })
+  M.rail = std({ map: rail.map, roughnessMap: rail.orm, metalnessMap: rail.orm, roughness: 1, metalness: 1, vertexColors: true })
+  M.steel = std({ map: galv, vertexColors: true, roughness: 0.62, metalness: 0.55 })              // galvanised / painted steel, colour by vertex
+  M.paint = std({ vertexColors: true, roughness: 0.7, metalness: 0.0 })                           // painted things, plastics
+  M.paintDS = std({ vertexColors: true, roughness: 0.7, metalness: 0.0, side: THREE.DoubleSide })
+  M.rubber = std({ vertexColors: true, roughness: 0.95, metalness: 0 })
+  M.glass = new THREE.MeshPhysicalMaterial({ color: 0xbfd4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 1.5 })
+  M.rooflight = std({ color: 0xe9efe6, roughness: 0.6, transparent: true, opacity: 0.72, side: THREE.DoubleSide, emissive: 0xdfe8dc, emissiveIntensity: 0.35, depthWrite: false })
+  M.insulator = std({ color: 0x6a3a22, roughness: 0.25, metalness: 0 })                           // brown glazed porcelain
+  M.dark = new THREE.MeshBasicMaterial({ color: 0x030303 })                                       // tunnel end, groove bottoms
+  // Wires: constant minimum on-screen width so they never alias away (see catenary.js).
+  M.wire = wireMaterial(0x2b2a28)
+  M.lampOn = (color, intensity = 2.5) => std({ color: 0x111111, emissive: color, emissiveIntensity: intensity, roughness: 0.4 })
+  M.lampGlass = std({ color: 0xdadfd8, roughness: 0.3, emissive: 0xfff2d0, emissiveIntensity: 0.0 })
+  return M
+}
+
+/**
+ * Wire material: the geometry is a thin tube whose normals point radially; the vertex shader pushes the surface out so
+ * the tube is never thinner than ~1.2 px on screen.
+ */
+export function wireMaterial(color) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.6 })
+  m.userData.px = { value: 0.0011 } // world metres per metre of distance for 0.6 px (set from the camera in update)
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uPx = m.userData.px
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uPx;\nattribute float wr;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        { vec4 mvp = modelViewMatrix * vec4(position, 1.0);
+          float need = uPx * max(0.0, -mvp.z);
+          float have = wr;
+          if (need > have) transformed += normalize(normal) * (need - have); }`)
+  }
+  return m
+}

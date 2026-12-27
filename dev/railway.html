@@ -1,0 +1,85 @@
+<!doctype html><meta charset="utf-8"><title>railway dev</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}#i{position:fixed;left:8px;top:8px;color:#fff;font:12px monospace;text-shadow:0 0 3px #000;white-space:pre}</style>
+<div id="i"></div>
+<script type="module">
+// Dev page of the railway module. URL params:
+//   cam=x,y,z  look=x,y,z   camera position and target (world)
+//   at=main:1234 | spur:78  put the camera on the driver's eye (2.8 m over the rail, centre line) at that place,
+//                           dir=e|w (default e), h=<eye height>, off=<lateral offset, + = right>
+//   points=spur|main, fov=..., noshadow, flat=0 (no ground plane)
+// Keys: WASD + QE move, drag to look, shift = fast, P = toggle points.
+import * as THREE from 'three'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { createRailway } from '../src/world/railway.js'
+import { trackPose } from '../src/sim/track.js'
+
+const q = new URLSearchParams(location.search)
+const num3 = (k, d) => (q.get(k) ?? d).split(',').map(Number)
+const r = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement)
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.5
+r.shadowMap.enabled = !q.has('noshadow'); r.shadowMap.type = THREE.PCFShadowMap
+const scene = new THREE.Scene()
+const cam = new THREE.PerspectiveCamera(+(q.get('fov') ?? 55), innerWidth / innerHeight, 0.08, 9000)
+
+// sky, sun (low in the south-west), environment
+const sky = new Sky(); sky.scale.setScalar(8000)
+const sunDir = new THREE.Vector3(-0.62, 0.42, 0.66).normalize()
+const u = sky.material.uniforms; u.turbidity.value = 5; u.rayleigh.value = 1.4; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.8; u.sunPosition.value.copy(sunDir)
+scene.add(sky)
+{ const pm = new THREE.PMREMGenerator(r), es = new THREE.Scene(); es.add(sky.clone()); scene.environment = pm.fromScene(es).texture; scene.environmentIntensity = 0.55 }
+const sun = new THREE.DirectionalLight(0xffe6c4, 4.2); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096)
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 400 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03
+scene.add(sun, sun.target)
+if (q.get('flat') !== '0') {
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(14000, 6000), new THREE.MeshStandardMaterial({ color: 0x5d5340, roughness: 1 }))
+  g.rotation.x = -Math.PI / 2; g.position.set(2300, -0.60, -100); g.receiveShadow = true; scene.add(g)
+}
+
+const state = { points: q.get('points') === 'spur' ? 'spur' : 'main', t: 0 }
+const rw = await createRailway({ scene, renderer: r })
+scene.add(rw.group)
+window.__railway = rw
+
+// camera
+let pos = new THREE.Vector3(...num3('cam', '-290,1.0,22')), look = new THREE.Vector3(...num3('look', '-300,0.5,15'))
+if (q.has('at')) {
+  const [edge, s] = q.get('at').split(':'), p = trackPose(edge, +s), dir = q.get('dir') === 'w' ? -1 : 1, off = +(q.get('off') ?? 0)
+  pos.set(p.x - Math.sin(p.h) * off, +(q.get('h') ?? 2.8), p.z + Math.cos(p.h) * off)
+  look.set(pos.x + Math.cos(p.h) * 100 * dir, pos.y - +(q.get('pitch') ?? 6), pos.z + Math.sin(p.h) * 100 * dir)
+}
+cam.position.copy(pos); cam.lookAt(look)
+let yaw = Math.atan2(-(look.x - pos.x), -(look.z - pos.z)), pitch = Math.asin((look.y - pos.y) / look.distanceTo(pos))
+const keys = new Set(); let drag = false
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'KeyP') state.points = state.points === 'main' ? 'spur' : 'main' })
+addEventListener('keyup', e => keys.delete(e.code))
+r.domElement.addEventListener('mousedown', () => drag = true); addEventListener('mouseup', () => drag = false)
+addEventListener('mousemove', e => { if (drag) { yaw -= e.movementX * 0.003; pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * 0.003)) } })
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix() })
+
+const info = document.getElementById('i'), fwd = new THREE.Vector3(), right = new THREE.Vector3()
+let last = performance.now(), frames = 0, tAcc = 0, fps = 0
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now
+  cam.rotation.set(pitch, yaw, 0, 'YXZ')
+  cam.getWorldDirection(fwd); right.crossVectors(fwd, cam.up).normalize()
+  const v = (keys.has('ShiftLeft') ? 60 : 8) * dt
+  if (keys.has('KeyW')) cam.position.addScaledVector(fwd, v); if (keys.has('KeyS')) cam.position.addScaledVector(fwd, -v)
+  if (keys.has('KeyD')) cam.position.addScaledVector(right, v); if (keys.has('KeyA')) cam.position.addScaledVector(right, -v)
+  if (keys.has('KeyE')) cam.position.y += v; if (keys.has('KeyQ')) cam.position.y -= v
+  sun.target.position.copy(cam.position).addScaledVector(fwd, 30); sun.target.position.y = 0
+  sun.position.copy(sun.target.position).addScaledVector(sunDir, 200)
+  state.t += dt
+  rw.update(state, dt, { camera: cam })
+  r.render(scene, cam)
+  frames++; tAcc += dt
+  if (tAcc > 0.5) {
+    fps = Math.round(frames / tAcc); frames = 0; tAcc = 0
+    window.__info = { fps, drawCalls: r.info.render.calls, triangles: r.info.render.triangles }
+    info.textContent = `${fps} fps  ${r.info.render.calls} calls  ${(r.info.render.triangles / 1000).toFixed(0)}k tris  cam ${cam.position.x.toFixed(1)},${cam.position.y.toFixed(1)},${cam.position.z.toFixed(1)}  points ${state.points}`
+    if (now > 1500) window.__ready = true
+  }
+  requestAnimationFrame(loop)
+}
+requestAnimationFrame(loop)
+</script>

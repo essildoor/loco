@@ -122,6 +122,11 @@ async function start() {
   const rake = (coachMod && await part('coaches.create', () => coachMod.createCoaches())) || { coaches: [], colliders: [], update() {} }
   if (rake.group && !rake.group.parent) scene.add(rake.group)
   rake.group?.traverse(o => { if (o.isMesh) o.receiveShadow = true })
+  // a family in the train, and the things from the bar (each figure goes onto the anchor the coaches give it)
+  const peopleMod = await part('people', () => imp('./train/people.js'))
+  const people = (peopleMod && await part('people.create', () => peopleMod.createPeople())) || { update() {}, operate() {} }
+  const seated = { mum: rake.family?.seats?.mum, boy: rake.family?.seats?.boy, catBlack: rake.family?.seats?.catBlack, catTabby: rake.family?.seats?.catTabby, barWine: rake.bar?.wine, barIceCream: rake.bar?.iceCream }
+  for (const k in seated) if (people[k] && seated[k]) seated[k].add(people[k]); else if (people[k]) console.warn(`[loco] people: no place for ${k} yet`)
   locoRoot.traverse(o => { if (o.isMesh) { if (o.castShadow === false && !o.userData.noShadow && !o.material?.transparent) o.castShadow = true; o.receiveShadow = true } })
 
   // seats, walk areas, doors (cab 2 is cab 1 turned half a turn about Y)
@@ -161,6 +166,10 @@ async function start() {
   }))
   const player = createPlayer({ camera, dom: canvas, groundHeight, world, loco: locoApi, coaches: coachVehs })
   rake.onEvent = (type, data) => audio.event?.(type, data)
+  people.onEvent = (type, data) => {
+    audio.event?.(type, data)
+    if (type === 'thanks') hud.toast?.(data?.who === 'boy' ? '"Danke!"' : '"Danke schön!"', 'info')
+  }
   const toast = text => { guide.refused(text); if (hud.toast) hud.toast(text, 'warn'); else console.log('[loco]', text) }
   const interact = createInteract({
     camera, dom: canvas, sim, getCab: () => player.cabHere(),
@@ -180,6 +189,7 @@ async function start() {
       refused: toast,
       custom(c, o, dir) {
         if (c.id.startsWith('coach:')) { rake.operate?.(o, dir); return true }
+        if (c.id.startsWith('family:')) { people.operate?.(o, dir); return true }
         if (c.id !== 'coupling') return false
         const r = sim.set('coupling', state.rake?.coupled ? 0 : 1, player.cabHere() || undefined)
         if (r && r.ok === false && r.reason) toast(r.reason)
@@ -327,7 +337,7 @@ async function start() {
   }
   post.scan()
   try { landscape.warmUp?.(post.composer.readBuffer) } catch (e) { console.warn('[loco] warm-up skipped:', e.message) }
-  window.__loco = { rake, scenery, guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
+  window.__loco = { people, rake, scenery, guide, sim, player, scene, camera, renderer, scenarios, ff, xray, hud, audio, interact, locoRoot, exterior, cabs, systems, railway, landscape, systemView, post, missing }
 
   if (Q.has('scenario')) { const [n, ...a] = Q.get('scenario').split(':'); scenarios[n]?.(...a.map(Number)) }
   if (Q.has('ff')) ff(num('ff'))
@@ -361,6 +371,7 @@ async function start() {
   let daylight = 1
   let procDone = 0
   const inCoach = { coach: -1, x: 0, z: 0, seated: false }
+  const peopleCtx = { camera, daylight: 1, inCoach: -1 }
   // resolution follows the GPU so that the frame rate holds (`?scale=<0.5 ... 1>` fixes it instead)
   const governor = createGovernor({
     min: 0.6, max: 1, start: +(localStorage.getItem('loco.scale') || 1),
@@ -403,8 +414,10 @@ async function start() {
     else { if (landscape.sun) landscape.sun.intensity = sunBase * daylight; scene.environmentIntensity = envBase * daylight }
     railway.update?.(state, dt, { camera, daylight })
     scenery.update?.(state, dt, { camera, time, daylight })
+    peopleCtx.daylight = daylight; peopleCtx.inCoach = player.coachHere()
     inCoach.coach = player.coachHere(); inCoach.x = player.pos.x; inCoach.z = inCoach.coach < 0 ? 0 : player.localZ(); inCoach.seated = player.mode === 'seated'
     rake.update?.(state, dt, { camera, daylight, leftIsPlusX: (state.activeCab || 1) === 1, player: inCoach })
+    people.update?.(state, dt, peopleCtx)
     player.update(dt)
     const cam = xray.active ? (xray.camera || camera) : camera
     landscape.update?.(state, dt, { camera: cam, time })

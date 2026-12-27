@@ -1,0 +1,195 @@
+<!doctype html><meta charset="utf-8"><title>cab</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000;font:13px system-ui}
+#hud{position:fixed;left:8px;bottom:8px;color:#fff;background:#0008;padding:4px 8px;border-radius:4px;pointer-events:none;white-space:pre}
+#x{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffa;pointer-events:none}</style>
+<div id="hud"></div><div id="x"></div>
+<script type="module">
+// Dev page of the cab module.
+//   ?cam=x,y,z&look=x,y,z&fov=62      camera (default: the seated driver's eye, looking ahead over the desk)
+//   &cab=2                            build the cab 2 instance (still shown in the cab 1 position)
+//   &battery=1&key=1&panto=1&mcb=1&rev=1&throttle=0.5&brake=0.3&loco=0.5&park=0&afb=80&head=1&desk=1&cablight=1&estop=1
+//   &run=40                           seconds of simulation to run before the first frame (default 0)
+//   &speed=80                         force the speed (km/h) shown, &boot=0.4 force the display boot progress
+//   &night=1                          no sun, dark sky      &mock=1  use the hand-made sim even if src/sim/loco.js exists
+//   &hit=1                            show the hit volumes
+// Mouse: drag = look, click = operate (shift / right click = previous), wheel = move a lever. Crosshair = screen centre.
+import * as THREE from 'three'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { createCab } from '/src/loco/cab.js'
+
+const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d, vec = (k, d) => (q.get(k) || d).split(',').map(Number)
+const cabNo = num('cab', 1), night = num('night', 0)
+
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement)
+r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.55; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 62), innerWidth / innerHeight, 0.03, 5000)
+const sky = new Sky(); sky.scale.setScalar(4000)
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(night ? 97 : 68), THREE.MathUtils.degToRad(night ? 215 : 150))
+sky.material.uniforms.turbidity.value = 6; sky.material.uniforms.rayleigh.value = night ? 0.2 : 1.6; sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.sunPosition.value.copy(sunDir); s.add(sky)
+const pm = new THREE.PMREMGenerator(r), es = new THREE.Scene(); es.add(sky.clone()); s.environment = pm.fromScene(es).texture; s.environmentIntensity = night ? 0.04 : 0.6
+if (!night) {
+  const sun = new THREE.DirectionalLight(0xffe2b8, 4); sun.position.copy(sunDir).multiplyScalar(60).add(new THREE.Vector3(0, 0, 8)); sun.target.position.set(0, 2, 8); s.add(sun.target)
+  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 150 }); sun.shadow.bias = -0.0004; s.add(sun)
+}
+
+// ---- stand-ins for what other agents build: body shell with openings, windscreen frame, machine room, track -------
+{
+  const body = new THREE.MeshStandardMaterial({ color: 0x8c1418, roughness: 0.45 }), dark = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.8 })
+  const add = (g, m, x, y, z, rx = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.x = rx; o.castShadow = o.receiveShadow = true; s.add(o); return o }
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d)
+  add(B(3.01, 0.36, 3.0), body, 0, 3.69, 7.2)                                   // roof
+  add(B(3.01, 0.45, 3.4), dark, 0, 1.26, 7.6)                                   // underframe
+  add(B(3.01, 1.15, 0.2), body, 0, 1.63, 9.2)                                   // nose below the windscreen
+  add(B(3.01, 2.9, 0.1), dark, 0, 2.5, 6.15)                                    // machine room, far end of what we see
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Shape(); [[6.2, 1.1], [9.3, 1.1], [9.3, 2.2], [8.5, 3.6], [6.2, 3.6]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]))
+    const h = new THREE.Path(); [[7.75, 2.35], [8.55, 2.35], [8.55, 3.20], [7.75, 3.20]].forEach((p, i) => i ? h.lineTo(p[0], p[1]) : h.moveTo(p[0], p[1])); sh.holes.push(h)
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: false }); g.rotateY(-Math.PI / 2)
+    add(g, body, sx > 0 ? 1.505 : -1.465, 0, 0)
+    add(B(0.09, 1.5, 0.11), dark, sx * 1.44, 2.82, 8.88, Math.atan(0.67 / 1.22))                        // A-pillar
+    add(B(0.3, 2.3, 0.02), dark, sx * 0.5, 2.6, 6.5)
+  }
+  add(B(3.0, 0.1, 0.1), dark, 0, 3.47, 8.53)                                                             // windscreen head
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.4), new THREE.MeshPhysicalMaterial({ color: 0xcfe0e0, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }))
+  glass.position.set(0, 2.81, 8.885); glass.rotation.x = -(Math.PI / 2 - Math.atan(1.22 / 0.67)) ; s.add(glass)
+  const gnd = add(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x6a5a40, roughness: 1 }), 0, -0.35, 300); gnd.rotation.x = -Math.PI / 2
+  add(B(3.4, 0.3, 700), new THREE.MeshStandardMaterial({ color: 0x77726a, roughness: 1 }), 0, -0.3, 350)
+  const steel = new THREE.MeshStandardMaterial({ color: 0x8a8580, roughness: 0.35, metalness: 0.9 })
+  for (const sx of [-1, 1]) add(B(0.07, 0.17, 700), steel, sx * 0.7525, -0.085, 350)
+  const sl = new THREE.InstancedMesh(B(2.6, 0.12, 0.26), new THREE.MeshStandardMaterial({ color: 0x9a968c, roughness: 0.9 }), 500), m4 = new THREE.Matrix4()
+  for (let i = 0; i < 500; i++) sl.setMatrixAt(i, m4.makeTranslation(0, -0.2, 10 + i * 0.6)); sl.receiveShadow = true; s.add(sl)
+  const mast = new THREE.MeshStandardMaterial({ color: 0x5c6468, roughness: 0.6 }), tree = new THREE.MeshStandardMaterial({ color: 0x8a5a1e, roughness: 1 })
+  for (let i = 0; i < 9; i++) { add(B(0.2, 8, 0.2), mast, -3.2, 3.6, 30 + i * 60); add(B(3.4, 0.1, 0.1), mast, -1.6, 6.6, 30 + i * 60) }
+  const rnd = (() => { let a = 7; return () => (a = (a * 16807) % 2147483647) / 2147483647 })()
+  for (let i = 0; i < 160; i++) { const sx = rnd() < 0.5 ? -1 : 1, x = sx * (9 + rnd() * 60), z = 15 + rnd() * 500, h = 9 + rnd() * 10; const t = add(new THREE.ConeGeometry(2 + rnd() * 2, h, 7), tree, x, h / 2 - 0.3, z); t.material = tree.clone(); t.material.color.setHSL(0.06 + rnd() * 0.09, 0.6, 0.22 + rnd() * 0.12) }
+}
+
+// ---- the cab --------------------------------------------------------------------------------------------------------
+const cab = await createCab(cabNo)
+s.add(cab.group)
+if (num('hit', 0)) cab.group.traverse(o => { if (o.userData.hit) o.material = new THREE.MeshBasicMaterial({ color: 0x00ff88, wireframe: true }) })
+
+// ---- the sim: the real one if it exists, otherwise a hand-made stand-in with the contract's shape --------------------
+function mockSim() {
+  const c = { battery: 0, deskKey: 0, reverser: 0, panto: 0, mcb: 0, throttle: 0, trainBrake: 0, locoBrake: 0, parkingBrake: 1, sifaPedal: 0, sifaIsolate: 0, headlights: 0, cabLight: 0, deskLight: 0, hornHigh: 0, hornLow: 0, sander: 0, wiper: 0, emergencyStop: 0, afbSpeed: 0 }
+  const st = {
+    t: 0, batteryOn: false, busVoltage: 0, batteryCharge: 0.86, displaysUp: 0, activeCab: 0, reverser: 0, direction: 0,
+    panto: [{ cmd: 0, h: 0, contact: false }, { cmd: 0, h: 0, contact: false }], pantoAir: 0, auxCompressorOn: false,
+    lineVoltage: 15.2, primaryVoltage: 0, mcbClosed: false, mcbTrip: null, transformerOn: false, auxConverterOn: false, batteryCharging: false,
+    compressorOn: false, mainRes: 3.2, brakePipe: 0, brakeCyl: 0, parkingBrakeApplied: true, tractionReady: false, tractionInhibit: 'battery off',
+    te: 0, teMax: 300, power: 0, lineCurrent: 0, brakeForce: 0, speed: 0, speedKmh: 0, accel: 0, odometer: 0,
+    pos: { edge: 'spur', s: 78 }, points: 'main', pointsLocked: false, speedLimit: 25, wheelAngle: 0, wheelSlip: 0, sanding: false,
+    temps: { transformerOil: 18, converter: 16, motors: 15 }, fans: { cooling: 0, motorBlowers: 0 }, sifa: { isolated: false, timer: 0, stage: 0 },
+    emergency: false, emergencyReason: null, lights: { head: 0, cab: false, desk: false }, wiper: 0, horn: { high: false, low: false }, messages: [],
+  }
+  const msg = (level, code, text) => { st.messages.unshift({ t: st.t, level, code, text }); st.messages.length = Math.min(8, st.messages.length) }
+  const sim = {
+    state: st, controls: c, mock: true,
+    set(id, v, cabN) { if (id === 'deskKey') { st.activeCab = v ? cabN : 0; c.deskKey = v } else c[id] = v; if (id === 'battery') msg('info', 'B01', v ? 'Battery main switch on' : 'Battery main switch off'); if (id === 'mcb' && v) msg('info', 'H02', 'Main circuit breaker closing'); return { ok: true } },
+    press(id) { c[id] = 1 }, release(id) { c[id] = 0 }, on() {},
+    step(dt) {
+      st.t += dt; st.batteryOn = !!c.battery; st.busVoltage = st.batteryOn ? (st.auxConverterOn ? 110 : 104) : 0
+      const live = st.batteryOn && st.activeCab > 0
+      st.displaysUp = st.batteryOn ? Math.min(1, st.displaysUp + dt / 8) : 0
+      st.reverser = c.reverser; st.direction = c.reverser
+      st.pantoAir = st.batteryOn ? Math.min(8, st.pantoAir + dt * 0.6) : st.pantoAir
+      const p = st.panto[1]; p.cmd = live && c.panto ? 1 : 0; p.h = Math.max(0, Math.min(1, p.h + (p.cmd && st.pantoAir > 4 ? dt / 6 : -dt / 4))); p.contact = p.h >= 1
+      st.primaryVoltage = p.contact ? st.lineVoltage : 0
+      st.mcbClosed = live && !!c.mcb && p.contact && !c.emergencyStop; st.transformerOn = st.auxConverterOn = st.batteryCharging = st.mcbClosed
+      st.compressorOn = st.mcbClosed && st.mainRes < 9.9; if (st.compressorOn) st.mainRes += dt * 0.12
+      st.emergency = !!c.emergencyStop || c.trainBrake > 1; st.emergencyReason = c.emergencyStop ? 'emergency stop button' : st.emergency ? "driver's brake valve" : null
+      const bpT = st.emergency ? 0 : Math.min(st.mainRes, 5 - Math.min(1, c.trainBrake) * 1.5); st.brakePipe += (bpT - st.brakePipe) * Math.min(1, dt * 1.5)
+      const bcT = Math.max(c.locoBrake * 3.8, st.emergency ? 3.8 : Math.max(0, (5 - st.brakePipe) * 2.53)); st.brakeCyl += (Math.min(3.8, bcT) - st.brakeCyl) * Math.min(1, dt * 2)
+      st.parkingBrakeApplied = !!c.parkingBrake; st.sanding = !!c.sander; st.horn.high = !!c.hornHigh; st.horn.low = !!c.hornLow
+      st.tractionInhibit = !st.batteryOn ? 'battery off' : !live ? 'no cab active' : !st.mcbClosed ? 'main circuit breaker open' : !c.reverser ? 'direction switch in 0' : st.parkingBrakeApplied ? 'parking brake applied' : st.brakePipe < 4.7 ? 'brake pipe below 4.7 bar' : null
+      st.tractionReady = !st.tractionInhibit
+      const dem = st.tractionReady ? c.throttle * (c.throttle > 0 ? Math.min(300, 6400 / Math.max(1, Math.abs(st.speed))) : 150) : 0
+      st.te += (dem - st.te) * Math.min(1, dt * 1.2); st.power = st.te * Math.abs(st.speed); st.lineCurrent = st.mcbClosed ? 12 + st.power / 15 / 0.95 : 0
+      st.brakeForce = st.brakeCyl * 36
+      const f = st.te * c.reverser * 1000 - Math.sign(st.speed) * (st.brakeForce * 1000 + 1200 + 8 * st.speed * st.speed); st.accel = f / 87000
+      if (Math.abs(st.speed) < 0.02 && Math.abs(st.te) < 1) st.speed = 0; else st.speed += st.accel * dt
+      st.speedKmh = Math.abs(st.speed) * 3.6; st.odometer += Math.abs(st.speed) * dt
+      st.lights.cab = st.batteryOn && !!c.cabLight; st.lights.desk = live && !!c.deskLight; st.lights.head = live ? c.headlights : 0
+      st.fans.cooling = st.mcbClosed ? 0.35 + Math.abs(st.te) / 600 : 0; st.fans.motorBlowers = st.mcbClosed ? 0.4 + Math.abs(st.te) / 500 : 0
+      st.temps.transformerOil += ((st.mcbClosed ? 46 : 18) - st.temps.transformerOil) * dt * 0.01
+      st.sifa.isolated = !!c.sifaIsolate
+    },
+  }
+  return sim
+}
+let sim = null
+if (!num('mock', 0)) { try { const m = await import('/src/sim/loco.js'); if (m.LocoSim) sim = new m.LocoSim() } catch (e) { console.info('no LocoSim yet, using the stand-in') } }
+sim ??= mockSim()
+window.sim = sim; window.cab = cab
+
+// state from the URL: operate the controls, then run the sim for a while
+const P = [['battery', 'battery'], ['key', 'deskKey'], ['panto', 'panto'], ['mcb', 'mcb'], ['rev', 'reverser'], ['park', 'parkingBrake'], ['brake', 'trainBrake'], ['loco', 'locoBrake'], ['throttle', 'throttle'],
+  ['afb', 'afbSpeed'], ['head', 'headlights'], ['desk', 'deskLight'], ['cablight', 'cabLight'], ['estop', 'emergencyStop'], ['wiper', 'wiper'], ['sifaiso', 'sifaIsolate']]
+const run = num('run', 0)
+// &seq=battery:1,deskKey:1,wait:10,panto:1,wait:25,mcb:1,wait:70,...   controls by id in order; wait = seconds of sim time
+// (the Sifa pedal is pressed every 20 s while waiting, as a driver would)
+if (q.has('seq')) for (const tok of q.get('seq').split(',')) {
+  const [k, v] = tok.split(':')
+  if (k === 'wait') { for (let i = 0, n = +v * 20; i < n; i++) { sim.step(0.05); if (i % 400 === 399) { sim.press('sifaPedal', cabNo); sim.step(0.05); sim.release('sifaPedal', cabNo) } } }
+  else { const res = sim.set(k, +v, cabNo); if (res && res.ok === false) console.info('seq: set', k, v, 'refused:', res.reason) }
+}
+{
+  const early = ['battery', 'key'], steps = t => { for (let i = 0; i < t * 20; i++) sim.step(0.05) }
+  for (const [k, id] of P) if (q.has(k) && early.includes(k)) sim.set(id, +q.get(k), cabNo)
+  if (run) steps(Math.min(run, 12))
+  for (const [k, id] of P) if (q.has(k) && !early.includes(k)) { const res = sim.set(id, +q.get(k), cabNo); if (res && res.ok === false) console.info('set', id, 'refused:', res.reason) }
+  if (run > 12) steps(run - 12)
+}
+const force = () => {
+  if (q.has('speed')) { sim.state.speedKmh = num('speed', 0); sim.state.speed = num('speed', 0) / 3.6 }
+  if (q.has('boot')) sim.state.displaysUp = num('boot', 1)
+  if (q.has('sifa')) sim.state.sifa.stage = num('sifa', 0)
+}
+
+// ---- camera and interaction ----------------------------------------------------------------------------------------
+const eye = cab.seat.eye, cp = vec('cam', `${eye.x},${eye.y},${eye.z}`), lk = vec('look', `${eye.x},2.42,9.3`)
+cam.position.set(...cp); cam.lookAt(...lk)
+const e = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ'); let yaw = e.y, pitch = e.x
+const hud = document.getElementById('hud'), ray = new THREE.Raycaster(), centre = new THREE.Vector2(0, 0)
+const pick = () => { ray.setFromCamera(centre, cam); ray.far = 4; for (const h of ray.intersectObject(cab.group, true)) { let o = h.object; while (o && !o.userData.control) o = o.parent; if (o) return o; if (!h.object.material.transparent) return null } return null }
+const operate = (o, dir) => {
+  const c = o.userData.control, cur = c.id === 'deskKey' && sim.controls.deskKeyCab !== undefined ? +(sim.controls.deskKeyCab === cabNo) : sim.controls[c.id] ?? 0
+  if (c.id.startsWith('seat')) return
+  if (c.kind === 'momentary') return
+  if (c.kind === 'set') return sim.set(c.id, c.value, cabNo)
+  if (c.kind === 'toggle') return sim.set(c.id, cur ? 0 : 1, cabNo)
+  if (c.kind === 'multi') { const i = c.values.indexOf(cur); return sim.set(c.id, c.values[Math.max(0, Math.min(c.values.length - 1, i + dir))], cabNo) }
+  if (c.kind === 'lever') return sim.set(c.id, Math.max(c.min, Math.min(c.max, Math.round((cur + dir * c.step) / c.step) * c.step)), cabNo)
+}
+let drag = null, moved = 0, held = null
+addEventListener('contextmenu', ev => ev.preventDefault())
+addEventListener('pointerdown', ev => { drag = [ev.clientX, ev.clientY]; moved = 0; const o = pick(); if (o && o.userData.control.kind === 'momentary') { held = o.userData.control.id; sim.press(held, cabNo) } })
+addEventListener('pointermove', ev => { if (!drag) return; const dx = ev.clientX - drag[0], dy = ev.clientY - drag[1]; moved += Math.abs(dx) + Math.abs(dy); drag = [ev.clientX, ev.clientY]; yaw += dx * 0.003; pitch = Math.max(-1.5, Math.min(1.5, pitch + dy * 0.003)); cam.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')) })
+addEventListener('pointerup', ev => { drag = null; if (held) { sim.release(held, cabNo); held = null; return } if (moved < 5) { const o = pick(); if (o) { const res = operate(o, ev.shiftKey || ev.button === 2 ? -1 : 1); if (res && res.ok === false) hud.dataset.note = res.reason } } })
+addEventListener('wheel', ev => { const o = pick(); if (o) operate(o, ev.deltaY < 0 ? 1 : -1) })
+addEventListener('keydown', ev => { const v = new THREE.Vector3(); cam.getWorldDirection(v); v.y = 0; v.normalize(); const k = ev.key.toLowerCase(), st = 0.08
+  if (k === 'w') cam.position.addScaledVector(v, st); if (k === 's') cam.position.addScaledVector(v, -st)
+  if (k === 'a') cam.position.add(new THREE.Vector3(v.z, 0, -v.x).multiplyScalar(st)); if (k === 'd') cam.position.add(new THREE.Vector3(-v.z, 0, v.x).multiplyScalar(st))
+  if (k === 'q') cam.position.y -= st; if (k === 'e') cam.position.y += st })
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); comp.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix() })
+
+const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }))
+comp.addPass(new RenderPass(s, cam)); if (!num('noao', 0)) comp.addPass(new GTAOPass(s, cam, innerWidth, innerHeight)); comp.addPass(new OutputPass())
+let n = 0, last = performance.now()
+const frozen = num('freeze', 0)
+const loop = () => {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now
+  if (!frozen) { sim.step(dt); if (q.has('seq') && Math.floor(sim.state.t / 20) !== Math.floor((sim.state.t - dt) / 20)) { sim.press('sifaPedal', cabNo); sim.release('sifaPedal', cabNo) } }
+  force()
+  cab.update(sim, dt)
+  comp.render()
+  if (++n % 10 === 0) { const o = pick(); hud.textContent = (o ? `${o.userData.control.label}  [${o.userData.control.id}${o.userData.control.value !== undefined ? ' = ' + o.userData.control.value : ''}]  ${sim.controls[o.userData.control.id] ?? ''}` : '') + (sim.mock ? '   (stand-in sim)' : '   LocoSim') }
+  if (n === 12) { let calls = 0, tris = 0; cab.group.traverse(o => { if (o.isMesh && o.material.visible !== false) { calls++; tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 } }); window.__info = { cabCalls: calls, cabTris: Math.round(tris), controls: cab.controls.length, mock: !!sim.mock }; window.__ready = true }
+  requestAnimationFrame(loop)
+}
+loop()
+</script>

@@ -25,9 +25,9 @@ export function buildDesk(cx, displayTextures) {
   const b = cx.batch, top = (x, z, yaw = 0) => frameFlat(x, DESK_Y, z, yaw * D2R)
 
   // ---- the console body -----------------------------------------------------------------------------------------
-  const TOP = [[1.38, 7.76], [1.07, 7.80, 0.05], [0.75, 8.12, 0.06], [0.15, 8.12, 0.06], [-0.17, 7.80, 0.05], [-0.50, 7.76, 0.04], [-0.50, 8.17, 0.03], [-1.38, 8.17], [-1.38, 8.93], [-1.24, 9.05], [1.24, 9.05], [1.38, 8.93]]
+  const TOP = [[1.38, 7.76], [1.07, 7.80, 0.05], [0.75, 8.12, 0.06], [0.15, 8.12, 0.06], [-0.17, 7.80, 0.05], [-0.50, 7.76, 0.04], [-0.50, 8.17, 0.03], [-1.38, 8.17], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70]]
   b.add('aux/deskDark', extrudePlan(TOP, 2.24, DESK_Y, { bevel: 0.014 }))
-  const BODY = [[1.38, 7.80], [1.085, 7.835, 0.04], [0.80, 8.12, 0.02], [0.80, 8.74], [0.10, 8.74], [0.10, 8.12, 0.02], [-0.185, 7.835, 0.04], [-0.47, 7.80, 0.03], [-0.47, 8.21, 0.02], [-1.38, 8.21], [-1.38, 8.93], [-1.24, 9.05], [1.24, 9.05], [1.38, 8.93]]
+  const BODY = [[1.38, 7.80], [1.085, 7.835, 0.04], [0.80, 8.12, 0.02], [0.80, 8.74], [0.10, 8.74], [0.10, 8.12, 0.02], [-0.185, 7.835, 0.04], [-0.47, 7.80, 0.03], [-0.47, 8.21, 0.02], [-1.38, 8.21], [-1.38, 8.70], [-1.06, 9.04], [1.06, 9.04], [1.38, 8.70]]
   b.add('aux/pedestal', extrudePlan(BODY, FLOOR, 2.245))
   b.add('aux/seam', extrudePlan(BODY.map(p => [p[0], p[1] + 0.012, p[2]]), FLOOR, FLOOR + 0.09))          // recessed kick strip
   // instrument band: riser, back shell, hood, end cheeks
@@ -129,21 +129,21 @@ export function buildDesk(cx, displayTextures) {
     const f = top(1.04, 8.10)                       // panel x = -(loco x - 1.04)
     plate(cx, f, -0.035, 0.005, 0.30, 0.26)
     const f2 = mul(f, M(0, 0, 0.0021)), A = 28 * D2R
-    lever(cx, f2, { x: 0.04, y: 0, len: 0.105, knob: 'tbar', gateW: 0.052, gateL: 0.168, control: { id: 'throttle', kind: 'lever', min: -1, max: 1, step: 0.1, label: 'Power / electric brake lever' }, angle: c => (c.throttle ?? 0) * A })
-    scalePlate(cx, f2, 'scaleThrottle', 0.04 + 0.047, 0, 36, 104, [
+    lever(cx, f2, { x: 0.04, y: 0, len: 0.105, knob: 'tbar', gateW: 0.052, gateL: 0.164, control: { id: 'throttle', kind: 'lever', min: -1, max: 1, step: 0.1, label: 'Power / electric brake lever' }, angle: c => (c.throttle ?? 0) * A })
+    scalePlate(cx, f2, 'scaleThrottle', 0.04 + 0.047, 0, 36, 130, [
       { a: A, text: '100', sub: 'Z  power', bold: 1 }, { a: A * 0.75 }, { a: A * 0.5, text: '50' }, { a: A * 0.25 }, { a: 0, text: '0', bold: 1 },
       { a: -A * 0.25, color: '#f2a23a' }, { a: -A * 0.5, text: '50', color: '#f2a23a' }, { a: -A * 0.75, color: '#f2a23a' }, { a: -A, text: '100', sub: 'E  el. brake', color: '#f2a23a', bold: 1 }])
-    twoLine(cx, f2, 'FAHREN / BREMSEN', 'Power / el. brake', 0.055, 0.108, 3.2)
+    twoLine(cx, f2, 'FAHREN / BREMSEN', 'Power / el. brake', 0.05, 0.112, 3.2)
     const B = 24 * D2R
-    lever(cx, f2, { x: -0.085, y: -0.035, len: 0.085, knob: 'ball', gateW: 0.044, gateL: 0.14, control: { id: 'afbSpeed', kind: 'lever', min: 0, max: 160, step: 5, label: 'AFB speed setter' }, angle: c => ((c.afbSpeed ?? 0) / 160 * 2 - 1) * B })
-    scalePlate(cx, f2, 'scaleAfb', -0.085 + 0.044, -0.035, 34, 84, [0, 20, 40, 60, 80, 100, 120, 140, 160].map(v => ({ a: (v / 160 * 2 - 1) * B, text: v % 40 === 0 ? (v ? String(v) : 'AUS') : '', bold: v % 40 === 0 })))
-    twoLine(cx, f2, 'AFB  km/h', 'Speed setter', -0.075, 0.057, 3.2)
+    lever(cx, f2, { x: -0.085, y: -0.035, len: 0.085, knob: 'ball', gateW: 0.044, gateL: 0.146, control: { id: 'afbSpeed', kind: 'lever', min: 0, max: 160, step: 5, label: 'AFB speed setter' }, angle: c => ((c.afbSpeed ?? 0) / 160 * 2 - 1) * B })
+    scalePlate(cx, f2, 'scaleAfb', -0.085 + 0.044, -0.035, 34, 110, [0, 20, 40, 60, 80, 100, 120, 140, 160].map(v => ({ a: (v / 160 * 2 - 1) * B, text: v % 40 === 0 ? (v ? String(v) : 'AUS') : '', bold: v % 40 === 0 })))
+    twoLine(cx, f2, 'AFB  km/h', 'Speed setter', -0.075, 0.062, 3.2)
     // direction switch and the driver's key, on the inner end of the wing
     const fr = top(0.81, 8.275), R = 22 * D2R
     plate(cx, fr, 0, 0.005, 0.115, 0.20)
     const fr2 = mul(fr, M(0, 0, 0.0021))
-    lever(cx, fr2, { x: -0.02, y: -0.035, len: 0.05, knob: 'small', gateW: 0.034, gateL: 0.09, rate: 22, control: { id: 'reverser', kind: 'multi', values: [-1, 0, 1], label: 'Direction switch' }, angle: c => (c.reverser ?? 0) * R })
-    scalePlate(cx, fr2, 'scaleRev', -0.02 + 0.036, -0.035, 26, 76, [{ a: R, text: 'V', sub: 'forward', bold: 1 }, { a: 0, text: '0', bold: 1 }, { a: -R, text: 'R', sub: 'reverse', bold: 1 }])
+    lever(cx, fr2, { x: -0.02, y: -0.035, len: 0.05, knob: 'small', pivot: 0.06, gateW: 0.034, gateL: 0.09, rate: 22, control: { id: 'reverser', kind: 'multi', values: [-1, 0, 1], label: 'Direction switch' }, angle: c => (c.reverser ?? 0) * R })
+    scalePlate(cx, fr2, 'scaleRev', -0.02 + 0.036, -0.035, 26, 76, [{ a: R, text: 'V', sub: 'forward', bold: 1 }, { a: 0, text: '0', bold: 1 }, { a: -R, text: 'R', sub: 'reverse', bold: 1 }], 1, 0.06)
     twoLine(cx, fr2, 'RICHTUNG', 'Direction', 0.0, 0.022, 3)
     rotary(cx, fr2, { x: 0.0, y: 0.064, kind: 'key', key: 'dialKey', control: { id: 'deskKey', kind: 'toggle', label: "Driver's key (desk on / off)" },
       marks: [{ deg: -50, text: '0' }, { deg: 50, text: 'I' }], deg: c => ((c.deskKeyCab !== undefined ? c.deskKeyCab === cx.cabNo : c.deskKey) ? 50 : -50) })
@@ -156,15 +156,15 @@ export function buildDesk(cx, displayTextures) {
     plate(cx, f, 0.035, 0.005, 0.30, 0.26, 'air')
     const f2 = mul(f, M(0, 0, 0.0021))
     const tb = v => (v <= 1 ? 22 - v * 34 : -12 - (v - 1) / 0.25 * 14) * D2R
-    lever(cx, f2, { x: -0.04, y: 0, tag: 'air', len: 0.11, knob: 'brake', collar: 'red', gateW: 0.056, gateL: 0.178, control: { id: 'trainBrake', kind: 'lever', min: 0, max: 1.25, step: 0.125, label: "Driver's brake valve" }, angle: c => tb(c.trainBrake ?? 0) })
-    scalePlate(cx, f2, 'scaleTB', -0.04 - 0.052, 0, 42, 100, [
+    lever(cx, f2, { x: -0.04, y: 0, tag: 'air', len: 0.11, knob: 'brake', collar: 'red', gateW: 0.056, gateL: 0.16, control: { id: 'trainBrake', kind: 'lever', min: 0, max: 1.25, step: 0.125, label: "Driver's brake valve" }, angle: c => tb(c.trainBrake ?? 0) })
+    scalePlate(cx, f2, 'scaleTB', -0.04 - 0.052, 0, 42, 124, [
       { a: tb(0), text: 'FA', sub: 'release / run', bold: 1 }, { a: tb(0.125), text: '1A' }, { a: tb(0.25) }, { a: tb(0.375) }, { a: tb(0.5), text: '' }, { a: tb(0.625) }, { a: tb(0.75) }, { a: tb(0.875) },
       { a: tb(1), text: 'VB', sub: 'full service', bold: 1 }, { a: tb(1.25), text: 'SB', sub: 'emergency', color: '#ff4a38', bold: 1 }], -1)
     twoLine(cx, f2, 'FÜHRERBREMSVENTIL', "Driver's brake valve", -0.055, 0.114, 3.2)
     const lb = v => (20 - v * 40) * D2R
-    lever(cx, f2, { x: 0.085, y: -0.03, tag: 'air', len: 0.08, knob: 'ball', gateW: 0.044, gateL: 0.13, control: { id: 'locoBrake', kind: 'lever', min: 0, max: 1, step: 0.1, label: 'Direct brake' }, angle: c => lb(c.locoBrake ?? 0) })
-    scalePlate(cx, f2, 'scaleLB', 0.085 + 0.044, -0.03, 34, 80, [{ a: lb(0), text: 'LÖSEN', sub: 'release', bold: 1 }, { a: lb(0.25) }, { a: lb(0.5) }, { a: lb(0.75) }, { a: lb(1), text: 'BREMSEN', sub: 'apply', bold: 1 }])
-    twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.095, 0.052, 3.2)
+    lever(cx, f2, { x: 0.085, y: -0.03, tag: 'air', len: 0.08, knob: 'ball', gateW: 0.044, gateL: 0.128, control: { id: 'locoBrake', kind: 'lever', min: 0, max: 1, step: 0.1, label: 'Direct brake' }, angle: c => lb(c.locoBrake ?? 0) })
+    scalePlate(cx, f2, 'scaleLB', 0.085 + 0.044, -0.03, 34, 96, [{ a: lb(0), text: 'LÖSEN', sub: 'release', bold: 1 }, { a: lb(0.25) }, { a: lb(0.5) }, { a: lb(0.75) }, { a: lb(1), text: 'BREMSEN', sub: 'apply', bold: 1 }])
+    twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.095, 0.058, 3.2)
     // emergency stop, between the brake valve and the centre section
     mushroom(cx, top(0.075, 8.31), { x: 0, y: 0, control: { id: 'emergencyStop', kind: 'toggle', label: 'Emergency stop' } })
     // horn buttons at the outer front corner
@@ -203,9 +203,9 @@ export function buildDesk(cx, displayTextures) {
 
   // ---- side table (second man's side): document tray, 110 V cabinet below ---------------------------------------
   b.add('aux/rubber', rbox(0.36, 0.003, 0.26, 0.001, 1), M(-1.08, DESK_Y + 0.0008, 8.36))
-  for (const x of [-0.92, 0.0, 0.92]) {        // demister slots along the windscreen base
-    b.add('aux/seam', rbox(0.62, 0.002, 0.03, 0.0008, 1), M(x, DESK_Y + 0.0006, 8.985))
-    for (let i = 0; i < 12; i++) b.add('aux/bezel', box(0.004, 0.003, 0.026), M(x - 0.275 + i * 0.05, DESK_Y + 0.0015, 8.985))
+  for (const x of [-0.64, 0.0, 0.64]) {        // demister slots along the windscreen base
+    b.add('aux/seam', rbox(0.52, 0.002, 0.03, 0.0008, 1), M(x, DESK_Y + 0.0006, 8.975))
+    for (let i = 0; i < 10; i++) b.add('aux/bezel', box(0.004, 0.003, 0.026), M(x - 0.225 + i * 0.05, DESK_Y + 0.0015, 8.975))
   }
   {
     const f = frameFacing(-0.925, 1.88, 8.21, 0, 0)     // pedestal front under the side table, faces the cab

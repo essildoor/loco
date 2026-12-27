@@ -141,3 +141,15 @@ export class Batch {
     return tris
   }
 }
+
+/** A flat four-cornered panel a-b-c-d (loco coordinates), wound so its normal points along `facing`. */
+export function quad(a, b, c, d, facing) {
+  const A = V3(...a), B = V3(...b), C = V3(...c), D = V3(...d)
+  const n = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(D, A))
+  const order = n.dot(V3(...facing)) >= 0 ? [A, B, C, A, C, D] : [A, C, B, A, D, C]
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(order.flatMap(v => [v.x, v.y, v.z])), 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(12), 2))
+  g.computeVertexNormals()
+  return g
+}

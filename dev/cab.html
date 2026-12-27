@@ -43,18 +43,22 @@ if (!night) {
   const B = (w, h, d) => new THREE.BoxGeometry(w, h, d)
   add(B(3.01, 0.36, 3.0), body, 0, 3.69, 7.2)                                   // roof
   add(B(3.01, 0.45, 3.4), dark, 0, 1.26, 7.6)                                   // underframe
-  add(B(3.01, 1.15, 0.2), body, 0, 1.63, 9.2)                                   // nose below the windscreen
+  add(B(2.3, 1.15, 0.2), body, 0, 1.63, 9.2)                                    // nose below the windscreen
   add(B(3.01, 2.9, 0.1), dark, 0, 2.5, 6.15)                                    // machine room, far end of what we see
+  const facet = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.8, side: THREE.DoubleSide })
   for (const sx of [-1, 1]) {
-    const sh = new THREE.Shape(); [[6.2, 1.1], [9.3, 1.1], [9.3, 2.2], [8.5, 3.6], [6.2, 3.6]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]))
-    const h = new THREE.Path(); [[7.75, 2.35], [8.55, 2.35], [8.55, 3.20], [7.75, 3.20]].forEach((p, i) => i ? h.lineTo(p[0], p[1]) : h.moveTo(p[0], p[1])); sh.holes.push(h)
+    const sh = new THREE.Shape(); [[6.2, 1.1], [8.9, 1.1], [8.88, 1.95], [8.745, 2.2], [8.08, 3.45], [8.08, 3.6], [6.2, 3.6]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]))
+    const h = new THREE.Path(); [[7.75, 2.35], [8.535, 2.35], [8.082, 3.20], [7.75, 3.20]].forEach((p, i) => i ? h.lineTo(p[0], p[1]) : h.moveTo(p[0], p[1])); sh.holes.push(h)
     const g = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: false }); g.rotateY(-Math.PI / 2)
     add(g, body, sx > 0 ? 1.505 : -1.465, 0, 0)
-    add(B(0.09, 1.5, 0.11), dark, sx * 1.44, 2.82, 8.88, Math.atan(0.67 / 1.22))                        // A-pillar
+    // corner facet (A-pillar) from the side wall to the windscreen edge, and the nose corner below it
+    const q = new THREE.BufferGeometry(), P = [[1.505, 1.1, 8.9], [1.22, 1.1, 9.24], [1.12, 2.2, 9.185], [1.505, 2.2, 8.745], [0.99, 2.27, 9.15], [0.86, 3.6, 8.42], [1.505, 3.6, 8.0]].map(p => [p[0] * sx, p[1], p[2]])
+    q.setAttribute('position', new THREE.BufferAttribute(new Float32Array([P[0], P[1], P[2], P[0], P[2], P[3], P[3], P[2], P[4], P[3], P[4], P[5], P[3], P[5], P[6]].flat()), 3)); q.computeVertexNormals()
+    add(q, facet, 0, 0, 0)
     add(B(0.3, 2.3, 0.02), dark, sx * 0.5, 2.6, 6.5)
   }
-  add(B(3.0, 0.1, 0.1), dark, 0, 3.47, 8.53)                                                             // windscreen head
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.4), new THREE.MeshPhysicalMaterial({ color: 0xcfe0e0, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }))
+  add(B(1.9, 0.24, 0.1), dark, 0, 3.5, 8.47)                                                             // windscreen head
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.4), new THREE.MeshPhysicalMaterial({ color: 0xcfe0e0, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }))
   glass.position.set(0, 2.81, 8.885); glass.rotation.x = -(Math.PI / 2 - Math.atan(1.22 / 0.67)) ; s.add(glass)
   const gnd = add(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x6a5a40, roughness: 1 }), 0, -0.35, 300); gnd.rotation.x = -Math.PI / 2
   add(B(3.4, 0.3, 700), new THREE.MeshStandardMaterial({ color: 0x77726a, roughness: 1 }), 0, -0.3, 350)
@@ -124,7 +128,7 @@ function mockSim() {
 let sim = null
 if (!num('mock', 0)) { try { const m = await import('/src/sim/loco.js'); if (m.LocoSim) sim = new m.LocoSim() } catch (e) { console.info('no LocoSim yet, using the stand-in') } }
 sim ??= mockSim()
-window.sim = sim; window.cab = cab
+window.sim = sim; window.cab = cab; window.__THREE = THREE
 
 // state from the URL: operate the controls, then run the sim for a while
 const P = [['battery', 'battery'], ['key', 'deskKey'], ['panto', 'panto'], ['mcb', 'mcb'], ['rev', 'reverser'], ['park', 'parkingBrake'], ['brake', 'trainBrake'], ['loco', 'locoBrake'], ['throttle', 'throttle'],

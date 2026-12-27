@@ -1,7 +1,7 @@
 // The cab room of cab 1 (loco frame): floor, wall and ceiling linings, door and window surrounds, the rear wall with
 // its switch cabinet (battery main switch, Sifa isolating switch), bulkhead door, seats, blinds, lights, extinguisher.
 import * as THREE from 'three'
-import { M, mul, rbox, box, cylZ, latheZ, extrudePlan, extrudeSide, extrudeFront, frameFacing, merged } from './util.js'
+import { M, mul, rbox, box, cylZ, latheZ, extrudePlan, extrudeSide, extrudeFront, frameFacing, merged, quad } from './util.js'
 import { decal } from './labels.js'
 import { rotary, twoLine, label, screw, ctlGroup } from './controls.js'
 import { DX, FLOOR } from './desk.js'
@@ -16,14 +16,21 @@ export function buildRoom(cx) {
   const b = cx.batch, CEIL = 3.50
 
   // ---- floor, ceiling, side linings -----------------------------------------------------------------------------
-  b.add('shell/floor', extrudePlan([[1.40, 6.88], [-1.40, 6.88], [-1.40, 8.93], [-1.24, 9.06], [1.24, 9.06], [1.40, 8.93]], FLOOR - 0.03, FLOOR))
-  b.add('shell/lining', box(2.80, 0.03, 1.64), M(0, CEIL + 0.015, 7.70))
+  // ASSUMPTION (from the exterior's body.js as it stood): the nose is a trapezoid in plan. The side wall runs forward
+  // to z = 8.92 at the floor, 8.77 at y = 2.20, 8.05 at the ceiling; from there a corner facet (the A-pillar) runs in
+  // to the windscreen (inner half width 1.06 at y = 2.20, 0.92 at the top); the side window's front edge is raked
+  // parallel to it (z = 8.535 at y = 2.35, 8.082 at y = 3.20). The linings follow that so nothing pokes through the shell.
+  b.add('shell/floor', extrudePlan([[1.40, 6.88], [-1.40, 6.88], [-1.40, 8.88], [-1.18, 9.12], [1.18, 9.12], [1.40, 8.88]], FLOOR - 0.03, FLOOR))
+  b.add('shell/lining', extrudePlan([[1.405, 6.88], [-1.405, 6.88], [-1.405, 8.04], [-0.86, 8.43], [0.86, 8.43], [1.405, 8.04]], CEIL, CEIL + 0.03))
   b.add('shell/seam', box(2.76, 0.003, 0.005), M(0, CEIL - 0.0005, 7.66))
-  b.add('shell/seam', box(0.005, 0.003, 1.6), M(0.0, CEIL - 0.0005, 7.70))
-  const side = [[6.88, 1.50], [6.98, 1.50], [6.98, 3.40], [7.62, 3.40], [7.62, 1.50], [9.00, 1.50], [9.00, 2.40], [8.44, 3.50], [6.88, 3.50]]
-  const win = [[7.75, 2.35], [8.55, 2.35], [8.55, 3.20], [7.75, 3.20]]
+  b.add('shell/seam', box(0.005, 0.003, 1.2), M(0.0, CEIL - 0.0005, 7.50))
+  const side = [[6.88, 1.50], [6.98, 1.50], [6.98, 3.40], [7.62, 3.40], [7.62, 1.50], [8.92, 1.50], [8.90, 1.95], [8.77, 2.20], [8.05, 3.50], [6.88, 3.50]]
+  const win = [[7.75, 2.35], [8.535, 2.35], [8.082, 3.20], [7.75, 3.20]]
+  const rake = Math.atan((8.535 - 8.082) / 0.85), rakeL = Math.hypot(8.535 - 8.082, 0.85)
   for (const s of [-1, 1]) {
     b.add('shell/lining', extrudeSide(side.map(p => [...p]), s * 1.38, s * 1.405, [win]))
+    // A-pillar lining on the corner facet, from the side wall to the edge of the windscreen
+    b.add('shell/lining', quad([s * 1.385, 2.20, 8.765], [s * 0.99, 2.20, 9.115], [s * 0.85, 3.50, 8.405], [s * 1.385, 3.50, 8.045], [-s, 0, -1]))
     const X = s * 1.43
     // door surround: jambs, head, seal, threshold; hinge side is the rear edge (the door itself is the exterior's)
     b.add('shell/liningMid', box(0.10, 1.92, 0.022), M(X, 2.46, 6.969))
@@ -34,16 +41,16 @@ export function buildRoom(cx) {
     b.add('shell/rubber', box(0.012, 0.012, 0.64), M(s * 1.386, 3.396, 7.30))
     b.add('shell/anod', box(0.14, 0.006, 0.64), M(s * 1.40, FLOOR + 0.002, 7.30))
     for (let i = 0; i < 7; i++) b.add('shell/darkSteel', box(0.13, 0.002, 0.012), M(s * 1.40, FLOOR + 0.006, 7.03 + i * 0.09))
-    // window surround: reveal, rubber seal, blind cassette, sill
-    b.add('shell/liningMid', box(0.10, 0.02, 0.84), M(X, 2.34, 8.15)); b.add('shell/liningMid', box(0.10, 0.02, 0.84), M(X, 3.21, 8.15))
-    b.add('shell/liningMid', box(0.10, 0.89, 0.02), M(X, 2.775, 7.74)); b.add('shell/liningMid', box(0.10, 0.89, 0.02), M(X, 2.775, 8.56))
-    b.add('shell/rubber', box(0.012, 0.014, 0.80), M(s * 1.386, 2.357, 8.15)); b.add('shell/rubber', box(0.012, 0.014, 0.80), M(s * 1.386, 3.193, 8.15))
-    b.add('shell/rubber', box(0.012, 0.85, 0.014), M(s * 1.386, 2.775, 7.757)); b.add('shell/rubber', box(0.012, 0.85, 0.014), M(s * 1.386, 2.775, 8.543))
-    b.add('aux/liningMid', rbox(0.045, 0.05, 0.90, 0.012, 2), M(s * 1.355, 3.262, 8.15))
-    b.add('aux/blind', new THREE.PlaneGeometry(0.80, 0.10), M(s * 1.365, 3.19, 8.15, 0, Math.PI / 2, 0))
-    b.add('aux/anod', rbox(0.012, 0.012, 0.82, 0.004, 1), M(s * 1.365, 3.138, 8.15))
+    // window surround (a trapezoid, front edge raked): reveal, rubber seal, blind cassette
+    b.add('shell/liningMid', box(0.10, 0.02, 0.81), M(X, 2.34, 8.14)); b.add('shell/liningMid', box(0.10, 0.02, 0.36), M(X, 3.21, 7.915))
+    b.add('shell/liningMid', box(0.10, 0.89, 0.02), M(X, 2.775, 7.74)); b.add('shell/liningMid', box(0.10, rakeL + 0.03, 0.02), M(X, 2.775, 8.3185, -rake, 0, 0))
+    b.add('shell/rubber', box(0.012, 0.014, 0.775), M(s * 1.386, 2.357, 8.14)); b.add('shell/rubber', box(0.012, 0.014, 0.33), M(s * 1.386, 3.193, 7.915))
+    b.add('shell/rubber', box(0.012, 0.85, 0.014), M(s * 1.386, 2.775, 7.757)); b.add('shell/rubber', box(0.012, rakeL, 0.014), M(s * 1.386, 2.775, 8.3015, -rake, 0, 0))
+    b.add('aux/liningMid', rbox(0.045, 0.05, 0.40, 0.012, 2), M(s * 1.355, 3.262, 7.915))
+    b.add('aux/blind', new THREE.PlaneGeometry(0.33, 0.10), M(s * 1.365, 3.19, 7.915, 0, Math.PI / 2, 0))
+    b.add('aux/anod', rbox(0.012, 0.012, 0.34, 0.004, 1), M(s * 1.365, 3.138, 7.915))
     // grab rail on the pillar between the door and the window
-    b.add('aux/steel', (() => { const c = new THREE.CylinderGeometry(0.0125, 0.0125, 0.62, 14); return c })(), M(s * 1.335, 2.66, 7.685))
+    b.add('aux/steel', new THREE.CylinderGeometry(0.0125, 0.0125, 0.62, 14), M(s * 1.335, 2.66, 7.685))
     for (const y of [2.39, 2.93]) b.add('aux/steel', (() => { const c = new THREE.CylinderGeometry(0.008, 0.008, 0.05, 10); c.rotateZ(Math.PI / 2); return c })(), M(s * 1.36, y, 7.685))
     // dark skirting
     b.add('shell/seam', box(0.006, 0.09, 0.16), M(s * 1.377, FLOOR + 0.045, 7.70))
@@ -55,12 +62,12 @@ export function buildRoom(cx) {
   // ---- windscreen header, sun blinds ----------------------------------------------------------------------------
   {
     const f = frameFacing(0, 3.42, wsZ(3.42), 0, -WS_LEAN)
-    b.add('shell/lining', rbox(2.78, 0.17, 0.05, 0.012, 1), mul(f, M(0, 0.01, 0.0)))
+    b.add('shell/lining', rbox(1.74, 0.17, 0.05, 0.012, 1), mul(f, M(0, 0.01, 0.0)))
     for (const sx of [-1, 1]) {
-      b.add('aux/liningMid', rbox(1.30, 0.055, 0.05, 0.014, 2), mul(f, M(sx * 0.672, -0.07, 0.045)))
-      b.add('aux/blind', new THREE.PlaneGeometry(1.24, 0.17), mul(f, M(sx * 0.672, -0.175, 0.042)))
-      b.add('aux/anod', rbox(1.26, 0.014, 0.014, 0.005, 1), mul(f, M(sx * 0.672, -0.262, 0.042)))
-      b.add('aux/knob', rbox(0.05, 0.018, 0.018, 0.006, 1), mul(f, M(sx * 0.672, -0.272, 0.05)))
+      b.add('aux/liningMid', rbox(0.82, 0.055, 0.05, 0.014, 2), mul(f, M(sx * 0.425, -0.07, 0.045)))
+      b.add('aux/blind', new THREE.PlaneGeometry(0.77, 0.15), mul(f, M(sx * 0.425, -0.165, 0.042)))
+      b.add('aux/anod', rbox(0.79, 0.014, 0.014, 0.005, 1), mul(f, M(sx * 0.425, -0.243, 0.042)))
+      b.add('aux/knob', rbox(0.05, 0.018, 0.018, 0.006, 1), mul(f, M(sx * 0.425, -0.253, 0.05)))
     }
   }
 

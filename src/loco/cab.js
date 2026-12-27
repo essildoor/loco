@@ -68,10 +68,12 @@ export function createCab(cabNo = 1) {
 
   const anim = cx.anim, n = anim.length
   let cabLevel = 0
-  function update(sim, dt = 0.016) {
-    const s = sim.state, c = sim.controls
+  const NONE = {}
+  /** update(sim, dt): reads sim.state and sim.controls. (Also takes (state, dt, ctx) with ctx.sim, as the other modules do.) */
+  function update(sim, dt = 0.016, ctx) {
+    const s = sim.state ?? sim, c = sim.controls ?? ctx?.sim?.controls ?? ctx?.controls ?? NONE
     const batt = !!s.batteryOn, live = batt && s.activeCab === cabNo
-    displays.update(sim, batt && (live || !s.activeCab), dt)
+    displays.update(s, c, batt && (live || !s.activeCab), dt)
     const bl = live && s.lights && s.lights.desk ? 1 : 0
     mats.labels.emissiveIntensity = bl * 1.5
     for (let i = 0; i < n; i++) anim[i](s, c, live, dt, bl)

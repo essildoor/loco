@@ -74,9 +74,9 @@ export function button(cx, frame, o) {
 }
 
 // ---- lever in a gate --------------------------------------------------------------------------------------------
-const PIVOT = 0.06, GATE_H = 0.014
+const PIVOT = 0.09, GATE_H = 0.014
 /** Where the shaft crosses the gate top for a lever angle (rad): the scale plates are drawn to this. */
-export const gateY = a => (PIVOT + GATE_H) * Math.tan(a)
+export const gateY = (a, pivot = PIVOT) => (pivot + GATE_H) * Math.tan(a)
 function knobGeo(kind) {
   return cached('knob-' + kind, () => {
     const cap = (r, l) => { const g = new THREE.CapsuleGeometry(r, l, 6, 18); g.rotateZ(Math.PI / 2); return g }
@@ -88,20 +88,27 @@ function knobGeo(kind) {
 }
 /**
  * o: { control, x, y, tag, len (shaft above the surface), knob, gateW, gateL, angle(c) -> rad (+ = away from the driver),
- *      collar: 'red' | null, rate }
+ *      collar: 'red' | null, rate, pivot (depth of the pivot below the surface) }
+ * Two hit volumes: a low one over the gate, and one that travels with the shaft and knob (so a lever standing in
+ * front of another one hides only what it really hides).
  */
 export function lever(cx, frame, o) {
-  const f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux', small = o.knob === 'small'
+  const f = mul(frame, M(o.x, o.y, 0)), tag = o.tag ?? 'aux', small = o.knob === 'small', P = o.pivot ?? PIVOT
   const gw = o.gateW ?? 0.05, gl = o.gateL ?? 0.15, sr = small ? 0.0042 : 0.0062
   cx.batch.add(`${tag}/bezel`, rbox(gw, gl, GATE_H, 0.005, 2), mul(f, M(0, 0, GATE_H / 2)))
   cx.batch.add(`${tag}/rubber`, rbox(sr * 2 + 0.006, gl - 0.026, 0.002, 0.0008, 1), mul(f, M(0, 0, GATE_H + 0.0003)))
   for (const sy of [-1, 1]) screw(cx, mul(f, M(0, 0, GATE_H)), 0, sy * (gl / 2 - 0.007), tag, 0.0024)
-  const g = ctlGroup(cx, tag, f, o.control, [Math.max(gw, 0.07), gl + 0.05, o.len + 0.05])
-  const pivot = new THREE.Group(); pivot.position.z = -PIVOT; g.add(pivot)
-  const shaft = new THREE.Mesh(cached(`shaft${sr}-${o.len}`, () => cylZ(sr, sr, PIVOT + o.len, 14)), cx.mats.anod)
-  const knob = new THREE.Mesh(knobGeo(o.knob ?? 'tbar'), cx.mats.knob); knob.position.z = PIVOT + o.len
+  const g = ctlGroup(cx, tag, f, o.control, [gw + 0.012, gl + 0.012, GATE_H + 0.008])
+  const pivot = new THREE.Group(); pivot.position.z = -P; g.add(pivot)
+  const shaft = new THREE.Mesh(cached(`shaft${sr}-${o.len}-${P}`, () => cylZ(sr, sr, P + o.len, 14)), cx.mats.anod)
+  const knob = new THREE.Mesh(knobGeo(o.knob ?? 'tbar'), cx.mats.knob); knob.position.z = P + o.len
   pivot.add(shaft, knob)
-  if (o.collar) { const col = new THREE.Mesh(cached('collar' + sr, () => cylZ(sr + 0.0035, sr + 0.0035, 0.012, 16)), cx.mats[o.collar]); col.position.z = PIVOT + o.len - 0.024; pivot.add(col) }
+  const kw = o.knob === 'brake' ? 0.105 : o.knob === 'tbar' || !o.knob ? 0.09 : small ? 0.04 : 0.05, kd = small ? 0.04 : 0.05
+  const hit = new THREE.Mesh(HIT_BOX, cx.mats.hit)
+  hit.scale.set(kw, kd, o.len + (small ? 0.02 : 0.035)); hit.position.set(0, 0, P + (o.len + 0.035) / 2 + 0.006)
+  hit.userData.control = o.control; hit.userData.cab = cx.cabNo; hit.userData.hit = true; hit.name = g.name + '-hit2'
+  pivot.add(hit)
+  if (o.collar) { const col = new THREE.Mesh(cached('collar' + sr, () => cylZ(sr + 0.0035, sr + 0.0035, 0.012, 16)), cx.mats[o.collar]); col.position.z = P + o.len - 0.024; pivot.add(col) }
   let cur = null
   const rate = o.rate ?? 16
   cx.anim.push((s, c, live, dt) => {
@@ -112,10 +119,10 @@ export function lever(cx, frame, o) {
   return g
 }
 /** A scale plate beside a gate. marks: [{ a (lever angle, rad), text, sub, color, bold }]; side +1 = plate right of the lever. */
-export function scalePlate(cx, frame, key, x, y, wMm, lMm, marks, side = 1) {
+export function scalePlate(cx, frame, key, x, y, wMm, lMm, marks, side = 1, pivot) {
   const pic = cx.atlas.picture(key, wMm, lMm, (g, w, h, k, FONT) => {
     for (const m of marks) {
-      const py = h / 2 - gateY(m.a) * 1000 * k, x0 = side > 0 ? 0 : w, col = m.color ?? '#e9e9e4'
+      const py = h / 2 - gateY(m.a, pivot) * 1000 * k, x0 = side > 0 ? 0 : w, col = m.color ?? '#e9e9e4'
       g.strokeStyle = col; g.lineWidth = (m.bold ? 0.9 : 0.5) * k
       g.beginPath(); g.moveTo(x0, py); g.lineTo(x0 + side * (m.text ? 3.6 : 2.2) * k, py); g.stroke()
       if (!m.text) continue
@@ -151,7 +158,7 @@ export function rotary(cx, frame, o) {
   const g = ctlGroup(cx, tag, f, o.control, kind === 'battery' ? [0.11, 0.11, 0.06] : [0.05, 0.05, 0.045])
   const rot = new THREE.Group(); g.add(rot)
   if (kind === 'battery') {
-    cx.batch.add(`${tag}/yellow`, rbox(0.062, 0.062, 0.003, 0.004, 1), mul(f, M(0, 0, 0.0015)))
+    cx.batch.add(`${tag}/yellow`, cylZ(0.031, 0.031, 0.003, 32), f)
     rot.add(new THREE.Mesh(cached('batKnob', () => merged([[cylZ(0.024, 0.022, 0.016, 28)], [rbox(0.024, 0.088, 0.024, 0.008, 3), M(0, 0.012, 0.026)]])), cx.mats.red))
     const ix = new THREE.Mesh(cached('batIdx', () => box(0.003, 0.03, 0.0008)), cx.mats.white); ix.position.set(0, 0.036, 0.0382); rot.add(ix)
   } else if (kind === 'key') {

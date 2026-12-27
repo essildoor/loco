@@ -289,11 +289,11 @@ export function createDisplays(cabNo) {
   return {
     textures: screens.map(s => s.texture),
     /** power: false = dark. Redraws at 10 Hz at most, and only screens whose content changed. */
-    update(sim, power, dt) {
+    update(s, c, power, dt) {
       acc += dt
       if (acc < 0.1) return
       acc = 0
-      const s = sim.state, c = sim.controls, up = s.displaysUp ?? 1
+      const up = s.displaysUp ?? 1
       for (const sc of screens) {
         const mode = !power ? 0 : up < 1 ? 1 : 2
         let sig = mode

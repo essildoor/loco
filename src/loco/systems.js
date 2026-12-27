@@ -75,7 +75,6 @@ function makeAtlas() {
 export function createSystems() {
   const group = new THREE.Group(); group.name = 'systems'
   const mats = makeMaterials()
-  mats.pbr.envMapIntensity = 0.35      // the equipment is enclosed: less sky light than outside
   const atlas = makeAtlas()
   const dPos = [], dUv = [], dNor = [], dIdx = []
   const ledPos = { bat: [], mcb: [], aux: [] }
@@ -96,17 +95,18 @@ export function createSystems() {
 
   group.add(buildRoomShell(ctx))
   group.add(buildMachineRoom(ctx))
-  const under = buildUnderfloor(ctx)
+  const under = buildUnderfloor({ ...ctx, mats: { pbr: mats.outside } })
   group.add(under.root)
   group.add(buildRuns(ctx))
 
   // decals
+  const plateMat = new THREE.MeshStandardMaterial({ map: atlas.tex, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(dNor, 3))
     g.setAttribute('uv', new THREE.Float32BufferAttribute(dUv, 2)); g.setIndex(dIdx)
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: atlas.tex, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.35 }))
-    m.name = 'equipmentPlates'; m.userData.shell = true; group.add(m)
+    const m = new THREE.Mesh(g, plateMat)
+    m.name = 'equipmentPlates'; m.userData.noShadow = true; m.userData.shell = true; group.add(m)
   }
   // status lamps on the cabinet fronts
   const leds = {}
@@ -125,8 +125,13 @@ export function createSystems() {
   const fit = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.025, 0.85), lightMat, 5)
   { const m4 = new THREE.Matrix4(); [-5.5, -2.75, 0, 2.75, 5.5].forEach((z, i) => { m4.makeTranslation(0, 3.408, z); fit.setMatrixAt(i, m4) }) }
   lights.add(fit)
-  const pls = [-3.4, 3.4].map(z => { const l = new THREE.PointLight(0xfff1dc, 0, 9, 2); l.position.set(0, 3.2, z); lights.add(l); return l })
+  const pls = [-4.6, 0, 4.6].map(z => { const l = new THREE.PointLight(0xfff1dc, 0, 9, 1.5); l.position.set(0, 3.3, z); lights.add(l); return l })
   group.add(lights)
+
+  // nothing inside the body needs to be drawn into the shadow map (src/main.js honours userData.noShadow);
+  // the underfloor equipment is outside and casts shadows like the rest of the loco
+  group.traverse(o => { if (o.isMesh) o.userData.noShadow = true })
+  under.root.traverse(o => { if (o.isMesh) { o.userData.noShadow = false; o.castShadow = true } })
 
   // ---- parts list ----
   const parts = PART_INFO.map(p => ({ ...p, object: group.getObjectByName(p.id) || null }))
@@ -143,8 +148,17 @@ export function createSystems() {
 
   // ---- animation ----
   const rot = ctx.rotors.map(r => ({ ...r, v: 0 }))
-  let ledState = -1, lit = 0
+  let ledState = -1, lit = 0, sceneRef = null, envSeen
+  const insideMats = [mats.pbr, plateMat, lightMat, leds.bat, leds.mcb, leds.aux]
+  const INSIDE_SKY = 0.2        // how much of the sky's light reaches the closed machine room
   function update(state, dt) {
+    // scene.environment lights everything as if there were no walls, and since three r163 a material can only turn
+    // it down for itself when it carries the map: so the inside materials take the scene's map, dimmed
+    if (!sceneRef) { let s = group; while (s.parent) s = s.parent; if (s.isScene) sceneRef = s }
+    if (sceneRef && sceneRef.environment !== envSeen) {
+      envSeen = sceneRef.environment
+      for (let i = 0; i < insideMats.length; i++) { const m = insideMats[i]; m.envMap = envSeen; m.envMapIntensity = INSIDE_SKY * (sceneRef.environmentIntensity ?? 1); m.needsUpdate = true }
+    }
     if (!state) return
     const fans = state.fans
     for (let i = 0; i < rot.length; i++) {
@@ -163,8 +177,8 @@ export function createSystems() {
     const want = state.batteryOn ? 1 : 0
     if (lit !== want) {
       lit += Math.sign(want - lit) * Math.min(Math.abs(want - lit), dt * 6)
-      lightMat.emissiveIntensity = lit * 1.6
-      pls[0].intensity = pls[1].intensity = lit * 2.6
+      lightMat.emissiveIntensity = lit * 1.3
+      for (let i = 0; i < pls.length; i++) pls[i].intensity = lit * 4.2
     }
   }
 

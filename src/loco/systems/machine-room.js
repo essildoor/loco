@@ -455,7 +455,7 @@ export function buildRoomShell(ctx) {
   b.box('r', C.floor, 2 * WALL, 0.03, 2 * Z, 0, FLOOR - 0.015, 0)
   b.box('p', C.white, 0.8, 0.02, 2 * Z, 0, 3.43, 0)                                           // ceiling panel over the aisle
   for (const s of [-1, 1]) {
-    b.box('p', C.cab, 0.02, 1.98, 2 * Z, s * (WALL + 0.012), 2.48, 0)
+    b.box('p', C.cabDark, 0.02, 1.98, 2 * Z, s * (WALL + 0.012), 2.48, 0)
     b.box('m', C.galv, 0.3, 0.008, 2 * Z - 0.1, s * 0.8, 3.412, 0)                            // cable trays over the cabinets
     for (const e of [-1, 1]) b.box('m', C.galv, 0.008, 0.04, 2 * Z - 0.1, s * (0.8 + e * 0.15), 3.43, 0)
     for (const z of [-1, 1]) b.box('p', C.cab, WALL - 0.33, 1.98, 0.02, s * (0.33 + (WALL - 0.33) / 2), 2.48, z * Z)   // bulkhead

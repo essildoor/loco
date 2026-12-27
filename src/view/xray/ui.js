@@ -4,7 +4,7 @@ const CSS = `
   font:13px/1.45 "Inter","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none}
 .xr.on{display:block}
 .xr *{box-sizing:border-box}
-.xr-panel{position:absolute;background:rgba(10,14,19,.84);border:1px solid rgba(160,185,210,.2);border-radius:3px;
+.xr-panel{position:absolute;background:rgba(10,14,19,.93);border:1px solid rgba(160,185,210,.2);border-radius:3px;
   backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:auto}
 .xr-main{left:16px;top:16px;width:318px;padding:14px 16px 12px}
 .xr-kicker{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#8b9aa8}
@@ -22,8 +22,8 @@ const CSS = `
 .xr-ramp b{position:absolute;top:-14px;transform:translateX(-50%);font:10px ui-monospace,Menlo,monospace;color:#f1f4f7;white-space:nowrap}
 .xr-ramp b:after{content:"";position:absolute;left:50%;top:12px;width:1px;height:10px;background:#f1f4f7}
 .xr-scale{display:flex;justify-content:space-between;font:10px ui-monospace,Menlo,monospace;color:#8b9aa8}
-.xr-bar{left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:1px;padding:3px}
-.xr-bar button{all:unset;cursor:pointer;padding:7px 13px;font-size:12px;color:#aebbc7;border-radius:2px;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.xr-bar{left:346px;top:16px;display:flex;flex-wrap:wrap;gap:1px;padding:3px;max-width:calc(100% - 362px)}
+.xr-bar button{all:unset;cursor:pointer;padding:6px 11px;font-size:12px;color:#aebbc7;border-radius:2px;display:flex;align-items:center;gap:7px;white-space:nowrap}
 .xr-bar button:hover{background:rgba(255,255,255,.08);color:#fff}
 .xr-bar button.on{background:rgba(255,255,255,.13);color:#fff}
 .xr-bar button i{width:8px;height:8px;border-radius:50%}
@@ -37,7 +37,7 @@ const CSS = `
 .xr-label:hover,.xr-label.sel{border-color:var(--c,#fff);background:rgba(18,25,33,.95)}
 .xr-label b{font-weight:500;color:#eef2f5;display:block}
 .xr-label span{font:11px ui-monospace,"SF Mono",Menlo,monospace;color:var(--c,#9fb0bf);display:block}
-.xr-card{right:16px;top:16px;width:300px;padding:13px 15px 12px;display:none}
+.xr-card{right:16px;top:64px;width:300px;padding:13px 15px 12px;display:none}
 .xr-card.on{display:block}
 .xr-card h3{margin:1px 0 6px;font-size:15px;font-weight:600;padding-right:18px}
 .xr-card p{margin:0 0 9px;font-size:12.5px;color:#c9d2da}
@@ -47,7 +47,8 @@ const CSS = `
 const el = (tag, cls, parent, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; if (parent) parent.append(e); return e }
 const hex = c => '#' + c.toString(16).padStart(6, '0')
 
-export function createUi({ systems, onSystem, onLeave, onPick }) {
+export function createUi({ systems, onSystem, onLeave, onPick, insets }) {
+  const inset = { top: 62, bottom: 118, ...(insets || {}) }      // top: our own bar; bottom: room for the HUD's instrument strip
   const root = el('div', 'xr')
   el('style', null, root, CSS)
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'xr-svg'); root.append(svg)
@@ -97,17 +98,21 @@ export function createUi({ systems, onSystem, onLeave, onPick }) {
     if (p.val !== text) { p.val = text; p.v.textContent = text; p.w = p.e.offsetWidth; p.h = p.e.offsetHeight }
   }
   // place labels in rows above and below the locomotive; sx/sy = anchor on screen, vis = in front of the camera
-  const rows = [[], [], [], []]
+  const rows = [[], [], [], []], order = []
+  let cmpAnchors = null
+  const byX = (a, b) => cmpAnchors[a].sx - cmpAnchors[b].sx
   function layout(anchors, box, W, H) {
     for (const r of rows) r.length = 0
     const cy = (box.y0 + box.y1) / 2, mainBox = main.getBoundingClientRect(), cardBox = cardKey ? card.getBoundingClientRect() : null
-    const order = labels.map((p, i) => i).filter(i => anchors[i].vis).sort((a, b) => anchors[a].sx - anchors[b].sx)
+    order.length = 0
+    for (let i = 0; i < labels.length; i++) if (anchors[i].vis) order.push(i)
+    cmpAnchors = anchors; order.sort(byX)
     let nt = 0, nb = 0
     for (const i of order) { const top = anchors[i].sy < cy; labels[i].top = top; rows[top ? nt++ % 2 : 2 + (nb++ % 2)].push(i) }
     const rowH = 40
     rows.forEach((r, k) => {
       const top = k < 2, sub = k % 2
-      let y = top ? Math.max(14 + sub * rowH, box.y0 - 46 - (1 - sub) * rowH) : Math.min(H - 64 - (1 - sub) * rowH - 34, box.y1 + 30 + sub * rowH)
+      const y = top ? Math.max(inset.top + sub * rowH, box.y0 - 46 - (1 - sub) * rowH) : Math.min(H - inset.bottom - (1 - sub) * rowH - 36, box.y1 + 30 + sub * rowH)
       const left = top && y < mainBox.bottom + 8 ? mainBox.right + 12 : 12, gap = 10
       const right = cardBox && y < cardBox.bottom + 8 ? cardBox.left - 12 : W - 12
       let x = left

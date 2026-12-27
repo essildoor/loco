@@ -1,7 +1,8 @@
 // System views: a three-quarter view of the whole locomotive with the body faded to glass, one system solid,
 // and live flows that follow the sim state.
 //
-// createXray({ scene, renderer, locoRoot, parts, getState, getPlayerCamera?, onEnter?, onExit?, pointerTarget? })
+// createXray({ scene, renderer, locoRoot, parts, getState, getPlayerCamera?, onEnter?, onExit?, pointerTarget?, relock?,
+//               insets?: { top, bottom } px kept free of labels (default 62 / 118: our bar above, the HUD strip below) })
 //   -> { systems, active, camera, enter(id, opts?), exit(), update(dt), dom, showCard(partId) }
 //
 // How it stays out of everyone's way:
@@ -244,9 +245,11 @@ export function createXray(ctx) {
 
   // ---------- UI ----------
   const ui = createUi({
-    systems: SYSTEMS,
+    systems: SYSTEMS, insets: ctx.insets,
     onSystem: id => enter(id),
-    onLeave: () => exit(),
+    // The coordinator (src/main.js) owns leaving: it re-enables the player on Escape. So the button presses Escape
+    // for everyone; on a page without such a handler our own key handler has already left by then.
+    onLeave: () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); if (active) exit() },
     onPick: key => showCard(key),
   })
   function showCard(key) {
@@ -287,7 +290,7 @@ export function createXray(ctx) {
     if (w !== W || h !== H || fov !== lastFov) {
       W = w; H = h; lastFov = fov
       camera.fov = fov; camera.aspect = W / H
-      if (W > 1000) camera.setViewOffset(W, H, -Math.min(150, W * 0.1), -8, W, H); else camera.clearViewOffset()
+      if (W > 1000) camera.setViewOffset(W, H, -Math.min(150, W * 0.1), 12, W, H); else camera.clearViewOffset()
       camera.updateProjectionMatrix()
     }
     camera.updateMatrixWorld(true)
@@ -397,7 +400,7 @@ export function createXray(ctx) {
     rig.visible = false; ui.show(false)
     active = null; S = null; ease = null
     ctx.onExit?.()
-    if (hadLock && ctx.relock !== false) { try { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}) } catch { /* needs a user gesture: the coordinator re-locks on its next click */ } }
+    if (hadLock && ctx.relock === true) { try { const p = canvas.requestPointerLock?.(); p?.catch?.(() => {}) } catch { /* needs a user gesture: the coordinator re-locks on its next click */ } }
   }
 
   // ---------- per frame ----------

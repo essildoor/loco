@@ -6,14 +6,14 @@ import { samplePath, sweepTube } from './path.js'
 
 // Real colours: RAL 7035 light grey cabinets, RAL 7024 graphite underfloor, galvanised ducts, copper bus bars.
 export const C = {
-  cab: 0xc9ccc8,        // RAL 7035 light grey (cabinets, racks)
-  cabDark: 0x9a9e9c,    // door seams, plinth shadow
-  frame: 0x6f7376,      // equipment frames
+  cab: 0xb9bdba,        // RAL 7035 light grey (cabinets, racks)
+  cabDark: 0x858a89,    // door seams, plinth shadow
+  frame: 0x5f6467,      // equipment frames
   graphite: 0x3f4347,   // RAL 7024 (underfloor equipment)
   black: 0x17181a,      // rubber, cable sheath, cast housings
   cast: 0x55595c,       // cast iron / grey primer
-  galv: 0xb4b8bb,       // galvanised sheet
-  alu: 0xc4c7ca,        // aluminium
+  galv: 0x8c9195,       // galvanised sheet
+  alu: 0xa4a8ac,        // aluminium
   steel: 0x8d9296,      // bare / stainless steel pipe
   copper: 0xb5652a,     // copper bus bar
   brass: 0xb59a4a,
@@ -28,23 +28,27 @@ export const C = {
   blue: 0x2d5f9a,
   motor: 0x4a6a8c,      // motor housings (blue-grey)
   floor: 0x585b5e,
-  white: 0xe8e8e4,
+  white: 0xd2d3cf,
   filter: 0xa9a48f,     // filter mat
 }
 
 // One PBR material for everything: colour, metalness and roughness are per vertex (attribute `mr`), so a part is one
 // draw call. Surface kinds: p = paint, m = bare metal, r = rubber / matt, e = enclosure sheet metal (own mesh).
-const KIND = { p: [0, 0.5], m: [1, 0.36], r: [0, 0.9], e: [0, 0.5] }
+const KIND = { p: [0, 0.55], m: [1, 0.46], r: [0, 0.9], e: [0, 0.55] }
 export function makeMaterials() {
-  const pbr = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, name: 'sys-pbr' })
-  pbr.onBeforeCompile = sh => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 mr;\nvarying vec2 vMr;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMr = mr;')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vMr;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * vMr.y;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * vMr.x;')
+  const make = (name, env) => {
+    const pbr = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, name, envMapIntensity: env })
+    pbr.onBeforeCompile = sh => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 mr;\nvarying vec2 vMr;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMr = mr;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vMr;')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * vMr.y;')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * vMr.x;')
+    }
+    return pbr
   }
-  return { pbr }
+  // inside: the room is closed, so little sky light (systems.js dims it at run time); outside: full sky light
+  return { pbr: make('sys-pbr-inside', 1), outside: make('sys-pbr-outside', 1) }
 }
 
 const _c = new THREE.Color(), _m = new THREE.Matrix4(), _e = new THREE.Euler(), _q = new THREE.Quaternion()

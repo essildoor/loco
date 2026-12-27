@@ -87,6 +87,8 @@ const CONTROLS = {
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
 const OK = Object.freeze({ ok: true, reason: null })
+const WHY_PIPE = `Brake pipe below ${SPEC.tractionPipeMin} bar`
+const WHY_OVERSPEED = `Overspeed: above ${SPEC.overspeedTripKmh} km/h`
 
 export class LocoSim {
   /** @param {{trainMass?: number, start?: {edge: string, s: number}, points?: 'main'|'spur'}} [opts] */
@@ -139,6 +141,7 @@ export class LocoSim {
     this._zeroLock = false             // power lever must go back to 0
     this._tractionOn = false
     this._emg = null                   // latched emergency brake reason
+    this._emgText = null
     this._overLimit = false
     this._overMax = false
     this._curveK = 0
@@ -410,13 +413,13 @@ export class LocoSim {
     let why = null
     if (!s.batteryOn) why = 'Battery off'
     else if (s.activeCab === 0) why = 'No desk active'
-    else if (this._emg) why = `Emergency brake: ${this._emg}`
+    else if (this._emg) why = this._emgText
     else if (!s.mcbClosed) why = 'Main circuit breaker open'
     else if (!s.auxConverterOn) why = 'Auxiliary converter starting'
     else if (s.reverser === 0) why = 'Reverser in 0'
     else if (s.parkingBrakeApplied) why = 'Parking brake applied'
-    else if (s.brakePipe < SPEC.tractionPipeMin) why = `Brake pipe below ${SPEC.tractionPipeMin} bar`
-    else if (this._overMax) why = `Overspeed: above ${SPEC.overspeedTripKmh} km/h`
+    else if (s.brakePipe < SPEC.tractionPipeMin) why = WHY_PIPE
+    else if (this._overMax) why = WHY_OVERSPEED
     if (why && c.throttle > 0) this._zeroLock = true
     if (c.throttle <= 0) this._zeroLock = false
     if (!why && this._zeroLock) why = 'Power lever must be returned to 0'
@@ -427,6 +430,7 @@ export class LocoSim {
   _emergency(reason) {
     if (this._emg) return
     this._emg = reason
+    this._emgText = `Emergency brake: ${reason}`
     const s = this.state
     s.emergency = true
     s.emergencyReason = reason

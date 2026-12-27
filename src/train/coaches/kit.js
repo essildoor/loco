@@ -7,6 +7,10 @@ import * as THREE from 'three'
 import { Geo, mat4 } from '../../loco/exterior/geo.js'
 export { Geo, mat4 }
 
+/** The operator is made up (no real names or logos on the train): "Firntalbahn". The word is drawn from the strokes in
+ *  lettering.js (GLYPH), so it can only use letters that are there, and about seven of them fit. */
+export const BRAND = { word: 'firntal', initials: 'FTB' }
+
 export const D = {
   HB: 13.2,                 // half length over buffers / coupling plane (contract)
   ZE: 12.92,                // body end wall: the gap between two bodies is 0.56 m (bellows)

@@ -203,4 +203,9 @@ export const HUD_CSS = `
   font:700 20px/1.2 var(--din)!important;letter-spacing:.1em;text-transform:uppercase}
 .lh-start-btn:hover,.lh-start-btn:focus-visible{background:#ffc75a;outline:2px solid #fff;outline-offset:2px}
 .lh-start-hint{font-size:14px;color:var(--dim);max-width:460px;line-height:1.45}
+.lh-pause-card{display:flex;flex-direction:column;gap:12px;width:300px;padding:22px 24px 20px}
+.lh-pause-title{font:700 26px/1 var(--din);letter-spacing:.06em;text-transform:uppercase;margin-bottom:4px}
+.lh-pause-btn{padding:10px 34px 9px;border:1px solid var(--line);border-radius:3px;background:rgba(255,255,255,.06);
+  font:700 20px/1.2 var(--din)!important;letter-spacing:.1em;text-transform:uppercase}
+.lh-pause-btn:hover,.lh-pause-btn:focus-visible{background:rgba(255,255,255,.16);outline:2px solid #fff;outline-offset:2px}
 `

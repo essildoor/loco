@@ -3,6 +3,7 @@
 // Layout of the screen after Railjet_display.jpg (out/coaches/ref/in): blue ground, operator and train number, the
 // coach number, the route, date and time, a white band with the speed, then the next stop.
 import * as THREE from 'three'
+import { BRAND } from './kit.js'
 
 const FONT = `"Helvetica Neue", Helvetica, Arial, sans-serif`
 const S = 1024
@@ -32,7 +33,7 @@ export function makeSignAtlas() {
     fill('#fff', w, h, 75); c.strokeStyle = '#c4161c'; c.lineWidth = 14; c.beginPath(); c.arc(75, 75, 62, 0, 7); c.stroke()
     c.fillStyle = '#222'; c.fillRect(34, 66, 70, 14); c.fillRect(108, 66, 8, 14); c.beginPath(); c.moveTo(31, 119); c.lineTo(119, 31); c.stroke()
   })
-  item('obb', 0, 230, 420, 90, () => { text('ÖBB', 6, 70, 68, '#c4161c', 'left', '900'); text('railjet', 180, 70, 60, '#8d9296', 'left', 'italic 700') })
+  item('obb', 0, 230, 420, 90, () => { text(BRAND.initials, 6, 70, 68, '#c4161c', 'left', '900'); text(BRAND.word, 180, 70, 60, '#8d9296', 'left', 'italic 700') })
   item('one', 430, 230, 90, 90, (w, h) => { fill('#5d6166', w, h, 8); text('1', w / 2, 72, 76, '#fff', 'center') })
   item('two', 530, 230, 90, 90, (w, h) => { fill('#5d6166', w, h, 8); text('2', w / 2, 72, 76, '#fff', 'center') })
   item('wheel', 630, 230, 90, 90, (w, h) => {
@@ -89,7 +90,7 @@ export function makeInfoScreens(specs, route) {
     for (let i = 0; i < n; i++) {
       c.save(); c.translate(i * TW, 0)
       c.fillStyle = '#16308f'; c.fillRect(0, 0, TW, TH)
-      text('ÖBB', 8, 26, 24, '#fff', 'left', '900'); text('railjet', 9, 42, 15, '#fff', 'left', 'italic 700')
+      text(BRAND.initials, 8, 26, 24, '#fff', 'left', '900'); text(BRAND.word, 9, 42, 15, '#fff', 'left', 'italic 700')
       text(route.train.replace(/\D/g, ''), 66, 38, 34, '#fff', 'left', 'italic 800')
       c.strokeStyle = '#fff'; c.lineWidth = 3; c.strokeRect(196, 12, 46, 20); c.fillStyle = '#fff'; c.fillRect(203, 34, 8, 6); c.fillRect(227, 34, 8, 6)
       text(String(specs[i].order), TW - 8, 40, 40, '#fff', 'right', '800')

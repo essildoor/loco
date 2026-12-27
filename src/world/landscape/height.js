@@ -53,8 +53,8 @@ const DEPOT_VALLEY = [-650, 250, -40, 640]
 const RP = PLAN.rockPassage
 /** Rock passage: the wall side is flat to this far from the track centre (the terrain mesh, 1 m quads there, then stays clear of l = 5.4). */
 export const RP_WALL = 6.9
-/** River channel half width (m): the bed is 25 m wide. */
-export const RIVER_HALF = 12.5
+/** The river fills the valley floor to a gravel bank this wide (m) at the foot of the walls; it is never narrower than 2 x RIVER_MIN. */
+const RIVER_BANK = 9, RIVER_MIN = 12.5, RIVER_DEPTH = 2.3, WALL_STEEP = 1.3
 
 const sat = (v) => v / Math.sqrt(Math.sqrt(1 + v * v * v * v))
 const rectDist = (r, x, z) => {
@@ -343,7 +343,7 @@ function buildFeatures() {
 }
 
 // the river: nearest point of its centre line. Fills RQ.
-const RQ = { r: 1e9, level: 0, rim: 50, rimH: 15, wall: 0.9, t: 0 }
+const RQ = { r: 1e9, level: 0, rim: 50, rimH: 15, wall: 0.9, t: 0, half: 12.5, rise: 3.3 }
 function riverQuery(x, z) {
   if (x < RVBOX[0] || x > RVBOX[1] || z < RVBOX[2] || z > RVBOX[3]) return (RQ.r = 1e9)
   // the stream wanders about the plan's line, except where it passes under the bridges
@@ -361,10 +361,14 @@ function riverQuery(x, z) {
   RQ.rimH = RV[bo + 4] + (RV[bo + 10] - RV[bo + 4]) * u
   RQ.wall = RV[bo + 5] + (RV[bo + 11] - RV[bo + 5]) * u
   RQ.t = bo / 6 + bt
+  // the floor rises 3.3 m from the water to the foot of the walls, but under the viaduct it is all but level (0.9 m),
+  // so the piers' plinths at -22.6 stand clear of it
+  RQ.rise = 3.3 - 2.4 * (1 - sstep(0.06, 0.5, Math.abs(RQ.t - 7)))
+  RQ.half = Math.max(RIVER_MIN, RQ.rim - (RQ.rimH - RQ.rise) / WALL_STEEP - RIVER_BANK)
   return (RQ.r = Math.sqrt(best))
 }
-/** The river at a point: fills and returns out = {r: distance from its centre line, level: water level there, rim: half width of the valley floor and walls}. */
-export function riverInfo(x, z, out) { if (!S) build(); out.r = riverQuery(x, z); out.level = RQ.level; out.rim = RQ.rim; return out }
+/** The river at a point: fills and returns out = {r: distance from its centre line, level: water level there, rim: half width of the valley floor and walls, half: half width of the water}. */
+export function riverInfo(x, z, out) { if (!S) build(); out.r = riverQuery(x, z); out.level = RQ.level; out.rim = RQ.rim; out.half = RQ.half; return out }
 /** The river's centre line as [x, z, level] nodes (north to south), for the water mesh. */
 export function riverNodes() { if (!S) build(); const a = []; for (let o = 0; o < RV.length; o += 6) a.push([RV[o], RV[o + 1], RV[o + 2]]); return a }
 
@@ -595,13 +599,12 @@ function natural(x, z, raw) {
       const ax = x - VB[0].x, az = z - VB[0].z, bx = x - VB[1].x, bz = z - VB[1].z
       rim += 3 * noise2(x / 55 + 9.9, z / 55 + 0.4) * sstep(110, 260, Math.sqrt(Math.min(ax * ax + az * az, bx * bx + bz * bz)))
     }
-    // the walls stand at 52 degrees; the floor rises 3.3 m from the stream to their foot, but under the viaduct it is
-    // all but level (0.9 m), so the piers' plinths at -22.6 stand clear of it
-    const steep = 1.3, rise = 3.3 - 2.4 * (1 - sstep(0.06, 0.5, Math.abs(RQ.t - 7))), fk = rise / 3.3
-    const rf = Math.max(RIVER_HALF + 6, rim - (RQ.rimH - rise) / steep)
+    // the walls stand at 52 degrees
+    const rise = RQ.rise, half = RQ.half, fk = rise / 3.3
+    const rf = Math.max(half + 5, rim - (RQ.rimH - rise) / WALL_STEEP)
     let p
-    if (r <= RIVER_HALF) p = zb - 1.3 * (1 - (r / RIVER_HALF) * (r / RIVER_HALF)) + 0.22 * noise2(x / 5, z / 5) * (1 - r / RIVER_HALF)
-    else if (r <= rf) p = zb + rise * Math.pow((r - RIVER_HALF) / (rf - RIVER_HALF), 1.5) + fk * ((0.35 * noise2(x / 9, z / 9) + 0.2) * sstep(RIVER_HALF, RIVER_HALF + 3, r) + 0.8 * noise2(x / 27 + 3.3, z / 41) * sstep(RIVER_HALF + 3, RIVER_HALF + 16, r))   // a bank, gravel bars
+    if (r <= half) { const u = r / half; p = zb - RIVER_DEPTH * (1 - u * u * u) + 0.22 * noise2(x / 5, z / 5) * (1 - u) }
+    else if (r <= rf) p = zb + rise * Math.pow((r - half) / (rf - half), 1.3) + fk * (0.3 * noise2(x / 9, z / 9) + 0.2) * sstep(half, half + 3, r)   // a gravel bank
     else if (r <= rim) p = zb + rise + (RQ.rimH - rise) * (r - rf) / (rim - rf)
     else p = zb + RQ.rimH + RQ.wall * Math.max(0, r - rim - 7)
     if (r <= rf || p < h) h += (p - h) * (1 - sstep(1300, 2100, dF))      // (in the far mountains its valley is lost in the relief)
@@ -655,7 +658,7 @@ export function forestDensity(x, z, h, D) {
     if (rl < 640) { const m = 0.006 + 0.994 * sstep(520, 640, rl), east = lakeEast(x, z); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
   }
   const r = riverQuery(x, z)
-  if (r < RQ.rim + 14) f *= r < RQ.rim - 4 ? 0.1 * sstep(RIVER_HALF + 8, RIVER_HALF + 30, r) : sstep(RQ.rim, RQ.rim + 14, r)   // gravel floor: a few alders; bare walls
+  if (r < RQ.rim + 14) f *= sstep(RQ.rim, RQ.rim + 14, r)        // water, gravel banks and bare walls: no trees
   if (x > RPBOX[0] && x < RPBOX[1] && z > RPBOX[2] && z < RPBOX[3]) f *= 1 - rockiness(x, z)
   if (bridgeDistance(x, z) < 15) return 0
   f *= 1 - siteMask(x, z)
@@ -700,7 +703,7 @@ export function detailDistance(x, z) {
   if (far < 1000) {
     const b = bridgeDistance(x, z); if (b < d) d = b
     const r = riverQuery(x, z)
-    if (r < 400) { const e = far < 450 ? Math.max(0, r - 62) : 40 + r; if (e < d) d = e }
+    if (r < 400) { const e = far < 450 ? Math.max(0, r - RQ.half - 14) : 40 + r; if (e < d) d = e }
   }
   return d
 }

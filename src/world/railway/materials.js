@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { canvasTexture, rng } from './util.js'
 
-const TEX = import.meta.env.BASE_URL + 'tex/'
+const TEX = (import.meta.env?.BASE_URL ?? '/') + 'tex/'
 
 function load(loader, path, { srgb = false, aniso = 8 } = {}) {
   return new Promise((res) => {

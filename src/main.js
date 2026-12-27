@@ -272,12 +272,15 @@ async function start() {
   const momentary = { Space: 'sifaPedal', KeyC: 'hornHigh', KeyB: 'hornLow', KeyX: 'sander' }
   const actions = {
     stand: () => player.stand(),
+    resume: () => player.lock(),
+    restart: () => location.reload(),
   }
-  let started = false
+  let started = false, xrayWas = false      // (xrayWas: this key press was a system view's)
   window.addEventListener('keydown', e => {
     if (e.code === 'Tab') e.preventDefault()
     if (!started) return
     player.keys.add(e.code)
+    xrayWas = !!xray.active
     if (xray.active) { if (e.code === 'Escape') systemView(null); return }
     if (e.code === 'KeyZ') player.zoom = true
     if (e.code === 'KeyE' && !e.repeat) { if (!player.interactKey() && player.mode === 'seated') player.stand(); return }
@@ -312,11 +315,18 @@ async function start() {
     if (momentary[e.code]) sim.release(momentary[e.code], cabNow() || state.activeCab || 1)
   })
   canvas.addEventListener('click', () => { if (started && !xray.active) player.lock() })
+  // Esc: the browser gives the mouse back (the page never sees that key press), and the pause menu opens. With the mouse
+  // already free, Esc does reach the page. Restart loads the page afresh: train, doors, people, everything as at first.
+  let freedAt = 0
+  const pauseMenu = () => { if (started && !xray.active && !hud.isModal?.()) { player.keys.clear(); hud.showPause?.() } }
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) { freedAt = performance.now(); pauseMenu() } })
+  window.addEventListener('keydown', e => { if (e.code === 'Escape' && !e.repeat && !xrayWas && performance.now() - freedAt > 400) pauseMenu() })
   window.addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight); post.setSize(innerWidth, innerHeight, pixelRatio * governor.scale)
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix()
     if (xray.camera && xray.camera !== camera && xray.camera.isPerspectiveCamera) { xray.camera.aspect = camera.aspect; xray.camera.updateProjectionMatrix() }
     xray.resize?.(innerWidth, innerHeight)
+    due = 0   // the resized canvas is blank: draw on this very refresh, whatever the pace says
   })
 
   // ---- scripted states for screenshots and tests ---------------------------------------------------------------
@@ -456,8 +466,10 @@ async function start() {
     hud.update?.(state, dt, { inside: player.where(), coachLabel: inCoach.coach < 0 ? null : coachVehs[inCoach.coach].label, mode: xray.active ? 'xray' : player.mode === 'seated' && player.cab ? 'seated' : 'walk', target: started && !xray.active ? interact.target : null, prompt: xray.active ? null : player.prompt, guide: guide.hint })
     post.setCamera(cam)
     const ri = renderer.info.render; lastCalls = ri.calls; lastTris = ri.triangles; renderer.info.reset()
-    post.render(dt)
+    // before the picture is drawn, never after: changing the size of a canvas wipes it, and the wiped (black) canvas
+    // would be what the screen shows until the next frame
     governor.frame(dt, frameMs || refreshMs)
+    post.render(dt)
     cpuMs += (performance.now() - now - cpuMs) * 0.1
     frames++; fpsT += dt
     if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; window.__info = { scale: +governor.scale.toFixed(2), pace: +frameMs.toFixed(2), fps: Math.round(fps), calls: lastCalls, tris: lastTris, ms: Math.round(cpuMs * 10) / 10, missing } }
@@ -481,6 +493,7 @@ const KEYS = [
   { key: 'W A S D', what: 'walk (Shift: run)' },
   { key: 'E', what: 'climb in / down, stand up from the seat' },
   { key: 'Z', what: 'hold to look closer' },
+  { key: 'Esc', what: 'menu: resume, restart' },
   { key: 'W / S', what: 'seated: power lever forward / back (back past 0 = electric brake);  Q: lever to 0' },
   { key: 'D / A', what: 'seated: driver\'s brake valve, apply / release;  Shift+D: emergency' },
   { key: 'T / G', what: 'seated: direct brake, apply / release' },

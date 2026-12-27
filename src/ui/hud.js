@@ -52,7 +52,11 @@ const TEXT = {
     specs: [['Axles', "Bo'Bo'"], ['Supply', '15 kV 16.7 Hz'], ['Power', '6,400 kW'], ['Effort', '300 kN'], ['Top speed', '160 km/h'], ['Mass', '87 t']],
     controls: 'Controls',
     start: 'Start',
-    startHint: 'After Start the mouse looks around. Esc gives the mouse pointer back.',
+    startHint: 'After Start the mouse looks around. Esc gives the mouse pointer back and opens the menu.',
+    pauseTitle: 'Menu',
+    resume: 'Resume',
+    restart: 'Restart',
+    restartHint: 'Restart puts the train back in the depot, cold and dark.',
     defaultKeys: [
       { key: 'W A S D', what: 'Walk' },
       { key: 'Mouse', what: 'Look around' },
@@ -632,12 +636,32 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     startBtn.focus({ preventScroll: true })
   }
 
+  // ---- the Esc menu ------------------------------------------------------------------------------------------------
+  // onAction('resume') and onAction('restart'): the coordinator re-takes the pointer / starts afresh.
+  let pauseOpen = false
+  const pauseVeil = el('div', 'lh-veil lh-pause'), pauseCard = el('div', 'lh-panel lh-pause-card')
+  const resumeBtn = el('button', 'lh-start-btn', T.resume), restartBtn = el('button', 'lh-pause-btn', T.restart)
+  resumeBtn.type = restartBtn.type = 'button'
+  pauseCard.append(el('div', 'lh-pause-title', T.pauseTitle), resumeBtn, restartBtn, el('div', 'lh-start-hint', T.restartHint))
+  pauseVeil.append(pauseCard)
+  function setPause(on) {
+    if (pauseOpen === on) return
+    pauseOpen = on; show(pauseVeil, on)
+    if (on) resumeBtn.focus({ preventScroll: true }); else document.activeElement?.blur?.()
+  }
+  resumeBtn.addEventListener('click', () => { setPause(false); act('resume') })
+  restartBtn.addEventListener('click', () => { restartBtn.disabled = true; act('restart') })
+
   // ---- keys --------------------------------------------------------------------------------------------------------
   function onKey(e) {
     if (startOpen || e.ctrlKey || e.metaKey || e.altKey) return
     const tag = e.target?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
     const take = () => { e.preventDefault(); e.stopImmediatePropagation() }
+    if (pauseOpen) {                                          // the keys are the menu's: nothing drives the train meanwhile
+      if (e.key === 'Escape') { take(); if (!e.repeat) { setPause(false); act('resume') } } else e.stopImmediatePropagation()
+      return
+    }
     if (e.key === 'F1' || e.key === '?') { e.preventDefault(); if (!e.repeat) setHelp(!helpOpen); return }
     if (helpOpen) { if (e.key === 'Escape') { take(); setHelp(false) } return }
     if (e.key === 'Tab' || e.code === 'KeyV') { e.preventDefault(); if (!e.repeat) { if (menuOpen) closeMenu(); else openMenu() } return }
@@ -661,8 +685,8 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
   // ---- assembly and the per-frame update ---------------------------------------------------------------------------
   const right = el('div', 'lh-right')
   right.append(map.dom, stopBox, coachBox, menu)
-  root.append(cross, targetBox, promptBox, check, bottom, legend, right, toastBox, helpVeil, startVeil)
-  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, startVeil, map.dom, stopBox, coachBox, stopBar, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
+  root.append(cross, targetBox, promptBox, check, bottom, legend, right, toastBox, helpVeil, pauseVeil, startVeil)
+  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, pauseVeil, startVeil, map.dom, stopBox, coachBox, stopBar, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
   if (procs.list.length) setChecklist((procs.list.find(p => p.name === 'startup') || procs.list[0]).name)
   built = true
 
@@ -723,6 +747,7 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     dom: root,
     update,
     showStart,
+    showPause: () => setPause(true),              // the Esc menu
     setChecklist,
     setKeys,
     // extras
@@ -735,7 +760,7 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     setMap,                                       // setMap('small' | 'large' | 'off')
     get hintsOn() { return hintsOn },             // the coordinator hides its in-world markers when false
     setHints,                                     // setHints(bool); onAction('hints') fires on every change
-    isModal: () => startOpen || helpOpen || menuOpen,   // true while the HUD wants the keyboard / pointer
+    isModal: () => startOpen || helpOpen || menuOpen || pauseOpen,   // true while the HUD wants the keyboard / pointer
     getChecklist: () => proc?.name ?? null,
     getCurrentStep: () => (proc && cur >= 0 ? proc.steps[cur] : null),   // e.g. to highlight step.control in 3D
     dispose() { window.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', onResize); root.remove() },

@@ -1,7 +1,7 @@
 // Grass and dry herbs of the verges, meadows and clearings near the line: tufts of crossed cards, instanced in 48 m
 // cells; only the cells around the camera are shown, and the tufts shrink to nothing 65 m away.
 import * as THREE from 'three'
-import { groundInfo, lineDistance, rockiness, pondE, fpondE, builtDistance, siteMask, POND, FORMATION_HALF } from './height.js'
+import { groundHeight, groundInfo, lineDistance, rockiness, pondE, fpondE, builtDistance, siteMask, POND, FORMATION_HALF } from './height.js'
 import { hash2 } from './noise.js'
 
 const CELL = 48, LAT = 6, NL = CELL / LAT + 1, STEP = 0.8, FAR = 70
@@ -98,7 +98,15 @@ export function createGrass() {
       const p = (D < 5.2 ? 0 : D < FORMATION_HALF ? 0.5 * (D - 5.2) / (FORMATION_HALF - 5.2) : D < 22 ? 1 : D < 40 ? 1 - 0.55 * (D - 22) / 18 : 0.45) * (1 - Math.min(1, forest * 1.2))
       const r = hash2(gi, gj, 33)
       if (r >= p * 0.92) continue
-      const h = lerp(lh)
+      let h = lerp(lh)
+      // where the ground jumps between two lattice points (a portal wall with the mountain on top of it, a rock face, an
+      // abutment) the height in between is not on any ground: take the real one, and leave steep places bare
+      const h00 = lh[k], h10 = lh[k + 1], h01 = lh[k + NL], h11 = lh[k + NL + 1]
+      if (Math.max(h00, h10, h01, h11) - Math.min(h00, h10, h01, h11) > 2.4 || Math.abs(h00 + h11 - h10 - h01) > 0.8) {
+        const x = x0 + fx, z = z0 + fz, e = 1.2
+        h = groundHeight(x, z)
+        if (Math.max(Math.abs(groundHeight(x + e, z) - h), Math.abs(groundHeight(x - e, z) - h), Math.abs(groundHeight(x, z + e) - h), Math.abs(groundHeight(x, z - e) - h)) > 1.1) continue
+      }
       if (h < POND.level + 0.15 && pondE(x0 + fx, z0 + fz) < 1.6) continue
       // not on roads, yards and floors (in a village or a farm yard not on the pavement beside the road either, and
       // the grass there is kept short); not in the forester's pond

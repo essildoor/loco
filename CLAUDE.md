@@ -174,6 +174,7 @@ roof and interior linings carry `userData.shell = true` (they fade in a system v
 - **Stations:** `STATIONS` in track.js (Tannwald by the depot, Hirschbach, Hirschsee, Rabenhalde): platform s0 ... s1, side,
   stop boards 5 m inside each end. `stationAt`, `loopDistance`.
 - **The rake:** five Austrian (OeBB) long-distance coaches, `RAKE` in track.js (26.4 m each, bogie centres 19.0 m, 52 t).
+  Their lettering is that of a made-up operator (`BRAND` in `src/train/coaches/kit.js`): no real names or logos.
   Module `src/train/coaches.js` (owner: **coaches**): `createCoaches()` -> `{ group, coaches: [{ group, bogies: [a, b] }],
   update(state, dt, ctx) }`, each coach built in its own frame like the locomotive's (origin track centre at rail top,
   middle of the coach, +Z towards the east end of the rake). The coordinator poses each coach and bogie on the track.
@@ -280,4 +281,7 @@ The coordinator keeps this section current.
   over 180 m; the forest is drawn after everything else. Test views: `?coach=<i>,<x>,<z>,<yaw>,<pitch>`.
   Measured at 2560 x 1440, a lap at 160 km/h: mean 16.7 ms, scale 0.8 ... 1 (average 0.93).
 - Frame-rate readings are only good on a quiet GPU: the owner's own browser with the page open halves them.
+- `governor.frame()` runs before `post.render()`, never after: resizing a canvas wipes it, and a black frame was seen at
+  every change of scale. The Esc menu (`hud.showPause`) offers resume and restart (a page reload).
+- The Wildbach fills its valley floor (`riverInfo(...).half` = half width of the water there); nothing grows in its bed.
 - Not yet done by anybody: listening to the sound.

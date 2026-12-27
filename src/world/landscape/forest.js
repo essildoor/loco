@@ -16,7 +16,7 @@
 // dev/landscape.html: ?lodAB=1 draws every other plant inside the mesh radius as an impostor, for comparing.
 import * as THREE from 'three'
 import { createForestModel, bakeImpostor, createImpostor } from 'threejs-tree-gen'
-import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, fpondE, builtDistance, clearing, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
+import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, fpondE, builtDistance, clearing, riverInfo, LAKE, POND, SUN, FORMATION_HALF } from './height.js'
 import { noise2, hash2, sstep } from './noise.js'
 import { AMBIENT_SKY, AMBIENT_GROUND } from './sky.js'
 
@@ -241,7 +241,7 @@ export async function createForest({ renderer, onProgress }) {
 
   // ---- placement -------------------------------------------------------------------------------------------------
   const X0 = -2500, X1 = 7400, Z0 = -1900, Z1 = 2250
-  const info = { h: 0, D: 0, forest: 0, s: 0, side: 1 }, river = { r: 0, level: 0, rim: 0 }
+  const info = { h: 0, D: 0, forest: 0, s: 0, side: 1 }, river = { r: 0, level: 0, rim: 0, half: 0 }
   const P = [], F = 11                        // x, y, z, yaw, sxz, sy, model, tint (r, g, b), casts a shadow
   // how deep in the forest a tree stands: the first open ground found down-sun of it tells whether its shadow matters
   const sunX = -Math.sin(SUN.azimuth * Math.PI / 180), sunZ = Math.cos(SUN.azimuth * Math.PI / 180), probe = { h: 0, D: 0, forest: 0, s: 0, side: 1 }
@@ -292,12 +292,9 @@ export async function createForest({ renderer, onProgress }) {
         if (rl < 700 && r2 < 1 - sstep(520, 700, rl) * 0.8) m = r < 0.36 ? M.birch1 : r < 0.62 ? M.birch2 : r < 0.86 ? M.larch : M.aspen
       }
       if (crag > 0.5 && m === M.spruce1 && r2 < 0.5) m = M.pine
-      let small = 1
-      riverInfo(x, z, river)
-      if (river.r < river.rim) { m = r < 0.5 ? M.birch2 : r < 0.8 ? M.aspen : M.birch1; small = 0.42 + 0.25 * r2 }   // on the gravel: young growth only
       if (dF > 450) m = FAR_MODEL[m]
       const def = MODELS[m]
-      const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1) * small
+      const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1)
       if (info.D - def.r * s < CLEAR) continue
       // the railway's cut edge: the real reach of this tree's crown (put() scales it the same way) stays EDGE clear of
       // every track centre line, unless the tree stands wholly above the wire (over a portal, on top of the rock wall)
@@ -329,12 +326,12 @@ export async function createForest({ renderer, onProgress }) {
       // the river bed and its gravel bars: stones, the bigger ones standing in the stream
       riverInfo(x, z, river)
       if (river.r < river.rim + 6) {
-        const inStream = river.r < RIVER_HALF + 1
+        const inStream = river.r < river.half + 1
         if (h1 < (inStream ? 0.035 : 0.06) && slopeAt(x, z) < 1.1) {
           const big = hash2(i, j, 25)
           put(x, z, r < 0.5 ? M.boulder : M.erratic, inStream ? 0.7 + 1.5 * big : 0.3 + 1.6 * big * big, i, j, 1, inStream ? 0.5 : 0.1 + 0.3 * big)
         }
-        if (river.r < RIVER_HALF + 8 || h1 > 0.1) continue
+        if (river.r < river.rim) continue                                // and nothing else in the river bed
       }
       const edgeZone = info.forest > 0.03 && (info.forest < 0.93 || info.D < 30)
       const sl = slopeAt(x, z)

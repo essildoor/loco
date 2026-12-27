@@ -2,7 +2,7 @@
 // displays), the decal quads laid on the skin, and the geometry of the lamp mesh (door-release rings, tail lamps,
 // lit displays). Positions after d_bmpz_stvalentin, f_poertschach, h_ampz_zurich, l_westbf (out/coaches/ref).
 import * as THREE from 'three'
-import { Geo, D, TYPES, xAt } from './kit.js'
+import { Geo, D, TYPES, BRAND, xAt } from './kit.js'
 import { TAIL } from './ends.js'
 
 const S = 2048
@@ -34,7 +34,7 @@ const GLYPH = {
   b: [0.90, [[0.1, 1.4], [0.1, 0.1], [0.65, 0.1], [0.65, 0.9], [0.1, 0.9]]],
 }
 /** a word in that lettering; X = x-height in px, wide = how far the letters are stretched. -> { cv, base (y of the baseline) } */
-function wordMask(X, word = 'railjet', wide = 2, col = W) {
+function wordMask(X, word = BRAND.word, wide = 2, col = W) {
   const cv = document.createElement('canvas'), c = cv.getContext('2d'), sk = 0.2
   let adv = 0; for (const ch of word) adv += GLYPH[ch][0]
   cv.width = Math.ceil((adv * wide + 0.9) * X); cv.height = Math.ceil(2.1 * X)
@@ -59,18 +59,18 @@ export function makeAtlas(specs, route) {
   // the word mark, drawn as strokes (upright stems twice as heavy as the bars, slanted): outline on the side wall,
   // filled beside the operator's initials
   item('logo', 0, 0, 1400, 430, () => {
-    const X = 160, m = wordMask(X), x = 22, y = 300 - m.base, o = 5
+    const X = 148, m = wordMask(X), x = 22, y = 300 - m.base, o = 5
     for (let k = 0; k < 20; k++) { const a = k / 20 * Math.PI * 2; c.drawImage(m.cv, x + Math.cos(a) * o, y + Math.sin(a) * o) }
     c.globalCompositeOperation = 'destination-out'; c.drawImage(m.cv, x, y); c.drawImage(m.cv, x, y); c.globalCompositeOperation = 'source-over'
   })
   item('obb', 0, 440, 560, 110, () => {
-    text('ÖBB', 6, 88, 80, RED, 'left', '900'); const x = 6 + c.measureText('ÖBB').width + 14, m = wordMask(41)
+    text(BRAND.initials, 6, 88, 80, RED, 'left', '900'); const x = 6 + c.measureText(BRAND.initials).width + 14, m = wordMask(41)
     c.drawImage(m.cv, x, 88 - m.base)
   })
   // class words: the same lettering, less stretched; the item is the word's own box (105 px = 2.1 x-heights)
   let wx = 0
   for (const w of ['economy', 'first', 'bistro']) { const m = wordMask(50, w, 1.5, RED); item(w, wx, 560, m.cv.width, m.cv.height, () => c.drawImage(m.cv, 0, 0)); wx += m.cv.width + 12 }
-  specs.forEach((sp, k) => item('uic' + k, 0, 690 + k * 62, 1000, 58, () => text(`A-ÖBB ${uicNumber(sp.serial)}   ${TYPES[sp.type].code}`, 4, 44, 44, W, 'left', '500')))
+  specs.forEach((sp, k) => item('uic' + k, 0, 690 + k * 62, 1000, 58, () => text(`A-${BRAND.initials} ${uicNumber(sp.serial)}   ${TYPES[sp.type].code}`, 4, 44, 44, W, 'left', '500')))
   item('tech', 0, 1010, 2000, 100, (w, h) => {
     c.strokeStyle = W; c.lineWidth = 3
     const box = (x, s, col = '#e8c500') => { c.strokeStyle = col; c.strokeRect(x, 26, 52, 52); text(s, x + 26, 64, 30, col, 'center'); c.strokeStyle = W }

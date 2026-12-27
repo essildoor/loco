@@ -1,7 +1,7 @@
 # Loco
 
 A walkable, first-person model of a modern electric locomotive (Siemens Vectron AC type, 15 kV 16.7 Hz) with a train
-of five Austrian (OeBB Railjet) coaches, at a remote depot on a single-track mountain line in autumn. You start it up
+of five Austrian-style long-distance coaches (of an operator that does not exist, the Firntalbahn), at a remote depot on a single-track mountain line in autumn. You start it up
 the way a driver does and work a passenger service round a 15 km loop that never ends: four stations, two tunnels
 (one of them a turning tunnel inside the mountain), a steel bridge, a stone viaduct, a rock ledge with a rockfall
 gallery, a lake, a village, farms and a sawmill. Each main system of the locomotive can be shown in a see-through view
@@ -35,6 +35,7 @@ other way, the wheel moves levers finely).
 |---|---|
 | `W A S D`, `Shift` | walk, run |
 | `E` | climb into the cab / climb down / stand up from the seat |
+| `Esc` | menu: resume, restart |
 | `Z` | hold to look closer (read the displays and labels) |
 | `H` | checklist card; `N` next checklist; `J` tutorial hints on / off |
 | `Tab` or `V` | system views; `Esc` leaves one |

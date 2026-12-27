@@ -8,7 +8,7 @@
 // ASSUMPTION: the depot buffer beam face stands at spur s = 0; the rails run on 2.4 m behind it.
 // ASSUMPTION: the shed is a through shed (the depot road runs out of its west end to the buffer stop at spur s = 0).
 import * as THREE from 'three'
-import { MAIN_LENGTH, SPUR_LENGTH, JUNCTION_S, TUNNELS, BRIDGES, GALLERIES, CROSSINGS, STATIONS } from '../sim/track.js'
+import { MAIN_LENGTH, SPUR_LENGTH, JUNCTION_S, TUNNELS, BRIDGES } from '../sim/track.js'
 import { createMaterials } from './railway/materials.js'
 import { buildPlainTrack, updateTrackLod, RAIL_L, pose } from './railway/trackwork.js'
 import { createSigns } from './railway/signs.js'
@@ -43,7 +43,7 @@ export async function createRailway({ scene, renderer } = {}) {
   const group = new THREE.Group(); group.name = 'railway'
   const colliders = [], floors = [], updaters = [], culls = []
   const signs = createSigns(renderer)
-  const truss = BRIDGES.find(b => b.kind === 'truss'), arch = BRIDGES.find(b => b.kind === 'arch')
+  const truss = BRIDGES.find(b => b.kind === 'truss')
   const ctx = {
     M, group, colliders, floors, updaters, signs, info: {},
     /** Switch obj off when the camera is further than `max` from the circle (x, z, r). */
@@ -92,7 +92,14 @@ export async function createRailway({ scene, renderer } = {}) {
     }
     for (let i = 0; i < updaters.length; i++) updaters[i](state, dt, camera)
   }
-  // extras for the coordinator, the terrain and the scenery: see each builder's `info`
-  const info = { pit: ctx.pit, tunnels: TUNNELS, bridges: BRIDGES, galleries: GALLERIES, crossings: CROSSINGS, stations: STATIONS, ...ctx.info }
+  // extras for the coordinator, the terrain and the scenery (each builder's own `info`):
+  //   tunnels   { section, portals: [{ tunnel, s, x, z, outHeading, width, top }] }
+  //   bridge    the Wildbach truss: abutments, pier, deck and strut levels
+  //   viaduct   the stone viaduct: abutments, piers, deck and parapet levels
+  //   gallery   the rockfall gallery and the rock passage: wall and column lines, roof levels
+  //   stations  { <id>: { s0, s1, side, top, edgeOffset, backOffset, freeBack, frame } }
+  //   crossings { <id>: { s, x, z, h, halfWidth, approach, lights (0 off, 1 yellow, 2 red), closed (0 ... 1) } } (live)
+  //   catenary  { supports, overlaps (main s), tensionLengths (m), wireHeight }
+  const info = { pit: ctx.pit, ...ctx.info, crossings: ctx.info.lineside?.crossings ?? {} }
   return { group, wireHeight: 5.5, colliders, floors, update, info }
 }

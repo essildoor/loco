@@ -86,13 +86,13 @@ export function prism(poly, z0, z1, color = 0xffffff, uvScale = 1) {
 /** Merge parts (arrays may be nested) into one geometry. All parts must come from the helpers above. */
 export function merge(parts) {
   const all = parts.flat(Infinity).filter(Boolean)
-  const withDay = all.some(g => g.attributes.day)          // per-vertex daylight of tunnel geometry survives the merge
+  const extra = ['day', 'lamp'].filter(k => all.some(g => g.attributes[k]))   // per-vertex light of tunnel geometry survives the merge
   const flat = all.map(g => {
-    if (withDay && !g.attributes.day) g.setAttribute('day', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1))
+    for (const k of extra) if (!g.attributes[k]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1))
     if (!g.attributes.color) paint(g, 0xffffff)
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
     if (!g.attributes.normal) g.computeVertexNormals()
-    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color', 'day'].includes(k)) g.deleteAttribute(k)
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color', 'day', 'lamp'].includes(k)) g.deleteAttribute(k)
     return g.index ? g : toIndexed(g)
   })
   const out = mergeGeometries(flat, false)

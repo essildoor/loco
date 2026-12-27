@@ -124,7 +124,7 @@ class WireSet {
       if (dark) { const day = new Float32Array(n * 8); for (let j = 0; j < n * 8; j++) day[j] = dayAt(pos[j * 3], pos[j * 3 + 2]); g.setAttribute('day', new THREE.BufferAttribute(day, 1)) }
       const m = mesh(g, dark ? darkMaterial : material, { cast: false, receive: false, name: 'wires' })
       g.computeBoundingSphere(); const bs = g.boundingSphere
-      ctx.cull(m, bs.center.x, bs.center.z, bs.radius, dark ? 600 : 2600)
+      ctx.cull(m, bs.center.x, bs.center.z, bs.radius, dark ? 600 : 2200)
       group.add(m)
     }
   }
@@ -363,7 +363,7 @@ export function buildCatenary(ctx, opt = {}) {
   // ---- instanced supports, in a 1200 m grid so they cull ----
   const geoPull = mastSupport(0.30), geoPush = mastSupport(-0.30), geoTerm = terminalMast(), geoTwin = overlapSupport()
   const bucket = (list) => { const m = new Map(); for (const x of list) { const k = Math.floor(x.elements[12] / 1200) + ',' + Math.floor(x.elements[14] / 1200); if (!m.has(k)) m.set(k, []); m.get(k).push(x) } return [...m.values()] }
-  const addInst = (geo, list, name) => { for (const b of bucket(list)) { const im = instanced(geo, M.steel, b, { cast: true, name }); const bs = im.boundingSphere; ctx.cull(im, bs.center.x, bs.center.z, bs.radius, 2600); group.add(im) } }
+  const addInst = (geo, list, name) => { for (const b of bucket(list)) { const im = instanced(geo, M.steel, b, { cast: true, name }); const bs = im.boundingSphere; ctx.cull(im, bs.center.x, bs.center.z, bs.radius, 2000); group.add(im) } }
   addInst(geoPull, inst.pull, 'masts-pull'); addInst(geoPush, inst.push, 'masts-push'); addInst(geoTerm, inst.term, 'masts-terminal'); addInst(geoTwin, inst.twin, 'masts-overlap'); if (inst.twinCurve.length) addInst(overlapSupport(OVERLAP.curveRun, OVERLAP.curveLift), inst.twinCurve, 'masts-overlap-curve')
   // roof / vault / truss supports: one mesh per structure (per 300 m in the long tunnel)
   {

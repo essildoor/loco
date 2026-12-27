@@ -97,7 +97,7 @@ export async function createMaterials(renderer) {
   M.timber = std({ ...timberT, vertexColors: true, roughness: 1 })                                               // uv in metres / 2.0
   M.bridgeSteel = std({ map: rivetTexture(), vertexColors: true, roughness: 0.62, metalness: 0.3 })              // uv in metres / 0.5 (rivet rows)
   // Tunnels: nothing inside may be lit by the sky (see tunnelize)
-  M.lining = tunnelize(std({ ...liningT, vertexColors: true, roughness: 0.95, normalScale: new THREE.Vector2(0.7, 0.7), side: THREE.DoubleSide }))   // uv metres / 3
+  M.lining = tunnelize(std({ ...liningT, vertexColors: true, roughness: 0.95, normalScale: new THREE.Vector2(0.45, 0.45), side: THREE.DoubleSide }))   // uv metres / 3
   M.railDark = tunnelize(M.rail.clone()); M.ballastDark = tunnelize(M.ballast.clone()); M.concreteDark = tunnelize(M.concrete.clone())
   M.steelDark = tunnelize(M.steel.clone()); M.wallDark = tunnelize(M.wall.clone()); M.paintDark = tunnelize(M.paint.clone()); M.slabDark = tunnelize(M.slab.clone())
   M.wireDark = tunnelize(wireMaterial(M.wire.color.getHex()), 'wire'); M.wireDark.userData.px = M.wire.userData.px
@@ -125,19 +125,21 @@ function rivetTexture() {
  * Make a standard material blind to daylight for use inside a tunnel. A vertex (or instance) attribute `day`
  * (1 at a portal mouth ... 0 inside; a geometry without it reads 0) scales the sun, the ambient and hemisphere light,
  * the environment and the fog, so only spot and point lights (headlamps, lamps) reach the surface further in.
+ * A second attribute `lamp` adds the glow of the tunnel's own emergency lamps (baked per vertex).
  */
 export function tunnelize(m, key = '') {
   const prev = m.onBeforeCompile
   m.onBeforeCompile = (sh, r) => {
     prev?.call(m, sh, r)
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float day;\nvarying float vDay;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDay = day;')
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float day;\nattribute float lamp;\nvarying float vDay;\nvarying float vLamp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDay = day; vLamp = lamp;')
     const begin = THREE.ShaderChunk.lights_fragment_begin
       .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= vDay;')
       .replace('vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', 'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) * vDay;')
       .replace(/irradiance \+= (getHemisphereLightIrradiance\([^;]*\));/, 'irradiance += $1 * vDay;')
       .replace(/irradiance \+= (getLightProbeIrradiance\([^;]*\));/, 'irradiance += $1 * vDay;')
     if (begin === THREE.ShaderChunk.lights_fragment_begin) console.warn('railway: tunnel light patch did not apply')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDay;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDay;\nvarying float vLamp;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vLamp * vec3( 1.0, 0.84, 0.58 );')
       .replace('#include <lights_fragment_begin>', begin)
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( USE_ENVMAP ) && defined( RE_IndirectDiffuse )\n iblIrradiance *= vDay;\n#endif\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\n radiance *= vDay;\n#endif')
       .replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace('fogColor, fogFactor )', 'fogColor, fogFactor * vDay )'))

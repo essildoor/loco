@@ -252,7 +252,7 @@ export function buildPlainTrack(M, spec) {
   return { group, lod, hiGeo, loGeo }
 }
 
-const HI_DIST = 26, LO_DIST = 340, FAR_DIST = 3200
+const HI_DIST = 26, LO_DIST = 340, FAR_DIST = 2200
 export function updateTrackLod(lod, camera) {
   const x = camera.position.x, z = camera.position.z, y = camera.position.y
   for (let i = 0; i < lod.length; i++) {

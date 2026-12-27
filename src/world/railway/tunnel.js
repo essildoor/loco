@@ -6,11 +6,11 @@
 import * as THREE from 'three'
 import { TUNNELS } from '../../sim/track.js'
 import { pose, sList, stations, dayOfDepth, withInstanceDay } from './trackwork.js'
-import { merge, box, mesh, paint, place, tint, sweep, instanced, poseMatrix, lineColliders, canvasTexture, quad } from './util.js'
+import { merge, box, mesh, paint, place, tint, sweep, instanced, poseMatrix, lineColliders, quad } from './util.js'
 
 export const BORE = { hw: 3.25, spring: 4.25, crown: 7.5, floor: -0.58, walkTop: 0.25, walkEdge: -2.15, ductEdge: 2.5, ductTop: -0.05, nicheTop: 2.45, nicheDepth: 0.9, nicheHalf: 1.0 }
 const UV = 3                                         // metres per repeat of the lining texture
-const C_LINING = [0.92, 0.89, 0.84], C_WALK = [1.05, 1.03, 0.98], C_INVERT = [0.42, 0.38, 0.33]
+const C_LINING = [0.78, 0.755, 0.71], C_WALK = [0.9, 0.88, 0.84], C_INVERT = [0.42, 0.38, 0.33]
 
 function horseshoe(hw, spring, floor, n = 20) { // points in (z, y), from bottom right over the crown to bottom left
   const pts = [[hw, floor], [hw, spring]]
@@ -60,8 +60,6 @@ export function buildTunnels(ctx) {
   const info = { section: { halfWidth: B.hw, crown: B.crown, floor: B.floor, walkwaySide: -1 }, portals: [] }
 
   // shared small things
-  const glowTex = canvasTexture(64, 64, (g, w, h) => { const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.42)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.fillStyle = r; g.fillRect(0, 0, w, h) })
-  const glowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0x9a8254, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8, fog: false })
   // a ring joint between two lining blocks: a narrow darker band standing 12 mm proud, round walls and vault
   const ringGeo = (() => {
@@ -96,19 +94,28 @@ export function buildTunnels(ctx) {
   })()
   const lampGeo = merge([box(0.62, 0.13, 0.09, [0, 2.86, -B.hw + 0.06], 0xffffff)])
   const lampBodyGeo = merge([box(0.58, 0.15, 0.07, [0, 2.87, -B.hw + 0.036], 0x2c2f31), box(0.03, 0.4, 0.03, [0.33, 3.05, -B.hw + 0.02], 0x2c2f31)])
-  const glowGeo = merge([
-    quad([-2.6, 0.3, -B.hw + 0.02], [2.6, 0.3, -B.hw + 0.02], [2.6, 5.2, -B.hw + 0.02], [-2.6, 5.2, -B.hw + 0.02]),
-    quad([-2.2, B.walkTop + 0.012, B.walkEdge], [2.2, B.walkTop + 0.012, B.walkEdge], [2.2, B.walkTop + 0.012, -B.hw], [-2.2, B.walkTop + 0.012, -B.hw]),
-  ])
 
   for (const T of TUNNELS) {
     const len = T.s1 - T.s0, depthOf = (s) => Math.min(s - T.s0, T.s1 - s)
     const niches = []; for (let i = 0; 25 + 50 * i < len - 20; i++) niches.push(T.s0 + 25 + 50 * i)
+    // the glow of the emergency lamps on the lining, baked per vertex
+    const lampAt = niches.map(s => { const p = pose('main', s), rx = -Math.sin(p.h), rz = Math.cos(p.h); return [p.x - rx * (B.hw - 0.15), 2.86, p.z - rz * (B.hw - 0.15)] })
+    const lampGlow = (g) => {
+      const pos = g.attributes.position, a = new Float32Array(pos.count)
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+        let v = 0
+        for (const L of lampAt) { const dx = x - L[0], dz = z - L[2]; if (Math.abs(dx) > 14 || Math.abs(dz) > 14) continue; const d2 = dx * dx + dz * dz + (y - L[1]) * (y - L[1]); v += 1.5 / (1 + d2 / 4) * Math.max(0, 1 - Math.sqrt(d2) / 14) }
+        a[i] = v
+      }
+      g.setAttribute('lamp', new THREE.BufferAttribute(a, 1)); return g
+    }
+    const withNiches = (ss) => { const a = ss[0], b = ss[ss.length - 1], out = ss.slice(); for (const n of niches) for (const d of [-5, -2.2, 0, 2.2, 5]) if (n + d > a + 0.3 && n + d < b - 0.3) out.push(n + d); out.sort((p, q) => p - q); return out.filter((v, i) => i === 0 || v - out[i - 1] > 0.25) }
     // ---- lining, in chunks of about 150 m ----
     const nCh = Math.max(1, Math.round(len / 150))
     for (let c = 0; c < nCh; c++) {
       const a = T.s0 + len * c / nCh, b = T.s0 + len * (c + 1) / nCh
-      const st = stations('main', sList('main', a, b, 5, 3)); for (const q of st) q.v = q.s / UV
+      const st = stations('main', withNiches(sList('main', a, b, 5, 3))); for (const q of st) q.v = q.s / UV
       const parts = [dayFromStations(sweep(strips, st, {}), strips, st, depthOf)]
       // the wall beside the walkway, between the niches
       const cuts = [a]; for (const n of niches) if (n + B.nicheHalf > a && n - B.nicheHalf < b) cuts.push(Math.max(a, n - B.nicheHalf), Math.min(b, n + B.nicheHalf)); cuts.push(b)
@@ -116,7 +123,7 @@ export function buildTunnels(ctx) {
         const sl = stations('main', sList('main', cuts[i], cuts[i + 1], 5, 3)); for (const q of sl) q.v = q.s / UV
         parts.push(dayFromStations(sweep(lower, sl, {}), lower, sl, depthOf))
       }
-      const m = mesh(merge(parts), M.lining, { cast: false, name: 'tunnel-lining-' + T.id })
+      const m = mesh(lampGlow(merge(parts)), M.lining, { cast: false, name: 'tunnel-lining-' + T.id })
       m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere
       ctx.cull(m, bs.center.x, bs.center.z, bs.radius, 900); group.add(m)
     }
@@ -138,7 +145,6 @@ export function buildTunnels(ctx) {
         add(instanced(withInstanceDay(nicheGeo, ndays), M.lining, nm, { name: 'tunnel-niches' }))
         add(instanced(lampGeo, lampMat, nm, { name: 'tunnel-lamps' }), 1200)
         add(instanced(lampBodyGeo, M.paintDark, nm, { name: 'tunnel-lamp-bodies' }), 300)
-        const glow = instanced(glowGeo, glowMat, nm, { name: 'tunnel-lamp-glow' }); glow.renderOrder = 3; add(glow)
         add(mesh(merge(faces), signs.lit, { cast: false, receive: false, name: 'tunnel-signs' }), 400)
       }
     }

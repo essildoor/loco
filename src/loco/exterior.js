@@ -24,7 +24,7 @@ export async function createExterior() {
   const mats = {
     paint: makePaint(),
     multi: makeMulti({ amt: 0.07, low: 0.14 }),
-    inner: makeMulti({ amt: 0.05, low: 0.1, side: THREE.DoubleSide }),
+    inner: makeMulti({ amt: 0.05, low: 0.1, side: THREE.DoubleSide, env: 0.2 }),       // enclosed faces: little sky light
     trim: makeMulti({ amt: 0.05, low: 0.12, polygonOffset: true }),
     bogie: makeMulti({ dust: [0.085, 0.054, 0.034], amt: 0.22, low: 0.22 }),       // rusty-brown brake dust
     glass: makeGlass(),

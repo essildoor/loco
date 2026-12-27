@@ -21,15 +21,15 @@ function slab(g, p, tv, col, rough, metal) {
   }
 }
 
-function underframe(g) {
+function underframe(g, pan) {
   const dn = [0, -1, 0], col = C.sill, r = 0.75
   // floor pan: low between the bogies and under the cabs, raised over the bogies
-  g.quadTo([-1.47, 1.05, -2.95], [1.47, 1.05, -2.95], [1.47, 1.05, 2.95], [-1.47, 1.05, 2.95], dn, col, r, 0)
+  pan.quadTo([-1.47, 1.05, -2.95], [1.47, 1.05, -2.95], [1.47, 1.05, 2.95], [-1.47, 1.05, 2.95], dn, col, r, 0)
   for (const e of [1, -1]) {
-    g.quadTo([-1.47, 1.30, e * 2.95], [1.47, 1.30, e * 2.95], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], dn, col, r, 0)
-    g.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.05, e * 8.62], [-1.47, 1.05, e * 8.62], dn, col, r, 0)
-    g.quadTo([-1.47, 1.05, e * 2.95], [1.47, 1.05, e * 2.95], [1.47, 1.30, e * 2.95], [-1.47, 1.30, e * 2.95], [0, 0, e], col, r, 0)
-    g.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], [0, 0, -e], col, r, 0)
+    pan.quadTo([-1.47, 1.30, e * 2.95], [1.47, 1.30, e * 2.95], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], dn, col, r, 0)
+    pan.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.05, e * 8.62], [-1.47, 1.05, e * 8.62], dn, col, r, 0)
+    pan.quadTo([-1.47, 1.05, e * 2.95], [1.47, 1.05, e * 2.95], [1.47, 1.30, e * 2.95], [-1.47, 1.30, e * 2.95], [0, 0, e], col, r, 0)
+    pan.quadTo([-1.47, 1.05, e * 7.02], [1.47, 1.05, e * 7.02], [1.47, 1.30, e * 7.02], [-1.47, 1.30, e * 7.02], [0, 0, -e], col, r, 0)
     // bolsters carrying the secondary springs, yaw damper brackets, traction rod bracket
     for (const s of [1, -1]) {
       g.box(0.40, 0.25, 1.15, s * 1.04, 1.175, e * 4.95, col, r, 0, { r: 0.01 })
@@ -70,9 +70,24 @@ function buffer(s) {
   for (const dx of [-0.13, 0.13]) for (const dy of [-0.13, 0.13]) g.cyl(0.016, 0.02, 'z', x + dx, y + dy, BEAM_Z + 0.04, C.steelDark, 0.5, 0.9, 6)
   g.lathe([[0.135, 0], [0.135, 0.05], [0.118, 0.07], [0.118, 0.33], [0.124, 0.33], [0.124, 0.36], [0.10, 0.36]], 28, C.sill, 0.6, 0.3, mat4(x, y, BEAM_Z + 0.03, Math.PI / 2, 0, 0))
   g.lathe([[0.098, 0], [0.098, 0.28], [0.13, 0.30]], 28, 0x3b3d3f, 0.32, 1, mat4(x, y, BEAM_Z + 0.33, Math.PI / 2, 0, 0))
-  // head plate: rectangular with rounded corners, slightly convex, greasy face
-  g.box(0.52, 0.34, 0.036, x, y, BUF_FACE - 0.027, 0x35373a, 0.5, 0.9, { r: 0.016, seg: 2 })
-  g.add(new THREE.SphereGeometry(1.6, 16, 6, 0, Math.PI * 2, 0, 0.105), 0x3b3d40, 0.22, 1, mat4(x, y, BUF_FACE - 1.6 - 0.001, Math.PI / 2, 0, 0, 1.52, 1, 1))
+  // head plate: rectangular with rounded corners (superellipse), convex face, greasy steel
+  const A = 0.262, Bh = 0.172, NA = 44, NR = 5, bulge = 0.013, th = 0.034, col = 0x33353a
+  const pt = (r, k, back) => {
+    const t = k / NA * Math.PI * 2, c = Math.cos(t), sn = Math.sin(t)
+    const sx = Math.sign(c) * Math.abs(c) ** 0.36, sy = Math.sign(sn) * Math.abs(sn) ** 0.36
+    return [x + A * r * sx, y + Bh * r * sy, back ? BUF_FACE - bulge - th : BUF_FACE - bulge * r * r]
+  }
+  const nf = p => { const v = [(p[0] - x) * 2 * bulge / (A * A), (p[1] - y) * 2 * bulge / (Bh * Bh), 1], l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l] }
+  for (let k = 0; k < NA; k++) {
+    for (let i = 0; i < NR; i++) {
+      const p0 = pt(i / NR, k), p1 = pt((i + 1) / NR, k), p2 = pt((i + 1) / NR, k + 1), p3 = pt(i / NR, k + 1)
+      g.quadN(p0, p1, p2, p3, nf(p0), nf(p1), nf(p2), nf(p3), col, 0.34, 0.95)
+    }
+    const e0 = pt(1, k), e1 = pt(1, k + 1), b0 = pt(1, k, true), b1 = pt(1, k + 1, true), c0 = [x, y, b0[2]]
+    const rn = p => { const v = [(p[0] - x) / (A * A), (p[1] - y) / (Bh * Bh), 0], l = Math.hypot(...v); return [v[0] / l, v[1] / l, 0] }
+    g.quadN(e0, b0, b1, e1, rn(e0), rn(e0), rn(e1), rn(e1), col, 0.5, 0.9)
+    g.quadN(b0, c0, c0, b1, [0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1], col, 0.6, 0.8)
+  }
   return g
 }
 
@@ -193,8 +208,8 @@ function wiperGeo() {
 }
 
 export function buildFront(group, mats) {
-  const uf = new Geo(), steel = new Geo(), trim = new Geo()
-  underframe(uf)
+  const uf = new Geo(), steel = new Geo(), trim = new Geo(), pan = new Geo()
+  underframe(uf, pan)
   const ends = [mat4(), mat4(0, 0, 0, 0, Math.PI, 0)]
   const lights = [], wipers = []
   ends.forEach((R, ei) => {
@@ -215,7 +230,7 @@ export function buildFront(group, mats) {
       trim.cyl(0.014, 0.01, 'z', s * (W + 0.024), 3.30, 7.943, 0x23262a, 0.1, 0.6, 10)
       // UIC cable sockets on the beam
       const us = new Geo(); us.push(R)
-      us.cyl(0.058, 0.07, 'z', s * 0.60, 1.27, BEAM_Z + 0.035, 0x3f4245, 0.5, 0.8, 16); us.cyl(0.064, 0.014, 'z', s * 0.60, 1.27, BEAM_Z + 0.075, 0x8d9093, 0.45, 0.9, 16)
+      us.cyl(0.058, 0.07, 'z', s * 0.60, 1.27, BEAM_Z + 0.035, 0x3f4245, 0.5, 0.8, 16); us.cyl(0.064, 0.014, 'z', s * 0.60, 1.27, BEAM_Z + 0.075, 0x50545a, 0.5, 0.8, 16)
       us.box(0.03, 0.03, 0.03, s * 0.60, 1.335, BEAM_Z + 0.07, 0x3f4245, 0.5, 0.8, { r: 0.004 })
       group.add(tag(us.mesh(mats.multi), 'aux', `uicSocket${e}${s > 0 ? 'L' : 'R'}`))
     }
@@ -238,9 +253,9 @@ export function buildFront(group, mats) {
     }
     add(hg, 'air', `horn${e}`)
     // lamps
-    const white = shell(lenses('white').mesh(makeLens(0xfff1d8), `lampsWhite${e}`)), red = shell(lenses('red').mesh(makeLens(0xff1408), `lampsRed${e}`))
+    const white = shell(lenses('white').mesh(makeLens(0xfff1d8), `lampsWhite${e}`)), red = shell(lenses('red').mesh(makeLens(0xff0500, true), `lampsRed${e}`))
     white.applyMatrix4(R); red.applyMatrix4(R); white.castShadow = red.castShadow = false
-    const gw = makeGlow(), gr = makeGlow(); gw.uniforms.uColor.value.set(1.0, 0.93, 0.80); gr.uniforms.uColor.value.set(1.0, 0.05, 0.02)
+    const gw = makeGlow(), gr = makeGlow(); gw.uniforms.uColor.value.set(1.0, 0.93, 0.80); gr.uniforms.uColor.value.set(1.0, 0.012, 0.006)
     const fz = frontAt(LAMP.head, LAMP.y) + 0.03, tz = frontAt(LAMP.tail, LAMP.y) + 0.03
     const glowW = glowMesh([[LAMP.head, LAMP.y, fz, 1], [-LAMP.head, LAMP.y, fz, 1], [0, LAMP.topY + 0.005, LAMP.topZ + 0.03, 0.8]], gw)
     const glowR = glowMesh([[LAMP.tail, LAMP.y, tz, 1], [-LAMP.tail, LAMP.y, tz, 1]], gr)
@@ -257,7 +272,7 @@ export function buildFront(group, mats) {
       wipers.push({ arm, s, end: e })
     }
   })
-  group.add(tag(uf.mesh(mats.multi), 'mech', 'underframe'))
+  group.add(tag(uf.mesh(mats.multi), 'mech', 'underframe'), tag(pan.mesh(mats.inner), 'mech', 'floorPan'))
   group.add(shell(steel.mesh(mats.multi, 'stepsAndRails')))
   group.add(shell(trim.mesh(mats.multi, 'frontTrim')))
 
@@ -278,9 +293,9 @@ export function buildFront(group, mats) {
       const L = lights[k], endSign = k === 0 ? 1 : -1
       const isLead = lead === 0 ? true : lead === endSign
       const w = head > 0 && isLead ? (head > 1 ? 1 : 0.45) : 0, r = head > 0 && lead !== 0 && !isLead ? 1 : 0
-      L.white.material.emissiveIntensity = w * 60; L.red.material.emissiveIntensity = r * 9
+      L.white.material.emissiveIntensity = w * 60; L.red.material.emissiveIntensity = r * 2.2
       L.glowW.visible = w > 0; L.glowW.material.uniforms.uPower.value = 0.35 + w * 0.75; L.glowW.material.uniforms.uSize.value = 0.20 + 0.26 * w
-      L.glowR.visible = r > 0; L.glowR.material.uniforms.uPower.value = r * 0.75; L.glowR.material.uniforms.uSize.value = 0.20
+      L.glowR.visible = r > 0; L.glowR.material.uniforms.uPower.value = r * 0.55; L.glowR.material.uniforms.uSize.value = 0.20
     }
     const sgn = lead < 0 ? -1 : 1, on = head > 0 && lead !== 0
     for (let k = 0; k < 3; k++) {

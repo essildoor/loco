@@ -46,8 +46,8 @@ export function makePaint() {
  * general material for equipment: vertex colour + per-vertex roughness / metalness + grime.
  * dust: [r,g,b] linear dust colour, amt: overall amount, low: extra amount near the rail (falls off by 1.2 m)
  */
-export function makeMulti({ dust = [0.09, 0.075, 0.06], amt = 0.18, low = 0.25, side = THREE.FrontSide, polygonOffset = false } = {}) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side, envMapIntensity: 1.0 })
+export function makeMulti({ dust = [0.09, 0.075, 0.06], amt = 0.18, low = 0.25, side = THREE.FrontSide, polygonOffset = false, env = 1.0 } = {}) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side, envMapIntensity: env })
   if (polygonOffset) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -2 }
   m.onBeforeCompile = sh => {
     sh.uniforms.uDust = { value: new THREE.Color(dust[0], dust[1], dust[2]) }
@@ -60,7 +60,7 @@ export function makeMulti({ dust = [0.09, 0.075, 0.06], amt = 0.18, low = 0.25, 
           float g2 = lnoise(vLp * 41.0);
           float lowF = smoothstep(1.2, 0.0, vLp.y);
           lDirt = clamp((uDustAmt.x + uDustAmt.y * lowF) * (0.6 + 0.75 * g) * smoothstep(0.12, 0.5, vPbr.x), 0.0, 0.92);
-          diffuseColor.rgb *= 0.86 + 0.2 * g + 0.08 * g2;
+          diffuseColor.rgb *= 0.90 + 0.14 * g + 0.05 * g2;
           diffuseColor.rgb = mix(diffuseColor.rgb, uDust * (0.8 + 0.5 * g2), lDirt);
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(vPbr.x * (0.85 + 0.3 * lnoise(vLp * 23.0)), 0.95, lDirt), 0.04, 1.0);`)
@@ -85,9 +85,11 @@ export function makeGlass() {
   return m
 }
 
-/** lamp lens: emissive set per frame. off look = dark glassy reflector */
-export function makeLens(hex) {
-  return new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.12, metalness: 0.85, emissive: new THREE.Color(hex), emissiveIntensity: 0 })
+/** lamp lens: emissive set per frame. Unlit it shows the reflector (white lamps) or a dark red lens (tail lamps) */
+export function makeLens(hex, red = false) {
+  return new THREE.MeshStandardMaterial(red
+    ? { color: 0x5c0c09, roughness: 0.16, metalness: 0.45, emissive: new THREE.Color(hex), emissiveIntensity: 0 }
+    : { color: 0xb4b7ba, roughness: 0.17, metalness: 1.0, emissive: new THREE.Color(hex), emissiveIntensity: 0 })
 }
 
 /** additive halo quads, billboarded in the vertex shader; attribute `corner` (vec2) and `dir` (lamp axis, object space) */

@@ -145,8 +145,8 @@ export function buildChurch(S, F) {
   S.lod.at(wx, yF, wz, h, () => {
     const L = S.lod, w = rgb(0xf3f0e7), r = rgb(0x74483a), rise = (Wn / 2) * Math.tan(pitch * D2R)
     L.box('proxy', 0, Hn / 2 - 1, 0, Ln, Hn + 2, Wn, w, { skip: 'yY' })
-    L.quad('proxy', [Ln / 2, Hn, Wn / 2 + 0.5], [-Ln / 2, Hn, Wn / 2 + 0.5], [-Ln / 2, Hn + rise, 0], [Ln / 2, Hn + rise, 0], r)
-    L.quad('proxy', [-Ln / 2, Hn, -Wn / 2 - 0.5], [Ln / 2, Hn, -Wn / 2 - 0.5], [Ln / 2, Hn + rise, 0], [-Ln / 2, Hn + rise, 0], r)
+    L.quad('proxy', [-Ln / 2, Hn, Wn / 2 + 0.5], [Ln / 2, Hn, Wn / 2 + 0.5], [Ln / 2, Hn + rise, 0], [-Ln / 2, Hn + rise, 0], r)
+    L.quad('proxy', [Ln / 2, Hn, -Wn / 2 - 0.5], [-Ln / 2, Hn, -Wn / 2 - 0.5], [-Ln / 2, Hn + rise, 0], [Ln / 2, Hn + rise, 0], r)
     L.tri('proxy', [Ln / 2, Hn, -Wn / 2], [Ln / 2, Hn, Wn / 2], [Ln / 2, Hn + rise, 0], w)
     L.box('proxy', Ln / 2 + 3.3, 2.5, 0, 6.6, 9, 7.8, w, { skip: 'yY' })
     L.box('proxy', xt, Ht / 2 - 1, 0, T, Ht + 2, T, w, { skip: 'yY' })

@@ -61,7 +61,7 @@ export function buildRoad(b, r, gh, opt = {}) {
   const s = drape(sampleRoad(r, 2), gh, r.width, opt)
   const w = r.width / 2
   if (r.kind === 'street' || r.kind === 'lane') {
-    const k = r.kind === 'street' ? 1 : 0.92, ac = tint('asphalt', 0x55575a, k), edge = tint('asphalt', 0x4c4d4a, k)
+    const k = r.kind === 'street' ? 1 : 0.92, ac = tint('asphalt', 0x5b5957, k), edge = tint('asphalt', 0x514f4a, k)
     ribbon(b, 'asphalt', s, [[-w, 0, edge], [-w + 0.5, 0.012, ac], [0, 0.035, ac], [w - 0.5, 0.012, ac], [w, 0, edge]])
     ribbon(b, 'gravel', s, [[-w - 1.3, -0.5, VERGE_LOW], [-w - 0.45, -0.03, VERGE], [-w, 0.0, tint('gravel', 0x77746a)]])
     ribbon(b, 'gravel', s, [[w, 0.0, tint('gravel', 0x77746a)], [w + 0.45, -0.03, VERGE], [w + 1.3, -0.5, VERGE_LOW]])
@@ -72,7 +72,7 @@ export function buildRoad(b, r, gh, opt = {}) {
     }
   } else if (r.kind === 'track') {
     // two wheel tracks of gravel, grass in the middle and on the shoulders
-    const g = tint('gravel', 0x8a8474), gm = tint('gravel', 0x6f7044), ge = tint('gravel', 0x62663c)
+    const g = tint('gravel', 0x7a7464), gm = tint('gravel', 0x666a40), ge = tint('gravel', 0x5c6038)
     ribbon(b, 'gravel', s, [[-w - 0.9, -0.4, VERGE_LOW], [-w, 0, ge], [-w + 0.25, 0.01, g], [-0.55, 0.0, g], [-0.3, 0.04, gm], [0.3, 0.04, gm], [0.55, 0.0, g], [w - 0.25, 0.01, g], [w, 0, ge], [w + 0.9, -0.4, VERGE_LOW]])
   } else {
     const g = tint('gravel', 0x8f887a)

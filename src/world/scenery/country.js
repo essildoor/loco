@@ -25,6 +25,13 @@ function roadsOf(S, id, fixes = {}) {
   })
   return out
 }
+/** A gravel track that is not part of the planned network (its course depends on the terrain found at build time). */
+function buildRoadTo(S, pts, width = 3.2) {
+  let out = null
+  S.b.at(0, 0, 0, 0, () => { out = buildRoad(S.b, { id: 'adhoc', kind: 'track', width, pts }, S.gh, {}) })
+  for (const p of pts) S.touch(p[0], p[1], 4)
+  return out
+}
 const rect = (F, u0, u1, v0, v1) => [F.p(u0, v0), F.p(u1, v0), F.p(u1, v1), F.p(u0, v1), F.p(u0, v0)]
 const perim = (u0, u1, v0, v1) => 2 * (u1 - u0) + 2 * (v1 - v0)
 
@@ -34,7 +41,7 @@ export function buildLindenhof(S) {
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   const stand = (u, v, hd, P) => { const w = F.p(u, v); S.place(w[0], w[1], hd, P.w, P.d, P.plinth ?? 0.35, (drop) => house(b, S, { ...P, drop })) }
   roadsOf(S, 'lindenhof')
-  drapedArea(S, 'gravel', F, area('lindenhofYard').rect, tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('lindenhofYard').rect, tint('gravel', 0x756f60), 0.07, 4, null, tint('gravel', 0x62663c))
   // farmhouse, gable to the valley
   stand(-24, 92, F.face(0, -1), { ...archetype(rnd, 'tyrol'), w: 11.5, d: 14, plaster: 0xf1eee4, timber: 0x3b2a1e, shutters: 0x2f4a36, balcony: 2, roofCol: 0x7c4d3a, roofKey: 'roof', smoke: true, woodpile: 'left', flowers: true })
   // the barn: stone below, timber above, the big door to the yard
@@ -69,7 +76,7 @@ export function buildSonnhof(S) {
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   const stand = (u, v, hd, P) => { const w = F.p(u, v); S.place(w[0], w[1], hd, P.w, P.d, P.plinth ?? 0.35, (drop) => house(b, S, { ...P, drop })) }
   roadsOf(S, 'sonnhof')
-  drapedArea(S, 'gravel', F, area('sonnhofYard').rect, tint('gravel', 0x8a8474), 0.07, 4, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('sonnhofYard').rect, tint('gravel', 0x756f60), 0.07, 4, null, tint('gravel', 0x62663c))
   stand(-14, 101, F.face(0, -1), { ...archetype(rnd, 'walser'), w: 10.5, d: 12.5, storeys: 2, sh: 2.7, knee: 0.7, pitch: 26, oe: 1.2, og: 1.4, ground: 'plaster', plaster: 0xf3f1ec, timber: 0x2c221b, shutters: 0x6b2a22,
     balcony: 2, roofKey: 'shingle', roofCol: 0x6a6258, smoke: true, woodpile: 'right', flowers: true, chimneys: 2 })
   stand(18, 108, F.head(0, 1), { ...archetype(rnd, 'stadel'), w: 10, d: 16, storeys: 2, sh: 2.8, knee: 0.6, doors: ['left'], doorW: 3.2, doorH: 2.5, timber: 0x3b2a1e, roofCol: 0x5a544c })
@@ -95,7 +102,7 @@ export function buildSawmill(S) {
   const F = SAWMILL, { b, rnd } = S
   const put = (u, v, hd, fn, dy = 0) => { const w = F.p(u, v); return S.put(w[0], w[1], hd, fn, dy) }
   roadsOf(S, 'saegewerk')
-  drapedArea(S, 'gravel', F, area('sawmillYard').rect, tint('gravel', 0x8f8778), 0.06, 4.5, null, tint('gravel', 0x62663c))
+  drapedArea(S, 'gravel', F, area('sawmillYard').rect, tint('gravel', 0x777162), 0.06, 4.5, null, tint('gravel', 0x62663c))
   // the open saw shed: posts, roof, a log on the carriage in front of the frame saw
   { const w = F.p(20, 78), W = 9, L = 22, H = 4.2
     S.place(w[0], w[1], F.head(0, 1), W, L, 0.12, () => {
@@ -153,8 +160,8 @@ export function buildChapel(S) {
     for (let i = 0; i < 3; i++) seg(P[i], P[i + 1], [])
     const rise = (W / 2) * Math.tan(pitch * D2R)
     b.sub(-W / 2, H, L / 2, 0, () => b.poly('plaster', [[0, 0, 0], [W, 0, 0], [W / 2, rise, 0]], white, { uAxis: [1, 0, 0], vo: H }))
-    const roof = gableRoof(b, W, L, H, { pitch, oe: 0.45, og: 0.5, key: 'shingle', col: tint('shingle', 0x5f584f), wood: tint('wood', 0x33261c), gutters: false })
-    const ov = 0.4, t = Math.tan(pitch * D2R), yE = H - ov * t + roof.th, yA = H + rise + roof.th, f = (W / 2 + ov) / (W / 2), sc = tint('shingle', 0x5f584f)
+    const roof = gableRoof(b, W, L, H, { pitch, oe: 0.45, og: 0.5, key: 'shingle', col: tint('shingle', 0x746c60), wood: tint('wood', 0x33261c), gutters: false })
+    const ov = 0.4, t = Math.tan(pitch * D2R), yE = H - ov * t + roof.th, yA = H + rise + roof.th, f = (W / 2 + ov) / (W / 2), sc = tint('shingle', 0x746c60)
     const E = [[W / 2 + ov, yE, zb - 0.1], [W / 2 * k * f, yE, z2 - ov], [-W / 2 * k * f, yE, z2 - ov], [-W / 2 - ov, yE, zb - 0.1]], A = [0, yA, zb]
     for (let i = 0; i < 3; i++) roofSlab(b, 'shingle', [E[i], E[i + 1], A], sc, 0.1)
     // the ridge turret with its bell and pointed cap
@@ -170,8 +177,8 @@ export function buildChapel(S) {
   S.lod.at(wx, yF, wz, h, () => {
     const Lb = S.lod, w = rgb(0xf4f2ea), r = rgb(0x5f584f), rise = (W / 2) * Math.tan(pitch * D2R)
     Lb.box('proxy', -0.4, H / 2 - 0.5, 0, L + 0.8, H + 1, W, w, { skip: 'yY' })
-    Lb.quad('proxy', [L / 2, H, W / 2 + 0.4], [-L / 2 - 1, H, W / 2 + 0.4], [-L / 2 - 1, H + rise, 0], [L / 2, H + rise, 0], r)
-    Lb.quad('proxy', [-L / 2 - 1, H, -W / 2 - 0.4], [L / 2, H, -W / 2 - 0.4], [L / 2, H + rise, 0], [-L / 2 - 1, H + rise, 0], r)
+    Lb.quad('proxy', [-L / 2 - 1, H, W / 2 + 0.4], [L / 2, H, W / 2 + 0.4], [L / 2, H + rise, 0], [-L / 2 - 1, H + rise, 0], r)
+    Lb.quad('proxy', [L / 2, H, -W / 2 - 0.4], [-L / 2 - 1, H, -W / 2 - 0.4], [-L / 2 - 1, H + rise, 0], [L / 2, H + rise, 0], r)
     Lb.tri('proxy', [L / 2, H, -W / 2], [L / 2, H, W / 2], [L / 2, H + rise, 0], w)
   })
   // a bench with the view over the lake, a cross, the yellow signpost where the path leaves the line
@@ -258,10 +265,15 @@ export function buildBoathouse(S) {
   put(shore - 7, -15, hd + Math.PI / 2 + 0.2, () => bench(b, 0, 0, 0, 1.9))
   { const Ph = { ...archetype(rnd, 'shed'), w: 2.4, d: 3.0, sh: 2.2, timber: 0x5c4630, doorW: 0.9, doorH: 1.95, roofKey: 'shingle', roofCol: 0x625b50 }, w = P(shore - 9.5, -19)
     S.place(w[0], w[1], hd + Math.PI / 2 + 0.2, Ph.w, Ph.d, 0.15, (drop) => house(b, S, { ...Ph, drop })) }
-  // where the lane ends: a patch of gravel to turn on, a signpost
+  // where the lane ends the gravel begins: a track on to the bank, a patch to turn on, a signpost
   const r = roads.lake, e = r?.[r.length - 1]
-  if (e) { S.b.at(e.x, e.y - 0.03, e.z, 0, () => S.b.cyl('gravel', [0, -0.3, 0], [0, 0, 0], 8.5, 7.5, 18, tint('gravel', 0x8a8474), { caps: 'b' })); S.put(e.x - e.tz * 5.5, e.z + e.tx * 5.5, hd, () => hikingPost(b, [[3, Math.PI], [1, Math.PI * 0.5]])) }
-  put(shore - 8, 16, hd + 1.9, () => car(b, S, { kind: 'estate', col: 0x4a4d50 }), 0.02)
+  if (e) {
+    const end = P(shore - 13, 5), ex = buildRoadTo(S, [[e.x - e.tx * 2, e.z - e.tz * 2], [e.x + e.tx * 6, e.z + e.tz * 6], [(e.x + end[0]) / 2 + e.tx * 4, (e.z + end[1]) / 2 + e.tz * 4], end])
+    const q = ex[ex.length - 1]
+    S.b.at(q.x, q.y - 0.02, q.z, 0, () => S.b.cyl('gravel', [0, -0.4, 0], [0, 0, 0], 8.5, 7.2, 18, tint('gravel', 0x756f60), { caps: 'b', cols: [tint('gravel', 0x62663c), tint('gravel', 0x756f60)] }))
+    S.put(q.x - q.tz * 6.5, q.z + q.tx * 6.5, hd, () => hikingPost(b, [[3, Math.PI], [1, Math.PI * 0.5]]))
+  }
+  put(shore - 11, 9.5, hd + 1.9, () => car(b, S, { kind: 'estate', col: 0x4a4d50 }), 0.02)
   S.shoreFound = found
   return { shoreFound: found, shore }
 }

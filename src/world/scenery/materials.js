@@ -281,7 +281,7 @@ export async function createMaterials(renderer) {
   M.glassLit.name = 'scenery-glassLit'
   M.decal = new THREE.MeshStandardMaterial({ map: buildAtlas(), roughness: 0.75, metalness: 0, vertexColors: true }); M.decal.name = 'scenery-decal'
   // far stand-ins: plain colours, no shadows
-  M.proxy = new THREE.MeshLambertMaterial({ vertexColors: true }); M.proxy.userData.cast = false; M.proxy.name = 'scenery-proxy'
+  M.proxy = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); M.proxy.userData.cast = false; M.proxy.name = 'scenery-proxy'
   M.smoke = smokeMaterial(); M.smoke.name = 'scenery-smoke'
   M.wire = new THREE.LineBasicMaterial({ color: 0x15171a }); M.wire.name = 'scenery-wire'
   return M

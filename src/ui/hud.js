@@ -33,6 +33,10 @@
 //   `state.station` the HUD works it out itself from `state.pos` and the direction of travel.
 // ASSUMPTION: `state.rake = { coupled: false | 'east' | 'west', pos: { edge, s }, brakeCyl (bar) }`; the status strip
 //   shows the train's length and mass (locomotive 19 m / 87 t + RAKE) and the coaches' brake cylinders when coupled.
+// `ctx.inside` ('cab' | 'machineRoom' | 'coach' | null) and `ctx.coachLabel` are optional. Inside a coach the HUD shows
+//   the coach label under the next-stop strip and drops a guide line whose key is a driving key: a key from a
+//   `setKeys` entry with `driving: true` or a group named like "Driving ..." / "Desk ..."; while no such entry is
+//   known, any guide key other than the walking keys (W A S D E F, Click, Mouse, Space, Shift).
 // HUD keys (fixed, listed in the help card): H checklist, N next checklist, J hints, I status strip, Tab / V systems,
 // F1 / ? help.
 
@@ -568,6 +572,10 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
   for (const [k, what] of T.legend) { const s = el('span'); s.append(el('kbd', null, k), what); legend.append(s) }
 
   let keys = null, helpOpen = false, startOpen = false
+  const drivingKeys = new Set(), JOINERS = new Set(['+', '/', 'or', ','])
+  const WALK_KEYS = new Set(['W', 'A', 'S', 'D', 'E', 'F', 'CLICK', 'MOUSE', 'SPACE', 'SHIFT'])
+  const isDrivingKey = key => { const k = String(key).toUpperCase(); return drivingKeys.size ? drivingKeys.has(k) : !WALK_KEYS.has(k) }
+  const coachBox = el('div', 'lh-coach lh-panel')
   const helpVeil = el('div', 'lh-veil'), help = el('div', 'lh-help lh-panel')
   helpVeil.append(help)
   helpVeil.addEventListener('click', e => { if (e.target === helpVeil) setHelp(false) })
@@ -586,6 +594,8 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
   }
   function setKeys(list) {
     keys = Array.isArray(list) && list.length ? list.filter(k => k && k.key && k.what) : null
+    drivingKeys.clear()
+    for (const k of keys || []) if (k.driving || /driv|desk/i.test(k.group || '')) for (const tok of String(k.key).split(/\s+/)) if (!JOINERS.has(tok)) drivingKeys.add(tok.toUpperCase())
     if (helpOpen) buildHelp()
     if (startOpen) buildStartKeys()
   }
@@ -650,14 +660,14 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
 
   // ---- assembly and the per-frame update ---------------------------------------------------------------------------
   const right = el('div', 'lh-right')
-  right.append(map.dom, stopBox, menu)
+  right.append(map.dom, stopBox, coachBox, menu)
   root.append(cross, targetBox, promptBox, check, bottom, legend, right, toastBox, helpVeil, startVeil)
-  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, startVeil, map.dom, stopBox, stopBar, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
+  for (const e of [targetBox, promptBox, check, status, legend, menu, helpVeil, startVeil, map.dom, stopBox, coachBox, stopBar, moreUp, moreDown, checkFoot, inhibit, watchEl, guideIn.box, guideLine.box]) show(e, false)
   if (procs.list.length) setChecklist((procs.list.find(p => p.name === 'startup') || procs.list[0]).name)
   built = true
 
   let lastState = null, lastView = null, crossOn = false, station = null
-  const NO_VIEW = { mode: 'walk', target: null, prompt: null, guide: null }
+  const NO_VIEW = { mode: 'walk', target: null, prompt: null, guide: null, inside: null, coachLabel: null }
 
   function apply(state, view) {
     const mode = view?.mode || 'walk', target = view?.target || null, prompt = view?.prompt || null
@@ -671,7 +681,9 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     show(promptBox, clear && !!prompt)
     setPrompt(prompt)
     show(check, play && !!proc && mapMode !== 'large') // the large map takes the middle of the screen
-    const g = clear && hintsOn && view?.guide && view.guide.text ? view.guide : null
+    const inCoach = view?.inside === 'coach'
+    let g = clear && hintsOn && view?.guide && view.guide.text ? view.guide : null
+    if (g && inCoach && g.key && isDrivingKey(g.key)) g = null // a desk key is no use to someone in the coaches
     const inCard = !!g && !!proc && !collapsed && cur >= 0
     if (inCard !== guideIn.box._on) fitDirty = true
     show(guideIn.box, inCard)
@@ -681,10 +693,13 @@ export function createHud({ sim = null, procedures = null, onSystemView = null, 
     show(map.dom, clear && mapMode !== 'off')
     station = clear ? stationOf(state) : null
     show(stopBox, !!station)
+    const coach = clear && inCoach && view.coachLabel ? view.coachLabel : null
+    show(coachBox, !!coach)
+    if (coach) setText(coachBox, coach)
     show(toastBox, play)
     if (mode !== lastMode) { lastMode = mode; statusPref = null }
     const moving = state ? (+state.speedKmh || 0) > 0.5 : false
-    statusOn = play && !!state && (statusPref !== null ? statusPref : mode === 'xray' || (mode === 'walk' && moving))
+    statusOn = play && !!state && (statusPref !== null ? statusPref : mode === 'xray' || (mode === 'walk' && moving && view?.inside !== 'coach'))
     show(status, statusOn)
     if (statusOn) refreshStatus(state)
   }

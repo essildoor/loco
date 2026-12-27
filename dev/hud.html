@@ -1,5 +1,5 @@
 <!doctype html><meta charset="utf-8"><title>hud dev</title>
-<!-- The HUD alone over a stand-in backdrop.  ?view=start|walk|seated|checklist|guide|complete|status|systems|help|toasts|map|maplarge|all
+<!-- The HUD alone over a stand-in backdrop.  ?view=start|walk|seated|checklist|guide|complete|status|systems|help|toasts|map|maplarge|coach|all
      map views: &s=<main s of the loco> &kmh= &dir=1|-1 &stop=far|near|bar|platform|open|moving|past &points=spur &uncoupled=1
      &bg=scene|grey|bright|dark  &real=0 (force the fake sim and procedures)  &collapsed=1  &done=<n> (fake: steps done)
      &proc=<name>  &inhibit=<reason>  &live=1 (step the real sim each frame; keys below drive the fake state) -->
@@ -173,6 +173,12 @@ const T = {
   maplarge() { progress(5); mapTrain(); ui.mode = 'seated'; hud.setMap('large') },
   start() { hud.showStart(() => { log.push('started'); T.walk() }) },
   walk() { ui.mode = 'walk'; ui.target = { label: 'Points lever', hint: 'click: set the points for the depot / the main line' }; ui.prompt = 'E: climb into the cab' },
+  coach() {
+    progress(11); train({ ...STOPS.near }); ui.mode = 'walk'; ui.inside = 'coach'; ui.coachLabel = 'Coach 23 · 2nd class'
+    ui.target = { label: 'Seat 45 (window)', hint: 'click: sit down' }
+    if (q.get('seated') === '1') { ui.target = null; ui.prompt = 'E: stand up' }
+    ui.guide = { text: 'Brake for Hirschbach: brake valve to a service application', key: '←', distance: 640 }   // must not show in a coach
+  },
   seated() { progress(6); ui.mode = 'seated'; ui.target = { label: 'Main circuit breaker', hint: 'click: on / shift-click: off' } },
   checklist() { progress(+(q.get('done') ?? 4)); ui.mode = 'seated'; ui.target = { label: 'Pantograph', hint: 'click: up / shift-click: down' } },
   guide() {

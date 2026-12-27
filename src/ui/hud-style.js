@@ -131,6 +131,7 @@ export const HUD_CSS = `
 .lh-stop-track i{display:block;height:100%;width:0;background:var(--acc);opacity:.92}
 .lh-stop-bar b{flex:none;width:18px;height:18px;border:1.5px solid #fff;border-radius:2px;background:#101316;
   font:700 14px/15px var(--din);text-align:center;color:#fff}
+.lh-coach{width:302px;padding:6px 12px 7px;font-size:14px;line-height:1.35;color:#dfe4e7}
 .lh-menu{width:332px;pointer-events:auto;
   border-top:2px solid var(--acc)}
 .lh-menu-head{padding:11px 12px 9px;display:flex;align-items:baseline;gap:10px}

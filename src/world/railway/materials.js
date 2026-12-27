@@ -25,27 +25,27 @@ async function pbr(loader, asset, res, aniso) {
 
 /** The rail: u across the profile picks the band (0 = polished running surface ... 1 = rusty web and foot). */
 function railTextures() {
-  const W = 64, H = 512, r = rng(7)
+  const W = 64, H = 1024, r = rng(7)
   const map = canvasTexture(W, H, (g) => {
     for (let x = 0; x < W; x++) {
       const u = x / (W - 1)
       let c
-      if (u < 0.22) c = 'rgb(176,178,182)'                                             // polished steel
+      if (u < 0.22) c = 'rgb(214,215,216)'                                             // polished steel
       else if (u < 0.36) { const t = (u - 0.22) / 0.14, v = 160 - t * 100; c = `rgb(${v | 0},${v - 6 * t | 0},${v - 16 * t | 0})` } // dull edge of the band
       else { const v = u > 0.86 ? 1.12 : (u > 0.58 && u < 0.72 ? 0.86 : 1); c = `rgb(${70 * v | 0},${47 * v | 0},${35 * v | 0})` } // rust
       g.fillStyle = c; g.fillRect(x, 0, 1, H)
     }
-    for (let i = 0; i < 5200; i++) {                                                   // fine mottling and streaks along the rail
+    for (let i = 0; i < 26000; i++) {                                                  // fine mottling along the rail
       const x = r() * W, y = r() * H, d = r()
-      g.fillStyle = d < 0.5 ? `rgba(20,12,8,${0.05 + r() * 0.12})` : `rgba(150,96,60,${0.04 + r() * 0.1})`
-      g.fillRect(x, y, 1 + r() * 2, 2 + r() * 14)
+      g.fillStyle = d < 0.5 ? `rgba(20,12,8,${0.04 + r() * 0.10})` : `rgba(140,92,60,${0.03 + r() * 0.08})`
+      g.fillRect(x, y, 1, 1 + r() * 3)
     }
   }, { repeat: true })
   const orm = canvasTexture(W, 4, (g) => {
     for (let x = 0; x < W; x++) {
       const u = x / (W - 1)
       let rough, metal
-      if (u < 0.22) { rough = 0.26; metal = 1 } else if (u < 0.36) { const t = (u - 0.22) / 0.14; rough = 0.3 + 0.5 * t; metal = 1 - 0.75 * t } else { rough = 0.88; metal = 0.15 }
+      if (u < 0.22) { rough = 0.36; metal = 1 } else if (u < 0.36) { const t = (u - 0.22) / 0.14; rough = 0.3 + 0.5 * t; metal = 1 - 0.75 * t } else { rough = 0.88; metal = 0.15 }
       g.fillStyle = `rgb(255,${rough * 255 | 0},${metal * 255 | 0})`; g.fillRect(x, 0, 1, 4)
     }
   }, { srgb: false, repeat: true })
@@ -76,10 +76,10 @@ export async function createMaterials(renderer) {
   // Ballast: the texture is a dark basalt; the vertex colour brightens the shoulders and browns the four-foot.
   M.ballast = std({ ...ballastT, vertexColors: true, roughness: 1, normalScale: new THREE.Vector2(1.6, 1.6), color: 0xffffff })
   M.concrete = std({ ...concreteT, vertexColors: true, roughness: 1, color: 0xffffff })           // sleepers + fastenings (vertex colour)
-  M.slab = std({ ...concreteT, vertexColors: true, roughness: 1, color: 0xffffff })               // apron, floors (world uv)
+  M.slab = std({ ...concreteT, vertexColors: true, roughness: 1, color: 0xffffff, envMapIntensity: 0.45 })               // apron, floors (world uv)
   M.wall = std({ ...wallT, vertexColors: true, roughness: 1 })
   M.pavers = std({ ...paversT, vertexColors: true, roughness: 1 })
-  M.corrugated = std({ ...corrT, vertexColors: true, roughness: 0.9, metalness: 0.35, side: THREE.DoubleSide })
+  M.corrugated = std({ ...corrT, vertexColors: true, roughness: 1, metalness: 0.12, side: THREE.DoubleSide, envMapIntensity: 0.6 })
   M.rail = std({ map: rail.map, roughnessMap: rail.orm, metalnessMap: rail.orm, roughness: 1, metalness: 1, vertexColors: true })
   M.steel = std({ map: galv, vertexColors: true, roughness: 0.62, metalness: 0.55 })              // galvanised / painted steel, colour by vertex
   M.paint = std({ vertexColors: true, roughness: 0.7, metalness: 0.0 })                           // painted things, plastics

@@ -4,7 +4,7 @@ import * as THREE from 'three'
 const FONT = '"DIN Alternate", "DIN Condensed", "Helvetica Neue", Arial, sans-serif'
 
 export function createSigns(renderer) {
-  const W = 2048, H = 1024
+  const W = 2048, H = 2048
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H
   const g = cv.getContext('2d')
   g.fillStyle = '#777'; g.fillRect(0, 0, W, H)

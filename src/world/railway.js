@@ -12,7 +12,13 @@ import { createMaterials } from './railway/materials.js'
 import { buildPlainTrack, updateTrackLod, RAIL_L, pose } from './railway/trackwork.js'
 import { createSigns } from './railway/signs.js'
 import { buildTurnout } from './railway/turnout.js'
+import { buildCatenary } from './railway/catenary.js'
+import { buildDepot } from './railway/depot.js'
+import { buildLineside } from './railway/lineside.js'
+import { buildTunnel } from './railway/tunnel.js'
+import { buildHalt } from './railway/halt.js'
 
+export const LX_S = 2440 // the forest-road level crossing (main s)
 export const TO = { frogEndD: 30.78, bearerEastX: 2.4, bearerWestD: 42.0, ballastD: 66 }
 
 export async function createRailway({ scene, renderer } = {}) {
@@ -30,13 +36,20 @@ export async function createRailway({ scene, renderer } = {}) {
       ['spur', -2.4, SPUR_LENGTH, RAIL_L],
       ['spur', -2.4, SPUR_LENGTH - TO.frogEndD, -RAIL_L],
     ],
-    ballast: [['main', -82, JUNCTION_S + xSplit], ['main', JUNCTION_S, MAIN_LENGTH + 3], ['spur', -3, 4], ['spur', 120, SPUR_LENGTH - TO.ballastD]],
+    ballast: [['main', -82, JUNCTION_S + xSplit], ['main', JUNCTION_S, MAIN_LENGTH + 3], ['spur', -3, 4.02], ['spur', 119.98, SPUR_LENGTH - TO.ballastD]],
     sleepers: [['main', -81.6, JUNCTION_S - TO.bearerWestD - 0.3], ['main', JUNCTION_S + TO.bearerEastX + 0.3, MAIN_LENGTH + 2.2], ['spur', -2.2, 3.9], ['spur', 120.3, SPUR_LENGTH - 43.0]],
   })
   group.add(track.group)
   const signs = createSigns(renderer)
   ctx.signs = signs
   group.add(buildTurnout(ctx, signs).group)
+  const cat = buildCatenary(ctx, { avoid: [['main', LX_S - 9, LX_S + 9]], shedCeiling: 8.78 })
+  group.add(cat.group)
+  const depot = buildDepot(ctx)
+  group.add(depot.group)
+  group.add(buildLineside(ctx, { lxS: LX_S }).group)
+  group.add(buildTunnel(ctx).group)
+  group.add(buildHalt(ctx).group)
 
   let pxScale = 0.0011
   function update(state, dt, c) {

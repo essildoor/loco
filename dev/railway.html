@@ -40,6 +40,11 @@ const state = { points: q.get('points') === 'spur' ? 'spur' : 'main', t: 0 }
 const rw = await createRailway({ scene, renderer: r })
 scene.add(rw.group)
 window.__railway = rw
+if (q.has('debug')) { // colliders (red) and floors (green) as wire boxes
+  const add = (min, max, color) => { const b = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)); scene.add(new THREE.Box3Helper(b, color)) }
+  for (const c of rw.colliders) add(c.min, c.max, 0xff3030)
+  for (const f of rw.floors) add([f.min[0], f.y - 0.02, f.min[1]], [f.max[0], f.y + 0.02, f.max[1]], 0x30ff60)
+}
 
 // camera
 let pos = new THREE.Vector3(...num3('cam', '-290,1.0,22')), look = new THREE.Vector3(...num3('look', '-300,0.5,15'))
@@ -67,6 +72,7 @@ function loop(now) {
   if (keys.has('KeyW')) cam.position.addScaledVector(fwd, v); if (keys.has('KeyS')) cam.position.addScaledVector(fwd, -v)
   if (keys.has('KeyD')) cam.position.addScaledVector(right, v); if (keys.has('KeyA')) cam.position.addScaledVector(right, -v)
   if (keys.has('KeyE')) cam.position.y += v; if (keys.has('KeyQ')) cam.position.y -= v
+  sky.position.copy(cam.position)
   sun.target.position.copy(cam.position).addScaledVector(fwd, 30); sun.target.position.y = 0
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 200)
   state.t += dt
@@ -82,4 +88,6 @@ function loop(now) {
   requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
+// frame cost without vsync: render n frames back to back, forcing the GPU to finish each
+window.__bench = (n = 60) => { const gl = r.getContext(), px = new Uint8Array(4); r.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { rw.update(state, 0.016, { camera: cam }); r.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) } const ms = (performance.now() - t0) / n; return { ms: +ms.toFixed(2), fps: Math.round(1000 / ms), calls: r.info.render.calls, tris: r.info.render.triangles } }
 </script>

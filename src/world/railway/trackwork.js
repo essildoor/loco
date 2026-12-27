@@ -64,20 +64,21 @@ export function stations(edge, ss, l = 0, y = 0) {
 // ---- UIC 60 rail profile ---------------------------------------------------------------------------------------
 // Gauge side = -x. u: 0 .. 0.22 polished, .. 0.36 dull band edge, > 0.4 rust.
 const INCL = 1 / 40
-const tilt = (p) => [p[0] - p[1] * INCL, p[1] + p[0] * INCL - 0.0009, p[2]]
+const tilt = (p) => [p[0] - p[1] * INCL, p[1] + p[0] * INCL - 0.0009, p[2], p[3]]
+const D1 = [0.42, 0.42, 0.42], D2 = [0.55, 0.55, 0.55], D3 = [0.8, 0.8, 0.8]
 export const RAIL_PROFILE = [
-  [[-0.075, -0.172, 0.9], [0.075, -0.172, 0.9]],                                               // underside
+  [[-0.075, -0.172, 0.9, D1], [0.075, -0.172, 0.9, D1]],                                       // underside
   [[0.075, -0.172, 0.9], [0.075, -0.1605, 0.9]],                                               // foot edge (field side)
-  [[0.075, -0.1605, 0.95], [0.016, -0.1445, 0.8], [0.00825, -0.136, 0.7]],                     // foot top
-  [[0.00825, -0.136, 0.7], [0.00825, -0.060, 0.62]],                                           // web
-  [[0.00825, -0.060, 0.62], [0.0125, -0.0505, 0.6], [0.036, -0.038, 0.6]],                     // under the head
-  [[0.036, -0.038, 0.6], [0.036, -0.016, 0.52]],                                               // head side (field)
+  [[0.075, -0.1605, 0.95], [0.016, -0.1445, 0.8, D2], [0.00825, -0.136, 0.7, D1]],             // foot top
+  [[0.00825, -0.136, 0.7, D1], [0.00825, -0.060, 0.62, D1]],                                   // web
+  [[0.00825, -0.060, 0.62, D1], [0.0125, -0.0505, 0.6, D1], [0.036, -0.038, 0.6, D2]],         // under the head
+  [[0.036, -0.038, 0.6, D3], [0.036, -0.016, 0.52]],                                           // head side (field)
   [[0.036, -0.016, 0.52], [0.0345, -0.0095, 0.46], [0.029, -0.004, 0.36], [0.019, -0.001, 0.2], [0, 0, 0.04],
     [-0.019, -0.001, 0.03], [-0.029, -0.004, 0.08], [-0.0345, -0.0095, 0.13], [-0.036, -0.016, 0.2]], // running surface
-  [[-0.036, -0.016, 0.2], [-0.036, -0.038, 0.5]],                                              // gauge face
-  [[-0.036, -0.038, 0.6], [-0.0125, -0.0505, 0.6], [-0.00825, -0.060, 0.62]],
-  [[-0.00825, -0.060, 0.62], [-0.00825, -0.136, 0.7]],
-  [[-0.00825, -0.136, 0.7], [-0.016, -0.1445, 0.8], [-0.075, -0.1605, 0.95]],
+  [[-0.036, -0.016, 0.2], [-0.036, -0.038, 0.5, D3]],                                          // gauge face
+  [[-0.036, -0.038, 0.6, D2], [-0.0125, -0.0505, 0.6, D1], [-0.00825, -0.060, 0.62, D1]],
+  [[-0.00825, -0.060, 0.62, D1], [-0.00825, -0.136, 0.7, D1]],
+  [[-0.00825, -0.136, 0.7, D1], [-0.016, -0.1445, 0.8, D2], [-0.075, -0.1605, 0.95]],
   [[-0.075, -0.1605, 0.9], [-0.075, -0.172, 0.9]],
 ].map(strip => strip.map(tilt))
 
@@ -107,7 +108,7 @@ export function ballastAlong(edge, s0, s1) {
 }
 
 // ---- sleeper B70 -------------------------------------------------------------------------------------------------
-const CONC = [1.7, 1.64, 1.52], CONC_RUST = [1.4, 1.16, 0.95]
+const CONC = [1.56, 1.48, 1.34], CONC_RUST = [1.3, 1.06, 0.86]
 /** Loft trapezoid sections along x. sec: {x, wb, wt, yt, c}. Local frame: x across the track, z along it. */
 function loft(sec, yb) {
   const n = sec.length, pos = [], col = [], uv = [], idx = []
@@ -143,7 +144,7 @@ export function sleeperBody(hi = true) {
   return loft(sec, -0.40)
 }
 
-const C_PLATE = 0x1c1a19, C_CLIP = 0x4a2f20, C_SCREW = 0x3d2a1f
+const C_PLATE = 0x4a4744, C_CLIP = 0x9a6c50, C_SCREW = 0x8a6a56
 /** One W14 fastening on the side `sg` (+1 / -1) of a rail centred at x = xr. */
 export function fastening(xr, sg, hi = true) {
   const X = (d) => xr + sg * d
@@ -170,7 +171,7 @@ export function sleeperAssembly(hi) {
 }
 
 // ---- builder -----------------------------------------------------------------------------------------------------
-const CH_TRACK = 180, CH_SLEEPER = 45
+const CH_TRACK = 360, CH_SLEEPER = 45
 const _mx = new THREE.Matrix4()
 
 function chunks(a, b, size) { const out = []; for (let s = a; s < b - 1e-6; s += size) out.push([s, Math.min(b, s + size)]); return out }
@@ -219,7 +220,7 @@ export function buildPlainTrack(M, spec) {
   return { group, lod, hiGeo, loGeo }
 }
 
-const HI_DIST = 26, LO_DIST = 450
+const HI_DIST = 26, LO_DIST = 340
 export function updateTrackLod(lod, camera) {
   const x = camera.position.x, z = camera.position.z, y = camera.position.y
   for (let i = 0; i < lod.length; i++) {

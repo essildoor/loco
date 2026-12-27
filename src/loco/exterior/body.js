@@ -9,7 +9,7 @@ export const B = {
   W: 1.505, YB: 1.10, YS: 3.45, YT: 3.86, SH: 0.41, SW: 0.405, XS: 1.10,   // side wall, shoulder, roof top
   XW: 1.05, WELL_Y: 3.55, WELL_Z: 5.8, TRAY_Y: 3.66, TRAY_Z: 7.30,        // roof well, pantograph trays
   CAB_Z: 6.90, T: 0.04,                                                   // cab / machine room joint, wall thickness
-  WS_Y0: 2.27, WS_Y1: 3.36, WIN_Y0: 2.35, WIN_Y1: 3.20, WIN_Z0: 7.75, WIN_Z1: 8.55,
+  WS_Y0: 2.27, WS_Y1: 3.36, WIN_Y0: 2.35, WIN_Y1: 3.20,       // WIN_*: the window in the door leaf (the only side glazing)
   DOOR_Z0: 6.98, DOOR_Z1: 7.62, DOOR_Y0: 1.50, DOOR_Y1: 3.40, SILL_Y: 1.50, BEAM_Y: 1.38,
   // machine-room section above the side wall (from photographs of the real machine): a flat cant rail leaning in
   // from the top of the wall to the roof edge, carrying the air intake grilles; panel joints and grille bays along z
@@ -88,8 +88,6 @@ export function contour(rp) {
   for (const f of [1, 0.8, 0.6, 0.4, 0.2, 0]) { const x = xw * f; pts.push([x, zf - bow * (x / b) ** 2]) }
   return pts
 }
-/** front edge (z) of the cab side window at height y: raked parallel to the windscreen pillar */
-export function winFrontAt(y) { const rp = rowParams(y, 0); return Math.min(8.55, rp.zf - rp.bow - rp.a - T1 - 0.03) }
 /** half width of the windscreen opening at height y */
 export function glassHalfAt(y) { return rowParams(y, 0).b - XW_IN }
 /** point on the front face of cab 1 at (x, y), for things mounted on the nose */
@@ -228,7 +226,6 @@ export function buildBody() {
     if (rows[i + 1].th > 0) return 0
     const y = ymid(i)
     if (j >= J.door0 && j < J.door1 && y > B.DOOR_Y0 && y < B.DOOR_Y1) return 1
-    if (j === J.win0 && y > B.WIN_Y0 && y < B.WIN_Y1) return 1
     if (j >= J.glass && y > B.WS_Y0 && y < B.WS_Y1) return 1
     if (j >= J.pocket0 && j < J.pocket1 && y > 1.14 && y < 1.36) return 2
     if (j >= J.front && y < B.BEAM_Y) return 3
@@ -258,11 +255,9 @@ export function buildBody() {
       inner.quadTo([px, 1.36, 7.05], [W, 1.36, 7.05], [W, 1.36, 7.55], [px, 1.36, 7.55], [0, -1, 0], C.sill, 0.8, 0)
       inner.quadTo([px, 1.14, 7.05], [W, 1.14, 7.05], [W, 1.36, 7.05], [px, 1.36, 7.05], [0, 0, 1], C.sill, 0.8, 0)
       inner.quadTo([px, 1.14, 7.55], [W, 1.14, 7.55], [W, 1.36, 7.55], [px, 1.36, 7.55], [0, 0, -1], C.sill, 0.8, 0)
-      // side window: fixed pane with a central mullion (sliding half), raked front edge.
-      // DIFFERS FROM THE PROTOTYPE: the real machine has no window ahead of the door (only the door's own window);
-      // kept because the cab linings are built round this opening.
-      pane(glass, trim, (u, v) => { const y = lerp(B.WIN_Y0, B.WIN_Y1, v); return [W, y, lerp(B.WIN_Z0, winFrontAt(y), u)] }, [1, 0, 0],
-        { nu: 2, nv: 2, wu: 0.6, wv: 0.85, b: 0.045, r: 0.07, mullions: [0.5] })
+      // the cab side ahead of the door is plain skin, as on the real machine (the only side glazing is in the door
+      // leaf); one vertical panel joint where the nose moulding meets the cab side
+      trim.quadTo([W + 0.0012, B.SILL_Y, 7.947], [W + 0.0012, B.SILL_Y, 7.953], [W + 0.0012, 3.44, 7.953], [W + 0.0012, 3.44, 7.947], [1, 0, 0], C.black, 0.8, 0)
       // roof skirt top beside the pantograph tray
       paint.quadTo([B.XW, B.YT, B.CAB_Z], [B.XS, B.YT, B.CAB_Z], [B.XS, B.YT, B.TRAY_Z], [B.XW, B.YT, B.TRAY_Z], up, C.roof, 1, 0)
       paint.quadTo([B.XW, B.TRAY_Y, B.CAB_Z], [B.XW, B.YT, B.CAB_Z], [B.XW, B.YT, B.TRAY_Z], [B.XW, B.TRAY_Y, B.TRAY_Z], [-1, 0, 0], C.roof, 1, 0)

@@ -10,8 +10,7 @@
 //   neither, lit lamps show white at both ends and no beams.
 // ASSUMPTION: door ids use the loco frame for both cabs: L = the +X side, R = the -X side (`door:<cab>:<L|R>`); the
 //   door group itself carries the same `userData.control` as its two handles, so a click anywhere on the leaf works.
-// ASSUMPTION: the cab side windows are trapezoidal inside the envelope of the table (front edge raked parallel to
-//   the windscreen pillar: z = 8.53 at the bottom, 8.08 at the top), as on the real machine.
+// The cab sides have no window ahead of the door, as on the real machine: the only side glazing is in the door leaf.
 import * as THREE from 'three'
 import { Geo, mat4, tag, shell } from './exterior/geo.js'
 import { makePaint, makeMulti, makeGlass, makeDecalMaterial } from './exterior/materials.js'

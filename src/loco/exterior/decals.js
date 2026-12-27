@@ -102,7 +102,7 @@ export function buildDecals() {
     for (const s of [1, -1]) {
       const n = [s, 0, 0]
       put('num', [s * W, by + 0.055, 6.20], n, 0.085); put('uic', [s * W, by - 0.075, 6.20], n, 0.042)
-      put('cab' + ei, [s * W, 1.74, 7.90], n, 0.075)
+      put('cab' + ei, [s * W, 1.74, 7.79], n, 0.075)
       put('hv', [s * W, 3.17, 6.50], n, 0.15)
       put('lift', [s * W, 1.17, 6.80], n, 0.075); put('lift', [s * W, 1.17, 3.05], n, 0.075)
       put('sand', [s * W, by + 0.02, 6.60], n, 0.17); put('sand', [s * W, by + 0.02, 3.35], n, 0.17)

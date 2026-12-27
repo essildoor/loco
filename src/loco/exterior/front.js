@@ -245,9 +245,6 @@ export function buildFront(group, mats) {
       for (const z of [6.925, 7.685]) steel.tube([[s * W, 1.24, z], [s * (W + 0.05), 1.29, z], [s * (W + 0.05), 2.97, z], [s * W, 3.02, z]], 0.014, C.stainless, 0.28, 1, { radial: 8, seg: 24 })
       // door lamp: round fitting high on the wall behind the door
       trim.torus(0.05, 0.008, 'x', s * (W + 0.002), 3.15, 6.72, 0x9a9da0, 0.3, 1, 24, 6); trim.cyl(0.046, 0.008, 'x', s * (W + 0.003), 3.15, 6.72, 0xd8dadb, 0.25, 0.3, 20)
-      // rear-view camera pod above the side window
-      trim.box(0.045, 0.05, 0.15, s * (W + 0.02), 3.30, 8.02, C.black, 0.35, 0.1, { r: 0.016, seg: 2 })
-      trim.cyl(0.014, 0.01, 'z', s * (W + 0.024), 3.30, 7.943, 0x23262a, 0.1, 0.6, 10)
       // UIC cable sockets on the beam
       const us = new Geo(); us.push(R)
       us.cyl(0.058, 0.07, 'z', s * 0.60, 1.27, BEAM_Z + 0.035, 0x3f4245, 0.5, 0.8, 16); us.cyl(0.064, 0.014, 'z', s * 0.60, 1.27, BEAM_Z + 0.075, 0x50545a, 0.5, 0.8, 16)

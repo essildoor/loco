@@ -36,6 +36,7 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
     }
     if (id === 'mcb' && v === 1 && !(state.panto[0].contact || state.panto[1].contact)) return { text: 'The pantograph is not on the wire yet', control: 'panto', value: 1, key: 'P' }
     if (id === 'parkingBrake' && v === 0 && state.mainRes < 4.8) return { text: `Wait for air: main reservoir ${state.mainRes.toFixed(1)} / 4.8 bar` }
+    if (id === 'throttle' && v === undefined && /returned to 0/i.test(state.tractionInhibit || '')) return { text: 'Traction was locked: power lever back to 0 first, then forward again', key: 'Q' }
     if (id === 'throttle' && v === undefined && state.tractionInhibit && !/lever/i.test(state.tractionInhibit)) return { text: `Traction is locked: ${state.tractionInhibit}` }
     return null
   }
@@ -49,7 +50,8 @@ export function createGuide({ scene, camera, sim, procedures, interact, player, 
       if (c.id !== step.control) continue
       if (c.kind === 'set' && step.value !== undefined && c.value !== step.value) continue
       if (o.userData.cab && cab && o.userData.cab !== cab) continue
-      const d = centreOf(o).distanceToSquared(camera.position)
+      // the coupling meant is the one at the locomotive's end of the train, not the one nearest the player
+      const d = centreOf(o).distanceToSquared(c.id === 'coupling' ? locoRoot.position : camera.position)
       if (d < bd) { bd = d; best = o }
     }
     return best

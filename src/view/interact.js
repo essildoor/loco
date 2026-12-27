@@ -73,6 +73,9 @@ export function createInteract({ camera, dom, sim, getCab, handlers }) {
     if (c.kind === 'lever' || c.kind === 'multi') { apply(it.object, e.deltaY < 0 ? 1 : -1); e.preventDefault() }
   }, { passive: false })
 
+  /** operate what the crosshair is on (tests, and keys that stand in for a click) */
+  it.use = (dir = 1) => { if (it.object) apply(it.object, dir); return !!it.object }
+
   let acc = 0
   it.update = (dt, allowCab) => {
     if (it.held && it.held.userData.control.kind === 'lever') {

@@ -54,7 +54,8 @@ async function start() {
   // ---- simulation ----------------------------------------------------------------------------------------------
   const simMod = await part('sim', () => import('./sim/loco.js'))
   const procedures = await part('procedures', () => import('./sim/procedures.js'))
-  const sim = simMod ? new simMod.LocoSim() : stubSim()
+  // `?at=<s>` (testing): start on the main line with the locomotive's centre at s, the train behind it
+  const sim = simMod ? new simMod.LocoSim(Q.has('at') ? { start: { edge: 'main', s: num('at') } } : {}) : stubSim()
   const state = sim.state
   // Owner, 2026-12-27: the Sifa (vigilance device) starts isolated; the switch on the cab rear wall turns it on.
   // `?sifa=on` starts with it active.
@@ -287,7 +288,7 @@ async function start() {
     panto() { scenarios.battery(); sim.set('panto', 1, 1); ff(30) },
     live() { scenarios.panto(); sim.set('mcb', 1, 1); ff(90) },
     ready() {
-      scenarios.live(); sim.set('headlights', 1, 1); sim.setPoints('spur'); sim.set('reverser', 1, 1)
+      scenarios.live(); sim.set('headlights', 1, 1); if (state.pos.edge === 'spur') sim.setPoints('spur'); sim.set('reverser', 1, 1)
       sim.set('parkingBrake', 0, 1); sim.set('trainBrake', 0, 1); sim.set('locoBrake', 0, 1); ff(10)
     },
     run(seconds = 40, throttle = 0.5) {

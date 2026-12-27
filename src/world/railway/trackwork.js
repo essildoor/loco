@@ -1,7 +1,7 @@
 // Plain track: ballast bed, B70 concrete sleepers with W14 fastenings (Skl 14 clamps), UIC 60 rails.
 // Vertical datum: rail top y = 0, formation y = -0.60.
 import * as THREE from 'three'
-import { trackPose, MAIN_LENGTH, SPUR_LENGTH, GAUGE } from '../../sim/track.js'
+import { TUNNELS, trackPose, MAIN_LENGTH, SPUR_LENGTH, GAUGE } from '../../sim/track.js'
 import { sweep, merge, box, cyl, rod, mesh, instanced, poseMatrix, paint } from './util.js'
 
 export const RAIL_H = 0.172
@@ -13,7 +13,8 @@ export const SLEEPER_PITCH = 0.60
 
 /** Track pose that also runs on past both ends of an edge (tunnel bore, rails behind the buffer stops). */
 export function pose(edge, s) {
-  const L = edge === 'main' ? MAIN_LENGTH : SPUR_LENGTH
+  if (edge === 'main') return trackPose(edge, s)                    // the main line is a loop: s wraps
+  const L = SPUR_LENGTH
   if (s >= 0 && s <= L) return trackPose(edge, s)
   const e = trackPose(edge, s < 0 ? 0 : L), d = s < 0 ? s : s - L
   return { x: e.x + Math.cos(e.h) * d, z: e.z + Math.sin(e.h) * d, h: e.h, k: 0 }
@@ -28,6 +29,31 @@ export function offsetPoint(edge, s, l, out = {}) {
 
 // ---- constant-curvature intervals of an edge (found by scanning; the layout does not export its segments) --------
 const _intervals = {}
+// ---- daylight inside the tunnels (see tunnelize in materials.js) --------------------------------------------------
+const PORTALS = TUNNELS.flatMap(t => [trackPose('main', t.s0), trackPose('main', t.s1)])
+export const DAY_REACH = 45
+/** Daylight factor at a depth d (m) inside a bore: 1 at the mouth, 0 from 45 m in. */
+export const dayOfDepth = (d) => d <= 0 ? 1 : d >= DAY_REACH ? 0 : (1 - d / DAY_REACH) ** 2
+/** The same for a point known to be inside a tunnel, from its distance to the nearest portal. */
+export function dayAt(x, z) { let m = 0; for (const p of PORTALS) { const d = Math.hypot(x - p.x, z - p.z); if (d < DAY_REACH) m = Math.max(m, dayOfDepth(d)) } return m }
+/** Give a geometry inside a tunnel its per-vertex `day` attribute (m = world matrix of the geometry, if any). */
+export function addDay(geo, fn = null) {
+  const pos = geo.attributes.position, a = new Float32Array(pos.count)
+  let any = false
+  for (let i = 0; i < pos.count; i++) { a[i] = fn ? fn(i) : dayAt(pos.getX(i), pos.getZ(i)); if (a[i] > 0) any = true }
+  if (any) geo.setAttribute('day', new THREE.BufferAttribute(a, 1))
+  return geo
+}
+/** A copy of an instanced geometry (sharing its buffers) with a per-instance `day`. Returns geo itself when all are 0. */
+export function withInstanceDay(geo, days) {
+  if (!days.some(d => d > 0)) return geo
+  const g = new THREE.BufferGeometry()
+  for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k])
+  g.setIndex(geo.index); g.boundingSphere = geo.boundingSphere; g.boundingBox = geo.boundingBox
+  g.setAttribute('day', new THREE.InstancedBufferAttribute(new Float32Array(days), 1))
+  return g
+}
+
 export function intervals(edge) {
   if (_intervals[edge]) return _intervals[edge]
   const L = edge === 'main' ? MAIN_LENGTH : SPUR_LENGTH, out = []
@@ -182,45 +208,51 @@ function chunks(a, b, size) { const out = []; for (let s = a; s < b - 1e-6; s +=
  */
 export function buildPlainTrack(M, spec) {
   const group = new THREE.Group(); group.name = 'track'
-  // rails and ballast, chunked for frustum culling
+  const far = []                                                    // chunks that are switched off beyond FAR_DIST
+  const addFar = (m) => { m.geometry.computeBoundingSphere(); const c = m.geometry.boundingSphere; far.push({ m, cx: c.center.x, cz: c.center.z, r: c.radius }); group.add(m) }
+  // rails and ballast, chunked for frustum culling. A trailing `true` = inside a tunnel (materials blind to daylight)
   const railChunks = new Map()
-  for (const [edge, s0, s1, l] of spec.rails) {
+  for (const [edge, s0, s1, l, dark] of spec.rails) {
     for (const [a, b] of chunks(s0, s1, CH_TRACK)) {
-      const key = edge + Math.floor((a + 1e-3) / CH_TRACK)
-      if (!railChunks.has(key)) railChunks.set(key, [])
-      railChunks.get(key).push(railAlong(edge, a, b, l, { caps: true }))
+      const key = edge + Math.floor((a + 1e-3) / CH_TRACK) + (dark ? 'd' : '')
+      if (!railChunks.has(key)) railChunks.set(key, { parts: [], dark })
+      railChunks.get(key).parts.push(railAlong(edge, a, b, l, { caps: edge === 'spur' }))
     }
   }
-  for (const [key, parts] of railChunks) group.add(mesh(merge(parts), M.rail, { name: 'rails-' + key }))
-  for (const [edge, s0, s1] of spec.ballast) for (const [a, b] of chunks(s0, s1, CH_TRACK)) {
-    group.add(mesh(ballastAlong(edge, a, b), M.ballast, { cast: false, name: 'ballast' }))
+  for (const [key, c] of railChunks) { const g = merge(c.parts); if (c.dark) addDay(g); addFar(mesh(g, c.dark ? M.railDark : M.rail, { name: 'rails-' + key })) }
+  for (const [edge, s0, s1, dark] of spec.ballast) for (const [a, b] of chunks(s0, s1, CH_TRACK)) {
+    const g = ballastAlong(edge, a, b); if (dark) addDay(g)
+    addFar(mesh(g, dark ? M.ballastDark : M.ballast, { cast: false, name: 'ballast' }))
   }
   // sleepers
   const hiGeo = sleeperAssembly(true), loGeo = sleeperAssembly(false)
   const lod = []
-  for (const [edge, s0, s1] of spec.sleepers) {
-    const first = Math.ceil(s0 / SLEEPER_PITCH) * SLEEPER_PITCH
+  for (const [edge, s0, s1, dark] of spec.sleepers) {
+    const first = Math.ceil(s0 / SLEEPER_PITCH - 1e-6) * SLEEPER_PITCH
     for (const [a, b] of chunks(first, s1, CH_SLEEPER)) {
-      const mats = []
+      const mats = [], days = []
       let cx = 0, cz = 0
       for (let s = a; s < b - 1e-6; s += SLEEPER_PITCH) {
         const p = pose(edge, s)
         // sleeper local x = across the track = world "right", local z = along
         mats.push(poseMatrix(p.x, 0, p.z, p.h + Math.PI / 2, new THREE.Matrix4()))
         cx += p.x; cz += p.z
+        if (dark) days.push(dayAt(p.x, p.z))
       }
       if (!mats.length) continue
       cx /= mats.length; cz /= mats.length
-      const hi = instanced(hiGeo, M.concrete, mats, { name: 'sleepers-hi' }), lo = instanced(loGeo, M.concrete, mats, { name: 'sleepers-lo' })
+      const mat = dark ? M.concreteDark : M.concrete
+      const hi = instanced(dark ? withInstanceDay(hiGeo, days) : hiGeo, mat, mats, { name: 'sleepers-hi' }), lo = instanced(dark ? withInstanceDay(loGeo, days) : loGeo, mat, mats, { name: 'sleepers-lo' })
       hi.visible = false
       group.add(hi, lo)
       lod.push({ hi, lo, cx, cz, r: (b - a) / 2 })
     }
   }
+  lod.far = far
   return { group, lod, hiGeo, loGeo }
 }
 
-const HI_DIST = 26, LO_DIST = 340
+const HI_DIST = 26, LO_DIST = 340, FAR_DIST = 3200
 export function updateTrackLod(lod, camera) {
   const x = camera.position.x, z = camera.position.z, y = camera.position.y
   for (let i = 0; i < lod.length; i++) {
@@ -229,4 +261,6 @@ export function updateTrackLod(lod, camera) {
     c.hi.visible = hi
     c.lo.visible = !hi && d < LO_DIST + 8 * y
   }
+  const far = lod.far
+  for (let i = 0; i < far.length; i++) { const c = far[i]; c.m.visible = Math.hypot(c.cx - x, c.cz - z) - c.r < FAR_DIST }
 }

@@ -85,11 +85,14 @@ export function prism(poly, z0, z1, color = 0xffffff, uvScale = 1) {
 
 /** Merge parts (arrays may be nested) into one geometry. All parts must come from the helpers above. */
 export function merge(parts) {
-  const flat = parts.flat(Infinity).filter(Boolean).map(g => {
+  const all = parts.flat(Infinity).filter(Boolean)
+  const withDay = all.some(g => g.attributes.day)          // per-vertex daylight of tunnel geometry survives the merge
+  const flat = all.map(g => {
+    if (withDay && !g.attributes.day) g.setAttribute('day', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1))
     if (!g.attributes.color) paint(g, 0xffffff)
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
     if (!g.attributes.normal) g.computeVertexNormals()
-    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k)
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color', 'day'].includes(k)) g.deleteAttribute(k)
     return g.index ? g : toIndexed(g)
   })
   const out = mergeGeometries(flat, false)
@@ -257,3 +260,29 @@ export function gridSurface(rows, worldUV) {
   g.computeVertexNormals()
   return g
 }
+
+// ---- walkable strips and blocking lines for rotated things (the contract wants axis-aligned boxes) -----------------
+/** Floors for a straight strip: centre line from (ax, az) to (bx, bz), `width` wide, top at y. Overlapping squares. */
+export function stripFloors(floors, ax, az, bx, bz, width, y) {
+  const len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / (len || 1), uz = (bz - az) / (len || 1)
+  const e = (width / 2) / (Math.abs(ux) + Math.abs(uz))            // half side of a square that stays inside the strip
+  if (Math.abs(ux) > 0.9995 || Math.abs(uz) > 0.9995) {             // axis-aligned: one exact box
+    const hx = Math.abs(ux) > 0.5 ? 0 : width / 2, hz = Math.abs(ux) > 0.5 ? width / 2 : 0
+    floors.push({ min: [Math.min(ax, bx) - hx, Math.min(az, bz) - hz], max: [Math.max(ax, bx) + hx, Math.max(az, bz) + hz], y })
+    return
+  }
+  const n = Math.max(1, Math.ceil((len - 2 * e) / e))
+  for (let i = 0; i <= n; i++) { const t = e + (len - 2 * e) * i / n, cx = ax + ux * t, cz = az + uz * t; floors.push({ min: [cx - e, cz - e], max: [cx + e, cz + e], y }) }
+}
+/** A blocking line (wall, railing, truss) from (ax, az) to (bx, bz) as a chain of small boxes. */
+export function lineColliders(colliders, ax, az, bx, bz, y0, y1, r = 0.15) {
+  const len = Math.hypot(bx - ax, bz - az)
+  if (Math.abs(bx - ax) < 0.01 || Math.abs(bz - az) < 0.01) { colliders.push({ min: [Math.min(ax, bx) - r, y0, Math.min(az, bz) - r], max: [Math.max(ax, bx) + r, y1, Math.max(az, bz) + r] }); return }
+  const n = Math.max(1, Math.ceil(len / 0.6))
+  for (let i = 0; i < n; i++) {
+    const x0 = ax + (bx - ax) * i / n, x1 = ax + (bx - ax) * (i + 1) / n, z0 = az + (bz - az) * i / n, z1 = az + (bz - az) * (i + 1) / n
+    colliders.push({ min: [Math.min(x0, x1) - r, y0, Math.min(z0, z1) - r], max: [Math.max(x0, x1) + r, y1, Math.max(z0, z1) + r] })
+  }
+}
+/** Give every vertex the same colour multiplier [r, g, b] (after paint / box, for textured materials). */
+export function tint(g, t) { const c = g.attributes.color; for (let i = 0; i < c.count; i++) c.setXYZ(i, t[0], t[1], t[2]); return g }

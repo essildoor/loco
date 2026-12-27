@@ -31,12 +31,19 @@ scene.add(sky)
 const sun = new THREE.DirectionalLight(0xffe6c4, 4.2); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096)
 Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 400 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03
 scene.add(sun, sun.target)
+// night=1: almost no daylight (as the coordinator does deep inside a tunnel); spot=1: a headlamp-like spot at the camera
+if (q.has('night')) { sun.intensity = 0.02; scene.environmentIntensity = 0.01; sky.visible = false; scene.background = new THREE.Color(0x020203) }
+let spot = null
+if (q.has('spot')) { spot = new THREE.SpotLight(0xfff1d6, 2600, 260, 0.42, 0.5, 1.6); scene.add(spot, spot.target) }
 if (q.get('flat') !== '0') {
   const g = new THREE.Mesh(new THREE.PlaneGeometry(14000, 6000), new THREE.MeshStandardMaterial({ color: 0x5d5340, roughness: 1 }))
   g.rotation.x = -Math.PI / 2; g.position.set(2300, -0.60, -100); g.receiveShadow = true; scene.add(g)
 }
 
-const state = { points: q.get('points') === 'spur' ? 'spur' : 'main', t: 0 }
+const state = { points: q.get('points') === 'spur' ? 'spur' : 'main', t: 0, pos: { edge: 'spur', s: 78 } }
+// loco=main:5800 puts a (pretend) locomotive there for things that react to it; v=<m/s> moves it
+let locoS = q.has('loco') ? +q.get('loco').split(':')[1] : null; const locoV = +(q.get('v') ?? 0)
+if (locoS !== null) state.pos = { edge: 'main', s: locoS }
 const rw = await createRailway({ scene, renderer: r })
 scene.add(rw.group)
 window.__railway = rw
@@ -75,7 +82,9 @@ function loop(now) {
   sky.position.copy(cam.position)
   sun.target.position.copy(cam.position).addScaledVector(fwd, 30); sun.target.position.y = 0
   sun.position.copy(sun.target.position).addScaledVector(sunDir, 200)
+  if (spot) { spot.position.copy(cam.position); spot.position.y -= 0.9; spot.target.position.copy(cam.position).addScaledVector(fwd, 60) }
   state.t += dt
+  if (locoS !== null) { locoS += locoV * dt; state.pos = { edge: 'main', s: ((locoS % 15190.127) + 15190.127) % 15190.127 } }
   rw.update(state, dt, { camera: cam })
   r.render(scene, cam)
   frames++; tAcc += dt

@@ -64,9 +64,10 @@ function galvTexture() {
 export async function createMaterials(renderer) {
   const loader = new THREE.TextureLoader()
   const aniso = Math.min(16, renderer?.capabilities?.getMaxAnisotropy?.() ?? 8)
-  const [ballastT, concreteT, wallT, paversT, corrT] = await Promise.all([
+  const [ballastT, concreteT, wallT, paversT, corrT, masonryT, liningT, timberT] = await Promise.all([
     pbr(loader, 'gravel_stones', '2k', aniso), pbr(loader, 'concrete_floor_worn_001', '1k', aniso),
     pbr(loader, 'concrete_wall_008', '1k', aniso), pbr(loader, 'concrete_pavers', '1k', aniso), pbr(loader, 'corrugated_iron_03', '1k', aniso),
+    pbr(loader, 'stone_brick_wall_001', '1k', aniso), pbr(loader, 'rough_concrete', '1k', aniso), pbr(loader, 'weathered_planks', '1k', aniso),
   ])
   const rail = railTextures()
   const galv = galvTexture()
@@ -91,9 +92,58 @@ export async function createMaterials(renderer) {
   M.dark = new THREE.MeshBasicMaterial({ color: 0x030303 })                                       // tunnel end, groove bottoms
   // Wires: constant minimum on-screen width so they never alias away (see catenary.js).
   M.wire = wireMaterial(0x2b2a28)
+  // round 2: structures
+  M.masonry = std({ ...masonryT, vertexColors: true, roughness: 1, normalScale: new THREE.Vector2(1.4, 1.4) })   // uv in metres / 2.5
+  M.timber = std({ ...timberT, vertexColors: true, roughness: 1 })                                               // uv in metres / 2.0
+  M.bridgeSteel = std({ map: rivetTexture(), vertexColors: true, roughness: 0.62, metalness: 0.3 })              // uv in metres / 0.5 (rivet rows)
+  // Tunnels: nothing inside may be lit by the sky (see tunnelize)
+  M.lining = tunnelize(std({ ...liningT, vertexColors: true, roughness: 0.95, normalScale: new THREE.Vector2(0.7, 0.7), side: THREE.DoubleSide }))   // uv metres / 3
+  M.railDark = tunnelize(M.rail.clone()); M.ballastDark = tunnelize(M.ballast.clone()); M.concreteDark = tunnelize(M.concrete.clone())
+  M.steelDark = tunnelize(M.steel.clone()); M.wallDark = tunnelize(M.wall.clone()); M.paintDark = tunnelize(M.paint.clone()); M.slabDark = tunnelize(M.slab.clone())
+  M.wireDark = tunnelize(wireMaterial(M.wire.color.getHex()), 'wire'); M.wireDark.userData.px = M.wire.userData.px
   M.lampOn = (color, intensity = 2.5) => std({ color: 0x111111, emissive: color, emissiveIntensity: intensity, roughness: 0.4 })
   M.lampGlass = std({ color: 0xdadfd8, roughness: 0.3, emissive: 0xfff2d0, emissiveIntensity: 0.0 })
   return M
+}
+
+/** Painted riveted steel: one 0.5 m tile with a row of rivet heads along two edges. */
+function rivetTexture() {
+  const r = rng(31)
+  return canvasTexture(128, 128, (g, w, h) => {
+    g.fillStyle = '#9a9d98'; g.fillRect(0, 0, w, h)
+    for (let i = 0; i < 700; i++) { const v = 130 + r() * 50 | 0; g.fillStyle = `rgba(${v},${v + 2},${v - 2},0.3)`; const s = 2 + r() * 7; g.fillRect(r() * w, r() * h, s, s * (0.5 + r())) }
+    for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(110,70,40,${0.05 + r() * 0.12})`; g.fillRect(r() * w, r() * h, 2 + r() * 3, 10 + r() * 40) }   // rust runs
+    for (const y of [12, h - 12]) for (let x = 16; x < w; x += 32) {
+      g.fillStyle = 'rgba(40,42,40,0.55)'; g.beginPath(); g.arc(x + 1.5, y + 1.5, 6, 0, 7); g.fill()
+      g.fillStyle = '#b3b6b0'; g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.fill()
+      g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.arc(x - 1.5, y - 1.5, 2.2, 0, 7); g.fill()
+    }
+  }, { repeat: true })
+}
+
+/**
+ * Make a standard material blind to daylight for use inside a tunnel. A vertex (or instance) attribute `day`
+ * (1 at a portal mouth ... 0 inside; a geometry without it reads 0) scales the sun, the ambient and hemisphere light,
+ * the environment and the fog, so only spot and point lights (headlamps, lamps) reach the surface further in.
+ */
+export function tunnelize(m, key = '') {
+  const prev = m.onBeforeCompile
+  m.onBeforeCompile = (sh, r) => {
+    prev?.call(m, sh, r)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float day;\nvarying float vDay;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDay = day;')
+    const begin = THREE.ShaderChunk.lights_fragment_begin
+      .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= vDay;')
+      .replace('vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', 'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) * vDay;')
+      .replace(/irradiance \+= (getHemisphereLightIrradiance\([^;]*\));/, 'irradiance += $1 * vDay;')
+      .replace(/irradiance \+= (getLightProbeIrradiance\([^;]*\));/, 'irradiance += $1 * vDay;')
+    if (begin === THREE.ShaderChunk.lights_fragment_begin) console.warn('railway: tunnel light patch did not apply')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDay;')
+      .replace('#include <lights_fragment_begin>', begin)
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( USE_ENVMAP ) && defined( RE_IndirectDiffuse )\n iblIrradiance *= vDay;\n#endif\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\n radiance *= vDay;\n#endif')
+      .replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace('fogColor, fogFactor )', 'fogColor, fogFactor * vDay )'))
+  }
+  m.customProgramCacheKey = () => 'tunnel' + key
+  return m
 }
 
 /**

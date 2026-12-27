@@ -35,7 +35,7 @@ import { D, TYPES, makeInterior, makeLamps, makeCoachGlass } from './coaches/kit
 import { buildShell, buildDoor, buildTrim } from './coaches/body.js'
 import { bogieGeo, wheelsetGeo } from './coaches/bogie.js'
 import { bellowsGeo, pipesGeo, couplingGeo, TAIL, GANGWAY } from './coaches/ends.js'
-import { buildInterior, slidingLeafGeo, toiletLeafGeo, lidGeo, alarmHandleGeo, DOORH } from './coaches/interior.js'
+import { buildInterior, slidingLeafGeo, toiletLeafGeo, lidGeo, alarmHandleGeo, doorLiningGeo, DOORH } from './coaches/interior.js'
 import { seatGeo, trayGeo, seatMatrix, trayMatrix, SEATLOOK, SEATREF } from './coaches/seat.js'
 import { F, ZI, EYE, outerDoors } from './coaches/layout.js'
 import { makeAtlas, buildDecals, buildLamps } from './coaches/lettering.js'
@@ -75,7 +75,7 @@ export async function createCoaches() {
   const group = new THREE.Group(); group.name = 'rake'
   const atlas = makeAtlas(RAKE_SPEC, ROUTE), signs = makeSignAtlas(), info = makeInfoScreens(RAKE_SPEC, ROUTE)
   const inner = makeInterior(signs.tex)
-  const uDoor = [{ value: new THREE.Vector4() }, { value: new THREE.Vector4() }]
+  const uDoor = [{ value: new THREE.Vector4() }, { value: new THREE.Vector4() }], doorMat = uDoor.map(u => inner.door(u))
   const mats = {
     paint: makePaint(),
     trim: makeMulti({ amt: 0.08, low: 0.2 }),
@@ -103,7 +103,7 @@ export async function createCoaches() {
     coupling: [couplingGeo(false).geometry(), couplingGeo(true).geometry()], hit: new THREE.BoxGeometry(0.7, 0.5, 0.5),
     seat: { 1: [seatGeo(1).geometry(), seatGeo(1, true).geometry()], 2: [seatGeo(2).geometry(), seatGeo(2, true).geometry()] }, tray: { 1: trayGeo(1).geometry(), 2: trayGeo(2).geometry() },
     leaf: slidingLeafGeo(0.86).geometry(), leafW: slidingLeafGeo(0.84).geometry(), gleaf: slidingLeafGeo(2 * GANGWAY.hw + 0.06, DOORH + 0.01).geometry(),
-    tleaf: {}, lid: lidGeo().geometry(), alarm: alarmHandleGeo().geometry(),
+    tleaf: {}, doorLining: doorLiningGeo().geometry(), lid: lidGeo().geometry(), alarm: alarmHandleGeo().geometry(),
     stream: new THREE.CylinderGeometry(0.004, 0.005, 0.085, 6), spot: new THREE.PlaneGeometry(0.07, 0.045).rotateX(Math.PI / 2), ind: new THREE.PlaneGeometry(0.06, 0.03).rotateY(-Math.PI / 2),
   }
   const mk = (geom, mat, parent, name, cast = true) => { const m = new THREE.Mesh(geom, mat); m.castShadow = cast; m.receiveShadow = true; if (name) m.name = name; parent.add(m); return m }
@@ -150,6 +150,7 @@ export async function createCoaches() {
     const trayT = new Float32Array(withTray.length), trayGoal = new Float32Array(withTray.length)
     const ig = shell(mk(K.glassG, inner.glass, det, 'interiorGlass', false)); ig.renderOrder = 4
     shell(mk(K.signsG, inner.signs, det, 'signs', false))
+    shell(mk(G.doorLining, doorMat[spec.flip ? 1 : 0], det, 'doorLinings', false)).frustumCulled = false
     // passenger information screens: this coach's tile of the canvas
     {
       const [u0, u1, v0, v1] = info.uv(i), pos = [], uv = [], nor = [], idx = []
@@ -216,16 +217,15 @@ export async function createCoaches() {
       if (h.op === 'bench') hitBox(hits, h.pos, h.size, seatCtl(0, true)).userData.seat = seatData(h.seat.x, h.seat.z, h.seat.f, 0.12)
       else hitBox(hits, h.pos, h.size, CTL[h.op], { type: h.op, coach: i })
     }
-    const spots = K.lampsFirst.map((l, n) => {
-      const q = mk(G.spot, mats.lamp, det, 'readingLamp', false); q.position.set(l.x, l.y, l.z); q.visible = false; fixed(q)
+    // reading lamps and emergency brake handles: one instanced mesh each
+    const lampAt = K.lampsFirst, lampOn = new Uint8Array(lampAt.length)
+    const spots = new THREE.InstancedMesh(G.spot, mats.lamp, Math.max(1, lampAt.length)); spots.name = 'readingLamps'; spots.count = lampAt.length; spots.frustumCulled = false; spots.visible = false; det.add(spots)
+    lampAt.forEach((l, n) => {
+      spots.setMatrixAt(n, _m.makeScale(0, 0, 0).setPosition(l.x, l.y, l.z))
       hitBox(hits, [l.x, l.y - 0.02, l.z], [0.16, 0.07, 0.16], CTL.lamp, { type: 'lamp', coach: i, index: n })
-      return q
     })
-    const handles = K.alarms.map(a => {
-      const h = shell(mk(G.alarm, inner.solid, det, 'emergencyBrakeHandle', false)); h.position.set(a.x, a.y, a.z); h.rotation.order = 'YXZ'; h.rotation.y = a.ez > 0 ? Math.PI : 0
-      hitBox(hits, [a.x, a.y - 0.07, a.z - a.ez * 0.03], [0.2, 0.26, 0.12], CTL.alarm)
-      return h
-    })
+    const handles = new THREE.InstancedMesh(G.alarm, inner.solid, Math.max(1, K.alarms.length)); handles.name = 'emergencyBrakeHandles'; handles.count = K.alarms.length; handles.frustumCulled = false; shell(handles); det.add(handles)
+    for (const a of K.alarms) hitBox(hits, [a.x, a.y - 0.07, a.z - a.ez * 0.03], [0.2, 0.26, 0.12], CTL.alarm)
 
     // doors
     const doors = { left: [], right: [] }, leaves = []
@@ -278,7 +278,7 @@ export async function createCoaches() {
     }
     coaches.push({ group: g, bogies, length: LENGTH, doors, type: T.code, order: spec.order, walk })
     colliders.push({ min: [-1.45, 0, -D.HB], max: [1.45, 4.1, D.HB] })
-    rig.push({ g, leaves, wheels, bogies, bellows, det, seats, cls, trays, withTray, seatM, trayT, trayGoal, trayBusy: 0, autos, wc, spots, handles, near: null })
+    rig.push({ g, leaves, wheels, bogies, bellows, det, seats, cls, trays, withTray, seatM, trayT, trayGoal, trayBusy: 0, autos, wc, spots, lampAt, lampOn, lamps: 0, handles, alarms: K.alarms, alarm: -1, near: null })
   })
 
   let wheelAngle = 0, lit = 0, first = true, ins = 0, infoT = 0, flash = 0, prevL = 0, prevR = 0, closeL = 0, closeR = 0
@@ -293,7 +293,12 @@ export async function createCoaches() {
     const wc = r.wc
     switch (op.type) {
       case 'tray': r.trayGoal[op.index] = r.trayGoal[op.index] > 0.5 ? 0 : 1; r.trayBusy = 1; emit('tableFold', { coach: op.coach }); break
-      case 'lamp': r.spots[op.index].visible = !r.spots[op.index].visible; break
+      case 'lamp': {
+        const on = r.lampOn[op.index] = r.lampOn[op.index] ? 0 : 1, l = r.lampAt[op.index], k = on ? 1 : 0
+        r.spots.setMatrixAt(op.index, _m.makeScale(k, k, k).setPosition(l.x, l.y, l.z)); r.spots.instanceMatrix.needsUpdate = true
+        r.lamps += on ? 1 : -1; r.spots.visible = r.lamps > 0
+        break
+      }
       case 'toiletDoor':
         if (wc.locked) return { ok: false, reason: 'The toilet is locked' }
         wc.a.goal = wc.a.goal > 0.5 ? 0 : 1; emit('coachDoor', { open: wc.a.goal > 0.5, kind: 'toilet' }); break
@@ -323,7 +328,8 @@ export async function createCoaches() {
     // count for little, in the dark they are everything; inside a coach it is set for the coach
     const day = Math.min(1, Math.max(0, ctx?.daylight ?? 1)), inside = pl0.coach >= 0 ? 1 : 0
     ins = first ? inside : ins + Math.min(Math.max(inside - ins, -dt * 2.5), dt * 2.5)
-    U.uLit.value = lit * (1.7 * (1 - 0.75 * day) * (1 - ins) + (0.50 - 0.22 * day) * ins)
+    U.uLit.value = lit * (1.7 * (1 - 0.75 * day) * (1 - ins) + (0.66 - 0.38 * day) * ins)
+    U.uWarm.value = 1 - day
     U.uLamp.value = lit * (16 * (1 - 0.75 * day) * (1 - ins) + 2.6 * ins)
     U.uFill.value = day * (0.05 + 0.27 * ins)
     U.uAmb.value = 0.2 + 0.12 * ins
@@ -407,7 +413,11 @@ export async function createCoaches() {
         const inCab = dc === 0 && pl0.coach >= 0 && Math.abs(px - wc.cx) < wc.hx && Math.abs(pz - wc.cz) < wc.hz
         wc.light.visible = lit > 0.5 && (wc.locked || inCab)
       }
-      for (let k = 0; k < r.handles.length; k++) r.handles[k].rotation.x = -0.8 * alarm
+      if (r.alarm !== alarm) {
+        r.alarm = alarm
+        for (let k = 0; k < r.alarms.length; k++) { const a = r.alarms[k]; _p.set(a.x, a.y, a.z); _q.setFromEuler(_e.set(-0.8 * alarm, a.ez > 0 ? Math.PI : 0, 0)); r.handles.setMatrixAt(k, _m.compose(_p, _q, _one)) }
+        r.handles.instanceMatrix.needsUpdate = true
+      }
     }
     first = false
   }

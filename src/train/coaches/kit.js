@@ -189,26 +189,32 @@ export const bx = (g, sx, sy, sz, x, y, z, col, rough = 0.6, metal = 0, o) => g.
  *      u: the shared uniforms }
  */
 export function makeInterior(signTex) {
-  const u = { uLit: { value: 0 }, uLamp: { value: 0 }, uFill: { value: 0 }, uAmb: { value: 0.2 } }
-  const make = (kind, opt) => {
+  const u = { uLit: { value: 0 }, uLamp: { value: 0 }, uFill: { value: 0 }, uAmb: { value: 0.2 }, uWarm: { value: 0 } }
+  const DOORMOVE = /* glsl */`
+        if (pbr.y > 0.5) {
+          float dsx = pbr.y < 2.5 ? 1.0 : -1.0, dez = (pbr.y < 1.5 || (pbr.y > 2.5 && pbr.y < 3.5)) ? 1.0 : -1.0;
+          vec2 dd = dsx > 0.0 ? uDoor.xy : uDoor.zw;
+          transformed.x += dsx * dd.x; transformed.z -= dez * dd.y;
+        }`
+  const make = (kind, opt, uDoor) => {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, ...opt })
     m.userData.u = u
     m.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, u)
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLn = normal;')
+      Object.assign(sh.uniforms, u); if (uDoor) sh.uniforms.uDoor = uDoor
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 pbr;\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;' + (uDoor ? '\nuniform vec4 uDoor;' : ''))
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLn = normal;' + (uDoor ? DOORMOVE : ''))
         .replace('#include <project_vertex>', /* glsl */`#include <project_vertex>
           { vec4 lp = vec4(transformed, 1.0);
           #ifdef USE_INSTANCING
             lp = instanceMatrix * lp; vLn = mat3(instanceMatrix) * normal;
           #endif
             vLxy = lp.xy; }`)
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;\nuniform float uLit;\nuniform float uLamp;\nuniform float uFill;\nuniform float uAmb;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPbr;\nvarying vec3 vLn;\nvarying vec2 vLxy;\nuniform float uLit;\nuniform float uLamp;\nuniform float uFill;\nuniform float uAmb;\nuniform float uWarm;')
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(vPbr.x, 0.05, 1.0);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = 0.0;')
         .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
           {
-            float lamp = ${kind === 'glass' ? '0.0' : 'step(1.5, vPbr.y)'}, band = step(2.5, vPbr.y);
+            float lamp = ${kind === 'glass' || kind === 'door' ? '0.0' : 'step(1.5, vPbr.y)'}, band = step(2.5, vPbr.y);
             vec3 ln = normalize(vLn);
             float up = ln.y * 0.5 + 0.5, h = vLxy.y - ${D.FLOOR.toFixed(2)}, ax = abs(vLxy.x);
             float low = smoothstep(-0.02, 0.5, h);
@@ -216,13 +222,13 @@ export function makeInterior(signTex) {
             // what the seats, the racks and the corners take away (the cross-section is the same along the coach)
             float under = mix(0.5, 1.0, max(smoothstep(0.0, 0.55, h), 1.0 - smoothstep(0.26, 0.42, ax)));
             float rack = mix(0.8, 1.0, max(1.0 - smoothstep(0.85, 1.0, ax), max(smoothstep(1.66, 1.80, h), 1.0 - smoothstep(1.2, 1.6, h))));
-            float top = mix(1.0, 0.78, smoothstep(1.75, 2.2, h) * (1.0 - up));
+            float top = mix(1.0, 0.92, smoothstep(1.75, 2.2, h) * (1.0 - up));
             float occ = under * rack * top;
-            vec3 lampLight = uLit * (0.42 + 0.58 * up) * mix(0.72, 1.0, low) * occ * vec3(1.0, 0.93, 0.82);
+            vec3 lampLight = uLit * (0.62 + 0.38 * up) * mix(0.72, 1.0, low) * occ * mix(vec3(1.0, 0.97, 0.91), vec3(1.0, 0.88, 0.72), uWarm);
             // daylight comes in sideways through the windows: more on what faces the nearer wall or up, and near the walls
             float toWin = clamp(-ln.x * sign(vLxy.x) * 0.5 + 0.5, 0.0, 1.0);
-            vec3 dayLight = uFill * (0.45 + 0.3 * up + 0.35 * (1.0 - toWin)) * mix(0.7, 1.25, side) * mix(0.6, 1.0, low) * occ * vec3(0.94, 0.97, 1.0);
-            vec3 glow = mix(vec3(1.0, 0.95, 0.86), mix(vec3(0.74, 0.92, 0.90) * 0.26, vec3(1.0, 0.66, 0.22) * 0.5, step(3.5, vPbr.y)), band) * uLamp;
+            vec3 dayLight = uFill * (0.55 + 0.2 * up + 0.35 * (1.0 - toWin)) * mix(0.7, 1.25, side) * mix(0.6, 1.0, low) * occ * vec3(0.94, 0.97, 1.0);
+            vec3 glow = mix(mix(vec3(1.0, 0.97, 0.90), vec3(1.0, 0.90, 0.74), uWarm), mix(vec3(0.74, 0.92, 0.90) * 0.26, vec3(1.0, 0.66, 0.22) * 0.5, step(3.5, vPbr.y)), band) * uLamp;
             totalEmissiveRadiance = mix(diffuseColor.rgb * (lampLight + dayLight), glow, lamp);
           }`)
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= uAmb;')
@@ -235,6 +241,8 @@ export function makeInterior(signTex) {
     solid: make('solid'),
     signs: make('signs', { map: signTex, alphaTest: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     glass: make('glass', { transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    /** the lining of the outside doors: rides with the leaves like the door panes (code 1..4 in pbr.y, uniform uDoor) */
+    door: uDoor => make('door', {}, uDoor),
     u,
   }
 }

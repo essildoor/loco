@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { Geo, mat4, ZY, bx, gridSurface } from './kit.js'
 
 export const SEATLOOK = {
-  2: { w: 0.445, sc: 1, fab: 0x26302d, fr: 0.95, cover: 0xa9a89c, shell: 0x54585d, arm: 0x151617, tray: 0x787d82 },
+  2: { w: 0.445, sc: 1, fab: 0x36423e, fr: 0.95, cover: 0xa9a89c, shell: 0x54585d, arm: 0x151617, tray: 0x787d82 },
   1: { w: 0.52, sc: 1.07, fab: 0x141516, fr: 0.42, cover: 0xb81d1a, shell: 0x34373b, arm: 0x1a1b1d, tray: 0x5b5f64 },
 }
 /** the backrest leans back: every point above the cushion is sheared by 14 degrees on top of the 6 the profile has */

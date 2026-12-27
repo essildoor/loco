@@ -236,7 +236,7 @@ export function buildInterior(kind, atlas) {
     for (const s of [1, -1]) g.cylAB([s * 0.17, 3.38, z], [s * 0.17, 3.41, z], 0.012, 0.012, 0x2a2c2f, 0.5, 0, 6)
     out.screens.push({ pos: [0, 3.215, z + 0.0385], w: 0.40, h: 0.30, face: 'z+' }, { pos: [0, 3.215, z - 0.0385], w: 0.40, h: 0.30, face: 'z-' })
   }
-  if (P.cls === 1) for (const s of P.seats) out.lampsFirst.push({ x: Math.sign(s.x) * (Math.abs(s.x) > 0.9 ? 1.09 : 1.02), y: 2.892, z: s.z + s.f * 0.30, seat: s })
+  if (P.cls === 1) for (const s of P.seats) out.lampsFirst.push({ x: Math.sign(s.x) * 1.09, y: 2.892, z: s.z + s.f * (Math.abs(s.x) > 0.9 ? 0.18 : 0.40), seat: s })
   return out
 
   // ======================================================================================================================
@@ -359,6 +359,27 @@ export function buildInterior(kind, atlas) {
     for (const z of [z0 + 0.3, (z0 + z1) / 2, z1 - 0.3]) for (const y of [0.2, 0.95]) g.cylAB([xw, F + y, z], [xw + 0.06, F + y, z], 0.011, 0.011, C.steel, 0.3, 0, 6)
   }
 }
+
+/** the inside lining of the four outside door leaves, in one geometry: pbr.y = 1..4 says which leaf a vertex rides with */
+export function doorLiningGeo() {
+  const g = new Geo(), Dr = D.DOOR, w = Dr.win, th = 0.049
+  const ys = [0.63, 0.88, 1.15, w.y0, w.y1, 3.10], z0 = Dr.z0 + 0.006, z1 = Dr.z1 - 0.006
+  const zw = (Dr.z0 + Dr.z1) / 2 + 0.06, za = zw - w.w / 2 - 0.012, zb = zw + w.w / 2 + 0.012
+  let code = 1
+  for (const sx of [1, -1]) for (const ez of [1, -1]) {
+    const m = code++, tagc = (c, r = 0.7) => ({ c, r, m })
+    g.push(S(sx, ez))
+    skin(g, ys.map(y => ({ x: xAt(y) - th, y })), null, [z0, za, zb, z1], (y, z) => (z > za && z < zb && y > w.y0 && y < w.y1) ? null : tagc(y < F + 0.02 ? 0x8f9396 : 0xcfd1cf), true)
+    // the frame of the pane, the kick plate, the handle bar across the leaf
+    for (const [a, b] of [[za - 0.02, za], [zb, zb + 0.02]]) rectAt(g, xAt(1.9) - th - 0.003, a, b, w.y0 - 0.02, w.y1 + 0.02, tagc(0x2c2e30, 0.6))
+    for (const [a, b] of [[w.y0 - 0.02, w.y0], [w.y1, w.y1 + 0.02]]) rectAt(g, xAt(1.9) - th - 0.003, za, zb, a, b, tagc(0x2c2e30, 0.6))
+    rectAt(g, xAt(1.4) - th - 0.003, z0 + 0.03, z1 - 0.03, F + 0.03, F + 0.24, tagc(0x9a9fa3, 0.35))
+    g.pop()
+  }
+  return g
+}
+/** a rectangle facing -X at x (frame of the +X side), z0..z1, y0..y1, with its code in pbr.y */
+function rectAt(g, x, z0, z1, y0, y1, t) { g.quadTo([x, y0, z0], [x, y0, z1], [x, y1, z1], [x, y1, z0], [-1, 0, 0], t.c, t.r, t.m) }
 
 // ---- moving parts (each its own small mesh, built about its own origin) ---------------------------------------------------
 /** sliding glass leaf: origin at the middle of its foot, in the XY plane; pbr.y = opacity */

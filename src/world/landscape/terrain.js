@@ -1,9 +1,12 @@
 // The terrain mesh: one quadtree over 65 km, leaf size chosen by the distance to the railway (2 m quads on the
 // formation, 512 m quads in the far ranges), every leaf a 16 x 16 grid whose edge vertices are snapped onto its coarser
 // neighbour's edge, so there are no cracks and no skirts. The leaves are merged into ~512 m batches (one draw each).
-// Nothing here depends on the camera: no LOD switching at run time, no hitches at 160 km/h.
+// The vertices never change. The batches along the line carry three index lists over the same vertices (every vertex,
+// every second, every fourth): update() picks one by the camera's distance to the batch (beyond 900 m and 2,400 m), which
+// is a change of draw range and nothing else, so there is still no hitch at 160 km/h; it keeps a view down a long
+// straight (all 4 m quads otherwise) to about half the triangles.
 import * as THREE from 'three'
-import { groundHeight, railDistance, forestDensity, detailDistance, fineGround, finestGround, rockiness, openCountry, PORTALS, LAKE, POND } from './height.js'
+import { groundHeight, railDistance, forestDensity, detailDistance, fineGround, finestGround, rockiness, openCountry, PORTALS, LAKE, POND, FOREST_POND } from './height.js'
 
 const N = 16
 const ROOT = { x0: -30720, z0: -32768, size: 65536 }
@@ -142,7 +145,7 @@ function makeMaterial(tex, noiseTex) {
   m.userData.uniforms = {
     tDiff: { value: tex.diff }, tNor: { value: tex.nor }, tNoise: { value: noiseTex }, uAvg: { value: tex.avg },
     uPortal: { value: PORTALS.map(p => new THREE.Vector4(p.x, p.z, p.dx, p.dz)) },
-    uWater: { value: [new THREE.Vector4(LAKE.x, LAKE.z, LAKE.level, LAKE.radius + 60), new THREE.Vector4(POND.x, POND.z, POND.level, POND.rx * 1.3)] },
+    uWater: { value: [new THREE.Vector4(LAKE.x, LAKE.z, LAKE.level, LAKE.radius + 185), new THREE.Vector4(POND.x, POND.z, POND.level, POND.rx * 1.3), new THREE.Vector4(FOREST_POND.x, FOREST_POND.z, FOREST_POND.level, FOREST_POND.rx * 1.6)] },
   }
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, m.userData.uniforms)
@@ -153,7 +156,7 @@ function makeMaterial(tex, noiseTex) {
       .replace('#include <common>', `#include <common>
 precision highp sampler2DArray;
 uniform sampler2DArray tDiff; uniform sampler2DArray tNor; uniform sampler2D tNoise;
-uniform vec4 uPortal[NPORTAL]; uniform vec4 uWater[2]; uniform vec3 uAvg[6];
+uniform vec4 uPortal[NPORTAL]; uniform vec4 uWater[3]; uniform vec3 uAvg[6];
 varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vM;
 vec3 gNrm; float gRough; float gFlat;
 // one ground layer: near tiling (with its normal map) up close, a coarser tiling further out
@@ -246,7 +249,7 @@ void layer(float id, float w, vec2 uvN, vec2 uvF, vec2 dxN, vec2 dyN, float fNea
     float snow = smoothstep(1650.0, 1900.0, alt + (nz3.g - 0.5) * 500.0 + (nz2.b - 0.5) * 200.0) * (1.0 - smoothstep(0.40, 0.58, slope + (nz1.r - 0.5) * 0.15));
     col = mix(col, vec3(0.86, 0.89, 0.93), snow);
     // the lake and pond beds, and the wet line along their shores
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
       float inW = step(distance(wp.xz, uWater[i].xy), uWater[i].w);
       float under = uWater[i].z - wp.y;
       col = mix(col, vec3(0.30, 0.27, 0.19) * (0.8 + 0.4 * nz1.r), smoothstep(-0.35, 0.05, under) * inW * 0.8);                  // wet sand and silt at the water's edge
@@ -287,10 +290,12 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
   const group = new THREE.Group(); group.name = 'terrain'
   const V = (N + 1) * (N + 1)
   let done = 0, tris = 0, last = performance.now()
+  const lod = []                 // the batches along the line: geometry, box, index ranges of the three levels, level in use
+  const OUT = [900, 2400], IN = [800, 2200]
   for (const b of batches.values()) {
     const n = b.leaves.length
     const pos = new Float32Array(n * V * 3), nrm = new Float32Array(n * V * 3), mat = new Float32Array(n * V * 4)
-    const idx = new (n * V > 65535 ? Uint32Array : Uint16Array)(n * N * N * 6)
+    const idx = new (n * V > 65535 ? Uint32Array : Uint16Array)(n * N * N * 6 * (b.near ? 1 + 1 / 4 + 1 / 16 : 1))
     let minY = 1e9, maxY = -1e9, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9
     b.leaves.forEach((l, li) => {
       fillLeaf(l, pos, nrm, mat, li * V)
@@ -306,9 +311,23 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
     g.setAttribute('aM', new THREE.BufferAttribute(mat, 4))
+    if (b.near) {
+      // the same leaves with every second and every fourth vertex
+      let o = n * N * N * 6
+      b.ranges = [0, o]
+      for (const st of [2, 4]) {
+        for (let li = 0; li < n; li++) for (let j = 0; j < N; j += st) for (let i = 0; i < N; i += st) {
+          const a = li * V + j * (N + 1) + i, c = a + st * (N + 1)
+          idx[o++] = a; idx[o++] = c; idx[o++] = a + st; idx[o++] = a + st; idx[o++] = c; idx[o++] = c + st
+        }
+        b.ranges.push(o)
+      }
+    }
     g.setIndex(new THREE.BufferAttribute(idx, 1))
+    if (b.near) { g.setDrawRange(0, b.ranges[1]); lod.push({ g, box: null, ranges: b.ranges, level: 0 }) }
     g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, minY, z0), new THREE.Vector3(x1, maxY, z1))
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
+    if (b.near) lod[lod.length - 1].box = g.boundingBox
     const mesh = new THREE.Mesh(g, material)
     mesh.receiveShadow = true; mesh.castShadow = b.near; mesh.matrixAutoUpdate = false
     mesh.name = 'terrain-batch'
@@ -317,5 +336,18 @@ export async function createTerrain({ renderer, onProgress, noiseTex }) {
     if (performance.now() - last > 40) { onProgress?.(done / leaves.length, 'terrain'); await new Promise(r => setTimeout(r, 0)); last = performance.now() }
   }
   wantCache.clear()
-  return { group, material, stats: { leaves: leaves.length, batches: batches.size, triangles: tris } }
+  return {
+    group, material, stats: { leaves: leaves.length, batches: batches.size, triangles: tris },
+    /** Pick each near batch's index list by its distance from the camera (with hysteresis). No allocation. */
+    update(camPos) {
+      for (let i = 0; i < lod.length; i++) {
+        const b = lod[i], d = b.box.distanceToPoint(camPos)
+        let L = b.level
+        if (L < 2 && d > OUT[L]) L++; else if (L > 0 && d < IN[L - 1]) L--
+        if (L !== b.level) { b.level = L; b.g.setDrawRange(b.ranges[L], b.ranges[L + 1] - b.ranges[L]) }
+      }
+    },
+    /** All near batches at one level (0 fine ... 2), e.g. for a capture from somewhere else; the next update() puts them back step by step. */
+    setLevel(L) { for (const b of lod) { b.level = L; b.g.setDrawRange(b.ranges[L], b.ranges[L + 1] - b.ranges[L]) } },
+  }
 }

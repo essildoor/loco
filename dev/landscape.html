@@ -9,6 +9,7 @@
 //   ?day=0.02                  landscape.setDaylight(k), as inside a tunnel
 //   ?fov=60 &hud=0 &shadows=0 &exposure=0.5 &tm=aces|agx|neutral
 // Keys: WASD move, QE down/up, shift = fast, drag = look.  window.__info = {fps, drawCalls, triangles}; window.__bench(n).
+import '/src/render/canvas2d.js'
 import * as THREE from 'three'
 globalThis.__LANDSCAPE_DEBUG = Object.fromEntries(new URLSearchParams(location.search))
 const { createLandscape, groundHeight } = await import('/src/world/landscape.js')

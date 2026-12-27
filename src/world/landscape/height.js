@@ -14,6 +14,12 @@
 import { trackPose, MAIN_LENGTH, SPUR_LENGTH, TUNNELS, BRIDGES, STATIONS, GALLERIES } from '../../sim/track.js'
 import { PLAN } from '../plan.js'
 import { noise2, fbm2, ridged2, sstep } from './noise.js'
+import * as L from '../scenery/layout.js'
+
+// What others have built on the land (pure tables of the scenery builder): roads, yards, building footprints.
+const roadD = L.roadDistance ?? (() => 30)
+/** Metres from a point to the nearest road, paved area or building footprint (<= 0 on one; 30 = nothing near). */
+export const builtDistance = L.builtDistance ?? roadD
 
 export const FORMATION_Y = -0.6
 /** Flat formation half width (m) of ordinary open track. */
@@ -23,10 +29,19 @@ export const STATION_EXTRA = 10.5
 /** The sun: a low afternoon sun in the south-west. Azimuth measured from south towards west; both in degrees. */
 export const SUN = { azimuth: 50, elevation: 27 }
 const SUN_X = -Math.sin(SUN.azimuth * Math.PI / 180), SUN_Z = Math.cos(SUN.azimuth * Math.PI / 180)   // horizontal unit vector towards the sun
-/** The big lake of the plan (Hirschsee): the line runs round three sides of it. The shore wanders +-18 m about the radius. */
+/**
+ * The big lake of the plan (Hirschsee): the line runs round three sides of it. The far (west) shore wanders +-18 m about
+ * the radius; along the line (north-east round to the Hirschsee station) it stands 13 +- 5 m outside it: 62 ... 72 m from
+ * the track centre, as near as the 60 m rule lets the water come.
+ */
 export const LAKE = { x: PLAN.lake.x, z: PLAN.lake.z, radius: PLAN.lake.radius, level: PLAN.lake.level }
+const BAY = 69                                                              // m from the track centre to the bay's shore (+- 5)
+const BAY_Z = (() => { const t = STATIONS.find(q => q.id === 'hirschsee'); return t ? trackPose('main', (t.s0 + t.s1) / 2).z - BAY : 1e9 })()
+const BOAT_TH = (() => { const b = PLAN.sites.find(q => q.id === 'boathouse'); return b ? Math.atan2(b.x - LAKE.x, LAKE.z - b.z) * 57.29578 : 999 })()
 /** The mill pond in the valley by the sawmill (an ellipse). */
 export const POND = { x: 1540, z: -90, rx: 220, rz: 125, level: -7.0 }
+/** The forester's pond: a small pool in the hollow north-west of the lodge, 36 m from the line (an ellipse). */
+export const FOREST_POND = { x: 722, z: 737, rx: 11, rz: 8.5, level: -5.0 }
 /** Flat railway land besides the tracks: [x0, x1, z0, z1]. Depot yard, and the strip between main line and depot road. */
 export const FLATS = [[-395, -120, 2, 60], [-395, -20, -2, 15.6]]
 /** The open meadow opposite the depot (north of the main line), so the mountains show over the forest edge. */
@@ -403,26 +418,62 @@ export function sitePads() { if (!S) build(); return SITES.map(s => ({ id: s.id,
 
 export const pondE = (x, z) => { const a = (x - POND.x) / POND.rx, b = (z - POND.z) / POND.rz; return Math.sqrt(a * a + b * b) }
 /** Radial coordinate of the Hirschsee: the shore is where this equals LAKE.radius. */
-export const lakeR = (x, z) => { const dx = x - LAKE.x, dz = z - LAKE.z; return Math.sqrt(dx * dx + dz * dz) - 18 * noise2(x / 150 + 2.6, z / 150 - 7.3) }
+export const lakeR = (x, z) => {
+  const dx = x - LAKE.x, dz = z - LAKE.z, d = Math.sqrt(dx * dx + dz * dz)
+  let th = Math.atan2(dx, -dz) * 57.29578; if (th < -90) th += 360          // bearing from the centre: 0 north, 90 east, 180 south
+  const b = sstep(-5, 25, th) * (1 - sstep(215, 240, th))                   // (the boathouse stands at -16, the Hirschsee platform at 201 ... 217)
+  let B = 13 * b, calm = b
+  if (th > 202.5 && th < 252) {
+    // the bay before the Hirschsee platform: the shore runs along the straight there, BAY m from the track centre, from
+    // just west of the footpath to the water (bearing 200.7) to just beyond the platform's west end
+    const c = Math.cos((th - 180) * 0.01745329), w = sstep(202.5, 208, th) * (1 - sstep(222, 252, th))
+    const bay = ((BAY_Z - LAKE.z) / c - LAKE.radius) * w, far = (BAY_Z + BAY - LAKE.z) / c       // far = where this bearing meets the line
+    if (bay > B) B += (bay - B) * (1 - sstep(far - 30, far + 60, d))        // (beyond the line the land is as it was)
+    if (w > calm) calm = w
+  }
+  // (no wandering at the boathouse: its jetty stands on the plan's shore line)
+  return d - B - (18 - 13 * calm) * sstep(4, 10, Math.abs(th - BOAT_TH)) * noise2(x / 150 + 2.6, z / 150 - 7.3)
+}
 
 // 1 on the sides of the lake the line runs round (north, east, south: open meadow), 0 on the far, western shore (forest)
-const lakeEast = (x, z) => sstep(LAKE.x - 330, LAKE.x - 180, x + 0.45 * Math.max(0, z - LAKE.z))
+export const lakeEast = (x, z) => {
+  let th = Math.atan2(x - LAKE.x, LAKE.z - z) * 57.29578; if (th < -90) th += 360
+  return sstep(-70, -40, th) * (1 - sstep(222, 250, th))
+}
+
+// the forest stands back here (ragged edges): the scenery builder's clearings and the one round the forester's pond
+const CLR = [...(L.CLEARINGS ?? []).flatMap(c => [c.x, c.z, c.r]), FOREST_POND.x, FOREST_POND.z - 6, 25]
+/** 0 inside a clearing, 1 outside. */
+export function clearing(x, z) {
+  let f = 1
+  for (let i = 0; i < CLR.length; i += 3) {
+    const dx = x - CLR[i], dz = z - CLR[i + 1], r = CLR[i + 2] * 1.25
+    if (dx > r || dx < -r || dz > r || dz < -r) continue
+    f *= sstep(0.84, 1.04, Math.sqrt(dx * dx + dz * dz) / CLR[i + 2] + 0.2 * noise2(x / 14 + 3.1, z / 14 - 8.2))
+  }
+  return f
+}
+/** Radial coordinate of the forester's pond: 1 at its shore (a slightly irregular ellipse). */
+export const fpondE = (x, z) => { const a = (x - FOREST_POND.x) / FOREST_POND.rx, b = (z - FOREST_POND.z) / FOREST_POND.rz; return Math.sqrt(a * a + b * b) + 0.1 * noise2(x / 7 + 1.3, z / 7 - 4.1) }
 
 // ---- natural relief -----------------------------------------------------------------------------------------------------
 function natural(x, z, raw) {
   const dF = lineDistance(x, z)
   const aH = sstep(25, 420, dF)
+  // on a road and beside it the small bumps are graded out (the road meshes lie on this ground)
+  let sm = 1
+  if (!raw) { const rd = roadD(x, z); if (rd < 9) sm = sstep(0.5, 9, rd) }
   // the valley floor: what makes the line run in cuttings and on embankments
   let und = 0.5 + 9 * noise2(x / 520 + 3.1, z / 520 - 1.7) + 3.2 * noise2(x / 170 + 9.2, z / 170 + 4.4)
-    + 0.8 * noise2(x / 45 + 1.9, z / 45 + 6.6) + 0.22 * noise2(x / 11, z / 11)
+    + (0.4 + 0.4 * sm) * noise2(x / 45 + 1.9, z / 45 + 6.6) + 0.22 * sm * noise2(x / 11, z / 11)
   // keep the depot on level ground
   const dy = rectDist(FLATS[0], x, z)
-  if (dy < 240) und += (-0.9 + 0.5 * noise2(x / 60, z / 60) + 0.15 * noise2(x / 11, z / 11) - und) * (1 - sstep(50, 240, dy))
+  if (dy < 240) und += (-0.9 + 0.5 * noise2(x / 60, z / 60) + 0.15 * sm * noise2(x / 11, z / 11) - und) * (1 - sstep(50, 240, dy))
   let h = und
   if (aH > 0) {
     const hl = fbm2(x / 650 + 1.3, z / 650 + 8.1, 4)
     const floor = 0.18 + 0.82 * sstep(0, 260, rectDist(DEPOT_VALLEY, x, z))
-    h += aH * floor * (40 + 62 * hl + 11 * noise2(x / 130 + 5.5, z / 130 - 2.2) + 2.2 * noise2(x / 37, z / 37))
+    h += aH * floor * (40 + 62 * hl + 11 * noise2(x / 130 + 5.5, z / 130 - 2.2) + 2.2 * sm * noise2(x / 37, z / 37))
   }
   const aM = sstep(320, 3600, dF)
   if (aM > 0) {
@@ -502,7 +553,7 @@ function natural(x, z, raw) {
       const o = rl - LAKE.radius, west = 1 - lakeEast(x, z)
       lakeO = o
       const p = o < 0 ? LAKE.level - 0.02 - 5 * (1 - sstep(-90, 0, o))
-        : LAKE.level + 0.22 * sstep(0, 5, o) + Math.min(o, 185) * 0.0145 + Math.max(0, o - 185) * 0.005 + (0.45 * noise2(x / 48, z / 48) + 0.15 * noise2(x / 13, z / 13)) * sstep(6, 50, o)
+        : LAKE.level + 0.22 * sstep(0, 5, o) + Math.min(o, 60) * 0.03 + Math.min(Math.max(0, o - 60), 125) * 0.012 + Math.max(0, o - 185) * 0.005 + (0.35 * noise2(x / 48, z / 48) + 0.15 * sm * noise2(x / 13, z / 13)) * sstep(6, 50, o)
       h += (p - h) * (1 - sstep(600 - 180 * west, 720 - 180 * west, rl))   // the west shore is the far shore: hills come down to it
     }
   }
@@ -522,6 +573,18 @@ function natural(x, z, raw) {
     if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue
     h += (st.h0 - h) * (1 - sstep(st.radius, reach, Math.sqrt(dx * dx + dz * dz)))
     if (lakeO < 0) h = Math.min(h, LAKE.level - 0.02 - 5 * (1 - sstep(-90, 0, lakeO)))      // (a pad on the shore ends at the water)
+  }
+  // the forester's pond: a pool in a hollow, a low bank holding the water on the downhill side
+  {
+    const dx = x - FOREST_POND.x, dz = z - FOREST_POND.z
+    if (dx < 30 && dx > -30 && dz < 30 && dz > -30) {
+      const e = fpondE(x, z), lv = FOREST_POND.level
+      if (e < 1) h = lv - 0.05 - 0.95 * (1 - e * e)
+      else if (e < 2.3) {
+        const lo = lv - 0.05 + 0.22 * sstep(1, 1.2, e), hi = lo + 2.6 * Math.max(0, e - 1.2)
+        if (h < lo) h += (lo - h) * (1 - sstep(1.4, 2.3, e)); else if (h > hi) h = hi
+      }
+    }
   }
   // the river Wildbach: a channel, a gravel floor, rock walls, and valley sides rising to whatever the land is
   const r = riverQuery(x, z)
@@ -589,13 +652,16 @@ export function forestDensity(x, z, h, D) {
   if (x > LAKE.x - 760 && x < LAKE.x + 760 && z > LAKE.z - 760 && z < LAKE.z + 760) {
     const rl = lakeR(x, z)
     if (rl < LAKE.radius + 14) return 0
-    if (rl < 640) { const m = 0.012 + 0.988 * sstep(525, 640, rl), east = lakeEast(x, z); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
+    if (rl < 640) { const m = 0.006 + 0.994 * sstep(520, 640, rl), east = lakeEast(x, z); f *= 1 + (m - 1) * east }   // the lake meadow: scattered trees only; forest on the far (west) shore
   }
   const r = riverQuery(x, z)
   if (r < RQ.rim + 14) f *= r < RQ.rim - 4 ? 0.1 * sstep(RIVER_HALF + 8, RIVER_HALF + 30, r) : sstep(RQ.rim, RQ.rim + 14, r)   // gravel floor: a few alders; bare walls
   if (x > RPBOX[0] && x < RPBOX[1] && z > RPBOX[2] && z < RPBOX[3]) f *= 1 - rockiness(x, z)
   if (bridgeDistance(x, z) < 15) return 0
   f *= 1 - siteMask(x, z)
+  f *= clearing(x, z)
+  if (f > 0) { const b = builtDistance(x, z); if (b < 6) f *= sstep(2, 6, b) }      // nothing grows on a road or against a wall
+  if (fpondE(x, z) < 1.5) return 0
   const o = openCountry(x, z)
   if (o > 0) f *= 1 - 0.975 * o                                  // meadows and fields: a solitary tree here and there
   f *= 1 - sstep(520, 820 + 140 * noise2(x / 400, z / 400), h)   // the tree line
@@ -618,12 +684,45 @@ export function detailDistance(x, z) {
   if (far >= DFMAX - 1) far = Math.max(far, rectDist(LBOX, x, z))       // beyond the grid: the distance to the line's bounding box
   if (d > 1e8) d = Math.max(REACH, far - 12)
   for (let i = 0; i < FLATS.length; i++) { const r = rectDist(FLATS[i], x, z); if (r < d) d = r }
+  if (d > 0 && far < 1400) {
+    // roads and yards: 4 m quads under them and for 30 m about, wherever they run (their meshes lie on this ground)
+    if (!RDP) buildRoadPoints()
+    for (let g = 0; g < RDG.length; g += 5) {
+      const cx = x - RDG[g], cz = z - RDG[g + 1], lim = d + 12 + RDG[g + 2]
+      if (cx > lim || cx < -lim || cz > lim || cz < -lim) continue
+      let q = 1e18
+      for (let i = RDG[g + 3]; i < RDG[g + 4]; i += 2) { const dx = x - RDP[i], dz = z - RDP[i + 1], e = dx * dx + dz * dz; if (e < q) q = e }
+      q = Math.sqrt(q) - 12; if (q < d) d = q < 0 ? 0 : q
+    }
+    const dx = x - FOREST_POND.x, dz = z - FOREST_POND.z, e = Math.sqrt(dx * dx + dz * dz) - 16
+    if (e < d) d = e < 0 ? 0 : e
+  }
   if (far < 1000) {
     const b = bridgeDistance(x, z); if (b < d) d = b
     const r = riverQuery(x, z)
     if (r < 400) { const e = far < 450 ? Math.max(0, r - 62) : 40 + r; if (e < d) d = e }
   }
   return d
+}
+let RDP = null, RDG = null        // road and yard sample points (x, z), and their groups: centre x, z, radius, first, end
+function buildRoadPoints() {
+  const a = [], g = []
+  const close = (i0) => {
+    let cx = 0, cz = 0, n = (a.length - i0) / 2, r = 0
+    if (!n) return
+    for (let i = i0; i < a.length; i += 2) { cx += a[i] / n; cz += a[i + 1] / n }
+    for (let i = i0; i < a.length; i += 2) r = Math.max(r, Math.hypot(a[i] - cx, a[i + 1] - cz))
+    g.push(cx, cz, r, i0, a.length)
+  }
+  try {
+    for (const r of L.ROADS ?? []) { const i0 = a.length; for (const p of L.sampleRoad(r, 12)) a.push(p.x, p.z); close(i0) }
+    for (const ar of L.AREAS ?? []) {
+      const i0 = a.length, [u0, u1, v0, v1] = ar.rect, nu = Math.ceil((u1 - u0) / 14), nv = Math.ceil((v1 - v0) / 14)
+      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const p = ar.F.p(u0 + (u1 - u0) * i / nu, v0 + (v1 - v0) * j / nv); a.push(p[0], p[1]) }
+      close(i0)
+    }
+  } catch (e) { /* no layout: no roads */ }
+  RDP = new Float64Array(a); RDG = new Float64Array(g)
 }
 /** For the terrain builder: 1 m quads here (the foot of the rock wall, where fence posts and a gallery stand 1.5 m from the rock)? */
 export function finestGround(x, z) { return x > RPBOX[0] + 330 && x < RPBOX[1] - 330 && z > RPBOX[2] + 330 && z < RPBOX[3] - 330 }
@@ -633,5 +732,6 @@ export function fineGround(x, z) {
   for (let o = 0; o < ENDS.length; o += 5) if (Math.abs(x - ENDS[o]) < 60 && Math.abs(z - ENDS[o + 1]) < 60) return true      // portals and abutments
   if (x > RPBOX[0] + 280 && x < RPBOX[1] - 280 && z > RPBOX[2] + 280 && z < RPBOX[3] - 280) return true
   for (let i = 0; i < PLAN.stations.length; i++) { const t = PLAN.stations[i]; if (Math.abs(x - t.x) < 190 && Math.abs(z - t.z) < 190) return true }
+  if (Math.abs(x - FOREST_POND.x) < 40 && Math.abs(z - FOREST_POND.z) < 40) return true
   return false
 }

@@ -1,7 +1,7 @@
 // Grass and dry herbs of the verges, meadows and clearings near the line: tufts of crossed cards, instanced in 48 m
 // cells; only the cells around the camera are shown, and the tufts shrink to nothing 65 m away.
 import * as THREE from 'three'
-import { groundInfo, lineDistance, rockiness, pondE, POND, FORMATION_HALF } from './height.js'
+import { groundInfo, lineDistance, rockiness, pondE, fpondE, builtDistance, siteMask, POND, FORMATION_HALF } from './height.js'
 import { hash2 } from './noise.js'
 
 const CELL = 48, LAT = 6, NL = CELL / LAT + 1, STEP = 0.8, FAR = 70
@@ -62,6 +62,8 @@ export function createGrass() {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vTint;')
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTint;')
+      // lit as the ground is, from whichever side a card is seen (a double-sided material turns the normal of a back face down)
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);')
   }
   mat.customProgramCacheKey = () => 'loco-grass'
   const tuft = tuftGeometry()
@@ -98,7 +100,11 @@ export function createGrass() {
       if (r >= p * 0.92) continue
       const h = lerp(lh)
       if (h < POND.level + 0.15 && pondE(x0 + fx, z0 + fz) < 1.6) continue
-      const size = Math.min(0.999, (0.25 + 0.75 * hash2(gi, gj, 34) * (D < FORMATION_HALF ? 0.6 : 1)) * (D > 40 ? 1.25 : 1))
+      // not on roads, yards and floors (in a village or a farm yard not on the pavement beside the road either, and
+      // the grass there is kept short); not in the forester's pond
+      const bd = builtDistance(x0 + fx, z0 + fz), kept = bd < 12 ? siteMask(x0 + fx, z0 + fz) : 0
+      if (bd < 0.75 + 1.9 * kept || fpondE(x0 + fx, z0 + fz) < 1.02 || (kept > 0.5 && hash2(gi, gj, 38) < 0.45)) continue
+      const size = Math.min(0.999, (0.25 + 0.75 * hash2(gi, gj, 34) * (D < FORMATION_HALF ? 0.6 : 1)) * (D > 40 ? 1.25 : 1) * (1 - 0.5 * kept))
       out.push(x0 + fx, h - 0.03, z0 + fz, Math.floor(hash2(gi, gj, 35) * 1000) + Math.min(0.999, size))
       const br = 0.72 + 0.4 * hash2(gi, gj, 36), wm = hash2(gi, gj, 37)
       tint.push(br * (1.0 + 0.12 * wm), br, br * (0.9 - 0.2 * wm))

@@ -8,7 +8,7 @@
 // shadow-map resolution), and only from those that stand near open ground and near the camera.
 import * as THREE from 'three'
 import { createForestModel, bakeImpostor, createImpostor } from 'threejs-tree-gen'
-import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
+import { groundHeight, groundInfo, lineDistance, bridgeDistance, rockiness, lakeR, pondE, fpondE, builtDistance, clearing, riverInfo, LAKE, POND, RIVER_HALF, SUN, FORMATION_HALF } from './height.js'
 import { noise2, hash2, sstep } from './noise.js'
 import { AMBIENT_SKY, AMBIENT_GROUND } from './sky.js'
 
@@ -37,7 +37,8 @@ const SECTOR = 2048, CELL = 16
 const CAST_R = 190                           // plants further than this from the camera cast no shadow
 const CAST_EDGE = 42                         // nor do trees deeper than this inside the forest (the ground there is shaded anyway)
 const SPACING = 7.0                          // one tree site per 7 m square
-const CLEAR = 10.0                           // no crown closer than this to a track centre line (masts stand at 3.2 m)
+const CLEAR = 10.0                           // no nominal crown (the table's r) closer than this to a track centre line (masts stand at 3.2 m)
+const EDGE = 9.0                             // and no leaf or twig at all (the model's real reach) closer than this: the vegetation line a railway keeps
 const DBG = globalThis.__LANDSCAPE_DEBUG ?? {}
 
 function patchImpostor(mesh, shared, height) {
@@ -103,7 +104,7 @@ export async function createForest({ renderer, onProgress }) {
   // ---- models: three mesh levels and an impostor atlas each -------------------------------------------------------
   const models = []
   for (const [i, def] of MODELS.entries()) {
-    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3, 0.08] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [0.2, 0.06] })
+    const tree = createForestModel(def.recipe, def.rock ? { detail: 0.25, resolution: 256, meshlets: false, levels: [0.3, 0.08] } : def.kind === 0 ? { detail: 0.26, resolution: 256, meshlets: false, levels: [0.092, 0.028] } : { detail: 0.12, resolution: 256, meshlets: false, levels: [0.2, 0.06] })
     const height = tree.bounds.max.y
     if (!def.rock) tree.updateWind(0, 0.4)
     const atlas = bakeImpostor(renderer, tree, { system: 'depth', grid: 5, tile: def.kind >= 2 ? 96 : 192, leafMask: !def.rock, backlight: def.rock ? 0 : 0.5, depthMode: 'plane', parallax: 'none' })
@@ -125,7 +126,10 @@ export async function createForest({ renderer, onProgress }) {
       }
       return { im, ic, meshes, n: 0, tris: lv.stats?.triangles ?? tree.stats.triangles }
     })
-    models.push({ def, tree, atlas, near, wind: def.rock ? null : windState(tree), height })
+    // the real reach of the crown from the trunk axis (the table's r is only the nominal one), for the clearances
+    let crownR = 0
+    for (const part of tree.children) { const p = part.geometry.attributes.position; for (let k = 0; k < p.count; k++) { const d = Math.hypot(p.getX(k), p.getZ(k)); if (d > crownR) crownR = d } }
+    models.push({ def, tree, atlas, near, wind: def.rock ? null : windState(tree), height, crownR })
     onProgress?.((i + 1) / MODELS.length * 0.6, 'trees')
     await yieldNow()
   }
@@ -146,7 +150,9 @@ export async function createForest({ renderer, onProgress }) {
   const put = (x, z, m, s, i, j, cast, sink) => {
     if (info.D < minClear) minClear = info.D
     const b = (0.80 + 0.34 * hash2(i, j, 6)) * (MODELS[m].dim ?? 1), hue = (hash2(i, j, 7) - 0.5) * 0.2
-    P.push(x, info.h - sink, z, hash2(i, j, 8) * 6.2832, s * (0.88 + 0.24 * hash2(i, j, 9)), s, m, b * (1 + hue), b, b * (1 - hue * 0.6), cast)
+    // (stones are not balls: each lies flatter or stands taller than the model, and wider one way than the other does not matter at their size)
+    const sy = MODELS[m].rock ? s * (0.45 + 0.6 * hash2(i, j, 12)) : s
+    P.push(x, info.h - sink * (MODELS[m].rock ? sy / s : 1), z, hash2(i, j, 8) * 6.2832, s * (0.88 + 0.24 * hash2(i, j, 9)), sy, m, b * (1 + hue), b, b * (1 - hue * 0.6), cast)
   }
   let last = performance.now()
   // 1. the trees
@@ -188,7 +194,12 @@ export async function createForest({ renderer, onProgress }) {
       const def = MODELS[m]
       const s = (0.8 + 0.42 * hash2(i, j, 5)) * (keep < 1 ? 1.15 : 1) * small
       if (info.D - def.r * s < CLEAR) continue
-      if (bridgeDistance(x, z) < 10 + def.r * s) continue                 // no crown within 10 m of a bridge's centre line
+      // the railway's cut edge: the real reach of this tree's crown (put() scales it the same way) stays EDGE clear of
+      // every track centre line, unless the tree stands wholly above the wire (over a portal, on top of the rock wall)
+      const cr = models[m].crownR * s * (0.88 + 0.24 * hash2(i, j, 9))
+      if (info.D - cr < EDGE && info.h < 9) continue
+      if (bridgeDistance(x, z) < EDGE + cr) continue                      // and of a bridge's centre line, wherever the tree's foot is
+      if (builtDistance(x, z) < Math.max(3.5, 0.6 * cr)) continue         // off roads, yards and roofs (a crown may hang over a lane)
       const sl = slopeAt(x, z)
       if (sl > 0.95) continue
       put(x, z, m, s, i, j, edgeDepth(x, z, info) < CAST_EDGE ? 1 : 0, 0.12 + sl * 0.4)
@@ -207,6 +218,8 @@ export async function createForest({ renderer, onProgress }) {
       if (lineDistance(x, z) > 210) continue
       groundInfo(x, z, info)
       if (info.D < FORMATION_HALF + 0.6 || (info.h < POND.level + 0.4 && pondE(x, z) < 1.6)) continue
+      const bd = builtDistance(x, z)
+      if (bd < 1.5 || fpondE(x, z) < 1.12) continue
       const r = hash2(i, j, 24)
       // the river bed and its gravel bars: stones, the bigger ones standing in the stream
       riverInfo(x, z, river)
@@ -226,32 +239,34 @@ export async function createForest({ renderer, onProgress }) {
         const big = hash2(i, j, 25)
         // now and then a rock the size of a hut: an outcrop
         const s = hash2(i, j, 26) < 0.06 && info.D > 20 ? 2.4 + 2.6 * big : 0.35 + 1.5 * big * big
-        if (info.D - s * 1.2 > 6.2) put(x, z, r < 0.5 ? M.boulder : M.erratic, s, i, j, 1, 0.1 + 0.25 * big + (s > 2 ? 0.5 : 0))
+        if (info.D - s * 1.2 > 6.2 && bd > 1.5 + 1.2 * s) put(x, z, r < 0.5 ? M.boulder : M.erratic, s, i, j, 1, 0.1 + 0.25 * big + (s > 2 ? 0.5 : 0))
         continue
       }
       if (scree > 0.5) continue
       if (sl > 0.8) continue
-      const p = info.forest < 0.03 ? 0.004 : edgeZone ? 0.42 : info.forest > 0.9 ? 0.07 : 0.012 + 0.05 * info.forest
+      let p = info.forest < 0.03 ? 0.004 : edgeZone ? 0.42 : info.forest > 0.9 ? 0.07 : 0.012 + 0.05 * info.forest
+      const cl = clearing(x, z); if (cl < 0.9) p = Math.min(p, 0.004 + 0.4 * Math.max(0, cl - 0.5))     // a clearing is kept open: no thicket round its edge
       if (h1 >= p) continue
       let m, s
       if (r < 0.3) { m = M.hazel; s = 0.5 + 0.6 * hash2(i, j, 5) }
       else if (r < 0.62) { m = M.spruce2; s = 0.09 + 0.2 * hash2(i, j, 5) }
       else if (r < 0.84) { m = M.birch2; s = 0.18 + 0.28 * hash2(i, j, 5) }
       else { m = M.beech2; s = 0.13 + 0.2 * hash2(i, j, 5) }
-      if (info.D - MODELS[m].r * s < FORMATION_HALF) continue
+      if (info.D - models[m].crownR * s * 1.12 < FORMATION_HALF || bd < 1.5 + models[m].crownR * s) continue
       put(x, z, m, s, i, j, edgeZone ? 1 : 0, 0.05)
     }
     if (performance.now() - last > 40) { onProgress?.(0.8 + 0.12 * j / nz, 'undergrowth'); await yieldNow(); last = performance.now() }
   }
   // 3. rocks on the shore of the lake
-  for (let k = 0; k < 90; k++) {
-    const a = hash2(k, 3, 61) * 6.2832
+  for (let k = 0; k < 54; k++) {
+    const a = (hash2(Math.floor(k / 3), 3, 61) + 0.012 * (k % 3) * hash2(k, 3, 64)) * 6.2832        // in twos and threes
     let r = LAKE.radius
     for (let it = 0; it < 5; it++) r -= lakeR(LAKE.x + Math.cos(a) * r, LAKE.z + Math.sin(a) * r) - LAKE.radius
     r += (hash2(k, 3, 62) - 0.6) * 9
     const x = LAKE.x + Math.cos(a) * r, z = LAKE.z + Math.sin(a) * r, big = hash2(k, 3, 63)
     groundInfo(x, z, info)
-    put(x, z, k % 2 ? M.boulder : M.erratic, 0.5 + 2.2 * big * big, k, 977, 1, 0.15 + 0.3 * big)
+    if (builtDistance(x, z) < 4) continue
+    put(x, z, k % 2 ? M.boulder : M.erratic, 0.4 + 1.9 * big * big, k, 977, 1, 0.3 + 0.4 * big)
   }
   const count = P.length / F
 
@@ -354,6 +369,8 @@ export async function createForest({ renderer, onProgress }) {
   }
   return {
     group, stats, models,
+    /** Every plant as placed (for checks): position of the foot, model index, horizontal scale; models[m].crownR, .height at scale 1. */
+    plants: { count, x: PX, y: PY, z: PZ, model: MODEL, scale: (t) => Math.hypot(MAT[t * 16], MAT[t * 16 + 2]), scaleY: (t) => MAT[t * 16 + 5] },
     /** For a view from anywhere (the reflection captures): every plant as an impostor; undone by the next update(). */
     allImpostors(on) {
       if (on) { eye.set(1e9, 0, 1e9); lastPos.set(1e9, 0, 0) }

@@ -4,7 +4,7 @@
 // parallax-corrected against a cylinder at its shore line, so the far shore sits where it should from the line.
 // The river's ripples run with the current, with foam where it is steep or runs round the stones.
 import * as THREE from 'three'
-import { LAKE, POND, RIVER_HALF, groundHeight, riverInfo, riverNodes } from './height.js'
+import { LAKE, POND, FOREST_POND, RIVER_HALF, groundHeight, riverInfo, riverNodes, lakeEast, lakeR } from './height.js'
 import { hash2 } from './noise.js'
 
 function rippleNormals(size = 256) {
@@ -125,16 +125,17 @@ function makeMaterial(shared, { river = false, deep, absorb, ripple, cyl = null,
 }
 
 /** A disc of water with rings close together at the shore; depth from the height field. */
-function discGeometry(cx, cz, level, rIn, rOut, sx = 1, sz = 1) {
-  const SEG = 128, q = rIn / rOut, rings = [0, 0.45 * q, 0.8 * q, 0.93 * q]
-  for (let k = 0; k <= 12; k++) rings.push(q + (1 - q) * k / 12)
-  const pos = [], dep = [], idx = []
+function discGeometry(cx, cz, level, rIn, rOut, sx = 1, sz = 1, SEG = 128, NR = 12, keep = null) {
+  const q = rIn / rOut, rings = [0, 0.45 * q, 0.8 * q, 0.93 * q]
+  for (let k = 0; k <= NR; k++) rings.push(q + (1 - q) * k / NR)
+  const pos = [], dep = [], idx = [], ok = []
   for (let k = 0; k < rings.length; k++) for (let i = 0; i < SEG; i++) {
     const a = i / SEG * Math.PI * 2, x = cx + Math.cos(a) * rings[k] * rOut * sx, z = cz + Math.sin(a) * rings[k] * rOut * sz
-    pos.push(x, level, z); dep.push(Math.min(8, level - groundHeight(x, z)))
+    pos.push(x, level, z); dep.push(Math.min(8, level - groundHeight(x, z))); ok.push(!keep || keep(x, z))
   }
   for (let k = 0; k + 1 < rings.length; k++) for (let i = 0; i < SEG; i++) {
     const a = k * SEG + i, b = k * SEG + (i + 1) % SEG, c = a + SEG, d = b + SEG
+    if (!(ok[a] || ok[b] || ok[c] || ok[d])) continue                    // (no water where the disc reaches past the shore into other low ground)
     if (k === 0) idx.push(a, d, c); else idx.push(a, b, c, b, d, c)
   }
   const g = new THREE.BufferGeometry()
@@ -217,12 +218,14 @@ function reedBelt() {
     uv.push(u0, 0, u0 + w / 9, 0, u0, 1, u0 + w / 9, 1); nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0)
     idx.push(b, b + 1, b + 3, b, b + 3, b + 2)
   }
-  const belt = (cx, cz, rA, rB, sx, sz, level, salt) => {
-    const n = Math.round((rA + rB) * 0.5 * Math.max(sx, sz) * 6.283 / 3.2), unit = 1 / Math.max(sx, sz)
+  // k = size of the cards and their spacing (1 for a lake); open(x, z) = 1 where the view over the water is to stay open
+  const belt = (cx, cz, rA, rB, sx, sz, level, salt, k = 1, open = null) => {
+    const n = Math.round((rA + rB) * 0.5 * Math.max(sx, sz) * 6.283 / (3.2 * k)), unit = k / Math.max(sx, sz)
     for (let i = 0; i < n; i++) {
       const a = i / n * 6.2832
-      // reeds grow in stands, not all the way round
-      if (Math.sin(a * 5 + salt) + 0.6 * Math.sin(a * 13 + salt * 2) < -0.15) continue
+      // reeds grow in stands, not all the way round (and only here and there where the line looks out over the water)
+      const o = open ? open(cx + Math.cos(a) * rA * sx, cz + Math.sin(a) * rA * sz) : 0
+      if (Math.sin(a * 5 + salt) + 0.6 * Math.sin(a * 13 + salt * 2) < -0.15 + 0.85 * o) continue
       for (let row = 0; row < 3; row++) {
         // find the shore along this ray, then step out into the shallows
         let lo = rA, hi = rB
@@ -230,19 +233,23 @@ function reedBelt() {
         const r = lo + (1.5 - row * 2.6 + (hash2(i, row, 51 + salt) - 0.5) * 2) * unit
         const x = cx + Math.cos(a) * r * sx, z = cz + Math.sin(a) * r * sz, g = groundHeight(x, z)
         if (g < level - 0.9 || g > level + 0.5) continue
-        card(x, z, a + 1.5708 + (hash2(i, row, 52) - 0.5) * 1.2, 4.2 + 2 * hash2(i, row, 53), 1.5 + 1.1 * hash2(i, row, 54), Math.max(g, level - 0.25) - 0.1, hash2(i, row, 55))
+        card(x, z, a + 1.5708 + (hash2(i, row, 52) - 0.5) * 1.2, (4.2 + 2 * hash2(i, row, 53)) * k, (1.5 + 1.1 * hash2(i, row, 54)) * (0.6 + 0.4 * k) * (1 - 0.25 * o), Math.max(g, level - 0.25) - 0.1, hash2(i, row, 55))
       }
     }
   }
-  belt(LAKE.x, LAKE.z, LAKE.radius - 45, LAKE.radius + 45, 1, 1, LAKE.level, 1)
+  belt(LAKE.x, LAKE.z, LAKE.radius - 45, LAKE.radius + 185, 1, 1, LAKE.level, 1, 1, lakeEast)
   belt(POND.x, POND.z, 0.6, 1.5, POND.rx, POND.rz, POND.level, 4)
+  belt(FOREST_POND.x, FOREST_POND.z, 0.7, 1.4, FOREST_POND.rx, FOREST_POND.rz, FOREST_POND.level, 2.2, 0.4)
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx)
   g.computeBoundingSphere(); g.computeBoundingBox()
   const mat = new THREE.MeshStandardMaterial({ map: reedTexture(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.95, metalness: 0 })
+  // lit as the ground is, from whichever side a card is seen (a double-sided material turns the normal of a back face down)
+  mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);') }
+  mat.customProgramCacheKey = () => 'loco-reeds'
   const mesh = new THREE.Mesh(g, mat)
-  mesh.name = 'reeds'; mesh.matrixAutoUpdate = false; mesh.receiveShadow = false; mesh.castShadow = false
+  mesh.name = 'reeds'; mesh.matrixAutoUpdate = false; mesh.receiveShadow = true; mesh.castShadow = false
   return { mesh, cards: pos.length / 12 }
 }
 
@@ -256,12 +263,15 @@ export function createWater({ renderer }) {
     group.add(mesh); bodies.push({ mesh, capture })
     return mesh
   }
-  add('lake', discGeometry(LAKE.x, LAKE.z, LAKE.level, LAKE.radius - 45, LAKE.radius + 40),
+  add('lake', discGeometry(LAKE.x, LAKE.z, LAKE.level, LAKE.radius - 45, LAKE.radius + 180, 1, 1, 256, 40, (x, z) => lakeR(x, z) < LAKE.radius + 6),
     { deep: 0x0a1716, absorb: 1.5, ripple: 0.10, cyl: new THREE.Vector4(LAKE.x, LAKE.z, LAKE.radius + 12, 0), reflH: 1.6 },
     { pos: new THREE.Vector3(LAKE.x, LAKE.level + 1.6, LAKE.z), size: 512 })
   add('pond', discGeometry(POND.x, POND.z, POND.level, 0.8, 1.22, POND.rx, POND.rz),
     { deep: 0x0b1512, absorb: 1.6, ripple: 0.07, cyl: new THREE.Vector4(POND.x, POND.z, 0.5 * (POND.rx + POND.rz), 0), reflH: 1.6 },
     { pos: new THREE.Vector3(POND.x, POND.level + 1.6, POND.z), size: 256 })
+  add('forest-pond', discGeometry(FOREST_POND.x, FOREST_POND.z, FOREST_POND.level, 0.7, 1.3, FOREST_POND.rx, FOREST_POND.rz, 48),
+    { deep: 0x0d1610, absorb: 2.2, ripple: 0.05, cyl: new THREE.Vector4(FOREST_POND.x, FOREST_POND.z, 1.6 * FOREST_POND.rx, 0), reflH: 1.2 },
+    { pos: new THREE.Vector3(FOREST_POND.x, FOREST_POND.level + 1.2, FOREST_POND.z), size: 128 })
   // the river in two reaches, each with the reflection of its own bridge and valley
   const nodes = riverNodes(), split = 140
   const nearest = (z) => { let b = nodes[0]; for (let i = 0; i + 1 < nodes.length; i++) { const p = nodes[i], q = nodes[i + 1]; if ((p[1] - z) * (q[1] - z) <= 0) { const t = (z - p[1]) / (q[1] - p[1]); b = [p[0] + (q[0] - p[0]) * t, z, p[2] + (q[2] - p[2]) * t] } } return b }
@@ -299,7 +309,7 @@ export function createWater({ renderer }) {
     }
   }
   return {
-    group, capture, stats: { reedCards: reeds.cards, triangles: bodies.reduce((a, b) => a + b.mesh.geometry.index.count / 3, 0) + reeds.cards * 2 },
+    group, capture, stats: { reedCards: reeds.cards, triangles: bodies.reduce((a, b) => a + b.mesh.geometry.index.count / 3, 0) + reeds.cards * 2, cubes: bodies.map(b => b.mesh.name + ' ' + b.capture.size).join(', ') },
     get captured() { return captured },
     setDaylight(k) { shared.uDay.value = k },
     update(time) { shared.uTime.value = time },

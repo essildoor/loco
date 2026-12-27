@@ -16,14 +16,14 @@
 //   platform to 12 m beyond it; trees stand at least 20 m from the track centre there.
 // ASSUMPTION: the old lake stays as the mill pond by the sawmill (level -7.0, 75 m or more from the line), moved a little.
 import * as THREE from 'three'
-import { groundHeight, FORMATION_Y, LAKE, POND, SUN, sitePads, riverInfo } from './landscape/height.js'
+import { groundHeight, FORMATION_Y, LAKE, POND, FOREST_POND, SUN, sitePads, riverInfo } from './landscape/height.js'
 import { createSky, HAZE, FOG_DENSITY, SUN_DIR } from './landscape/sky.js'
 import { createTerrain, makeNoiseTexture } from './landscape/terrain.js'
 import { createForest } from './landscape/forest.js'
 import { createGrass } from './landscape/grass.js'
 import { createWater } from './landscape/water.js'
 
-export { groundHeight, FORMATION_Y, LAKE, POND, SUN, SUN_DIR, sitePads, riverInfo }
+export { groundHeight, FORMATION_Y, LAKE, POND, FOREST_POND, SUN, SUN_DIR, sitePads, riverInfo }
 
 /** What the renderer should be set to for this sky and sun (the coordinator owns the renderer). */
 export const LOOK = { exposure: 0.6, toneMapping: THREE.ACESFilmicToneMapping, envIntensity: 1.0, cameraFar: 45000 }
@@ -104,6 +104,8 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
   progress(1, 'done')
   return {
     group, sun: sky.sun, sunDirection: SUN_DIR, look: LOOK, stats, setDaylight, captureReflections,
+    /** The parts, for checks and measurements (not an API). */
+    parts: { sky, terrain, forest, water, grass },
     /** Call once when the whole scene is built (it also takes the water's reflections), with the target you draw into. */
     warmUp(target, cam) { warmed = true; captureReflections(); warmUp(target, cam) },
     update(state, dt, ctx) {
@@ -111,7 +113,7 @@ export async function createLandscape({ scene, renderer, camera, onProgress }) {
       if (!warmed) { warmed = true; captureReflections() }
       sky.uniforms.uTime.value = time
       water.update(time)
-      if (cam) { sky.follow(cam); forest.update(cam, time); grass.update(cam.getWorldPosition(camPos), time) }
+      if (cam) { sky.follow(cam); forest.update(cam, time); cam.getWorldPosition(camPos); grass.update(camPos, time); terrain.update(camPos) }
     },
   }
 }

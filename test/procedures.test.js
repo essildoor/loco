@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LocoSim } from '../src/sim/loco.js'
-import { PROCEDURES, PROCEDURE_ORDER, currentStep, procedureProgress, restartProcedure } from '../src/sim/procedures.js'
-import { readySim, runUntil, tapSifa, must, DT } from './_helpers.js'
+import { PROCEDURES, PROCEDURE_ORDER, PROCEDURE_TITLES, PROCEDURE_NEXT, currentStep, procedureProgress, restartProcedure, stepValue } from '../src/sim/procedures.js'
+import { readySim, runUntil, tapSifa, must, DT, LIGHT } from './_helpers.js'
 
 const CONTROL_IDS = ['battery', 'deskKey', 'reverser', 'panto', 'mcb', 'throttle', 'trainBrake', 'locoBrake', 'parkingBrake',
   'sifaPedal', 'sifaIsolate', 'headlights', 'cabLight', 'deskLight', 'hornHigh', 'hornLow', 'sander', 'wiper', 'emergencyStop',
-  'afbSpeed', 'points']
+  'afbSpeed', 'points', 'coupling', 'doors']
 
 /** Do what the steps say until the procedure is complete (or `stopBefore`); returns the ids met, in order. */
 function follow(sim, name, { cab = () => 1, lever = {}, stopBefore, each } = {}) {
@@ -21,7 +21,7 @@ function follow(sim, name, { cab = () => 1, lever = {}, stopBefore, each } = {})
       met.push(step.id)
       last = step
       if (step.control) {
-        const r = lever[step.id] ? lever[step.id](sim) : sim.set(step.control, step.value, cab(step))
+        const r = lever[step.id] ? lever[step.id](sim) : sim.set(step.control, stepValue(step, s, sim.controls), cab(step))
         assert.ok(r.ok, `${name}.${step.id}: ${r.reason}`)
       }
     }
@@ -32,8 +32,10 @@ function follow(sim, name, { cab = () => 1, lever = {}, stopBefore, each } = {})
 }
 
 test('every step has the agreed shape', () => {
-  assert.deepEqual(Object.keys(PROCEDURES), ['startup', 'depart', 'stop', 'changeEnds', 'shutdown'])
-  assert.deepEqual(PROCEDURE_ORDER, Object.keys(PROCEDURES))
+  assert.deepEqual([...PROCEDURE_ORDER].sort(), Object.keys(PROCEDURES).sort())
+  assert.deepEqual(PROCEDURE_ORDER, ['startup', 'depart', 'stationStop', 'stop', 'changeEnds', 'coupleTrain', 'shutdown'])
+  for (const name of PROCEDURE_ORDER) assert.ok(PROCEDURE_TITLES[name])
+  for (const [a, b] of Object.entries(PROCEDURE_NEXT)) assert.ok(PROCEDURES[a] && PROCEDURES[b])
   const fresh = new LocoSim(), ready = readySim()
   for (const [name, steps] of Object.entries(PROCEDURES)) {
     assert.ok(steps.length >= 4, name)
@@ -47,13 +49,15 @@ test('every step has the agreed shape', () => {
       assert.ok([null, 'cab1RearWall', 'desk', 'outside'].includes(st.where), `${at}: where ${st.where}`)
       assert.equal(st.where === null, st.control === null, `${at}: where goes with control`)
       if (st.control === null) assert.equal(st.value, undefined, at)
+      if (typeof st.value === 'function') for (const sim of [fresh, ready]) assert.ok([-1, 1].includes(stepValue(st, sim.state, sim.controls)), `${at}: value function`)
+      else assert.equal(stepValue(st, fresh.state, fresh.controls), st.value)
       assert.equal(typeof st.done, 'function', at)
       assert.equal(typeof st.watch, 'function', at)
       for (const sim of [fresh, ready]) {
         assert.equal(typeof st.done(sim.state, sim.controls), 'boolean', at)
         assert.equal(typeof st.done(sim.state), 'boolean', `${at}: done works without controls`)
         const w = st.watch(sim.state, sim.controls)
-        assert.ok(w === null || (typeof w === 'string' && w.length > 0 && w.length <= 60), `${at}: watch '${w}'`)
+        assert.ok(w === null || (typeof w === 'string' && w.length > 0 && w.length <= 72), `${at}: watch '${w}'`)
       }
       if (st.control === null) assert.notEqual(st.watch(ready.state, ready.controls), null, `${at}: a waiting step shows a reading`)
     }
@@ -67,11 +71,13 @@ test('every step has the agreed shape', () => {
 test('start-up is in the real order', () => {
   assert.deepEqual(PROCEDURES.startup.map((st) => st.id), ['battery', 'deskKey', 'displays', 'panto', 'mcb', 'mainAir',
     'brakeTestApply', 'brakeTestCylinders', 'brakeTestRelease', 'brakeTestPipe', 'lights'])
-  assert.deepEqual(PROCEDURES.depart.map((st) => st.id), ['points', 'reverser', 'parkingBrake', 'releaseTrainBrake', 'releaseLocoBrake', 'power'])
+  assert.deepEqual(PROCEDURES.depart.map((st) => st.id), ['points', 'reverser', 'parkingBrake', 'releaseTrainBrake', 'doorsClosed', 'releaseLocoBrake', 'power'])
+  assert.deepEqual(PROCEDURES.coupleTrain.map((st) => st.id), ['bufferUp', 'couple', 'chargeValve', 'chargePipe', 'brakeTestApply', 'brakeTestCylinders', 'brakeTestRelease', 'brakeTestReleased'])
+  assert.deepEqual(PROCEDURES.stationStop.map((st) => st.id), ['brakeToStand', 'releaseDoors', 'boarding', 'closeDoors', 'doorsShut', 'releaseBrake', 'power'])
 })
 
 test('currentStep walks the start-up; the live readings change while waiting', () => {
-  const sim = new LocoSim()
+  const sim = new LocoSim(LIGHT)
   const s = sim.state, c = sim.controls
   const cur = () => currentStep('startup', s, c)
   assert.equal(cur().id, 'battery')
@@ -167,6 +173,8 @@ test('stop, change ends, drive back, shut down: the procedures lead through a wh
   assert.deepEqual(met, ['hold', 'reverserZero', 'keyOff', 'keyOn', 'reverser', 'release'])
   assert.equal(s.activeCab, 2)
   assert.equal(s.direction, -1)
+  assert.equal(s.points, 'main', 'the points went back to normal behind the locomotive')
+  must(sim.setPoints('spur'))                       // the push-button post east of the points
   assert.equal(s.mcbClosed, true)
   assert.ok(s.panto[1].contact, 'the pantograph stayed up')
   assert.equal(currentStep('changeEnds', s, sim.controls), null)

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LocoSim } from '../src/sim/loco.js'
-import { PROCEDURES, currentStep, procedureProgress } from '../src/sim/procedures.js'
-import { recorder } from './_helpers.js'
+import { PROCEDURES, currentStep, procedureProgress, stepValue } from '../src/sim/procedures.js'
+import { recorder, LIGHT } from './_helpers.js'
 
 // The "driver" does exactly what each step asks: its control to its value. Lever steps without a value are listed here.
 const LEVER = { power: (sim) => sim.set('throttle', 0.3, 1) }
@@ -19,7 +19,7 @@ function follow(sim, name, stopBefore) {
       order.push(step.id)
       last = step
       if (step.control) {
-        const r = step.value !== undefined ? sim.set(step.control, step.value, 1) : LEVER[step.id](sim)
+        const r = step.value !== undefined ? sim.set(step.control, stepValue(step, s, sim.controls), 1) : LEVER[step.id](sim)
         assert.ok(r.ok, `step ${step.id}: ${r.reason}`)
       }
     }
@@ -47,7 +47,10 @@ test('a full scripted start-up, following the procedures, reaches tractionReady'
   assert.equal(s.tractionReady, false, 'not ready yet: reverser and parking brake')
 
   const b = follow(sim, 'depart', 'power')
-  assert.deepEqual(b, ['points', 'reverser', 'parkingBrake'])
+  // (the coaches' brakes may still be letting go after the brake test: then 'releaseTrainBrake' is met as a wait)
+  assert.deepEqual(b.filter((id) => id !== 'releaseTrainBrake'), ['points', 'reverser', 'parkingBrake'])
+  assert.equal(s.rake.coupled, 'east', 'the five coaches are on')
+  assert.ok(s.rake.brakeCyl <= 0.3 && s.doors.closed)
   sim.step(2)
   assert.equal(s.tractionInhibit, null)
   assert.equal(s.tractionReady, true)
@@ -72,7 +75,7 @@ test('a full scripted start-up, following the procedures, reaches tractionReady'
 })
 
 test('start-up values: displays 8 s, auxiliary compressor 12 s, main reservoir about a minute', () => {
-  const sim = new LocoSim()
+  const sim = new LocoSim(LIGHT)
   const s = sim.state
   sim.set('battery', 1, 1)
   sim.step(4)

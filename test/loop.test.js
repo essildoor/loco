@@ -191,7 +191,7 @@ test('out of the depot, once round the loop, and back into the depot road from t
   must(sim.setPoints('spur'))
   cruise(sim, 20, 0.3)
   runUntil(sim, () => s.pos.edge === 'main' && s.pos.s > POINTS_ZONE[1] + 15, 200)
-  must(sim.setPoints('main'))                       // for the way round: it comes back from the west
+  assert.equal(s.points, 'spur', 'still set for the depot just after clearing them')
   must(sim.set('afbSpeed', 120))
   must(sim.set('throttle', 1))
   runUntil(sim, () => s.pos.s > TUNNEL_S0, 900)
@@ -199,7 +199,10 @@ test('out of the depot, once round the loop, and back into the depot road from t
   runUntil(sim, () => s.pos.s > POINTS_ZONE[1] + 60 && s.pos.s < 2000, 300)
   stop(sim)
   assert.equal(s.pos.edge, 'main')
-  assert.equal(s.emergency, false, 'no run-through coming from the west with the points set to main')
+  assert.equal(s.emergency, false, 'no run-through coming from the west: the points went back to normal by themselves')
+  const auto = rec.first('points', (p) => p.auto)
+  assert.equal(auto[1].to, 'main')
+  assert.ok(rec.first('message', (m) => m.code === 'POINTS_NORMAL'))
   const lap = s.odometer
   assert.ok(lap > L + SPUR_LENGTH - 78 && lap < L + SPUR_LENGTH + 300, `one loop and a bit: ${lap.toFixed(0)} m`)
   // into the depot: points to the depot road, reverse
@@ -215,9 +218,12 @@ test('out of the depot, once round the loop, and back into the depot road from t
   assert.equal(rec.count('emergency'), 0)
   assert.equal(rec.count('buffer'), 0)
   assert.equal(s.speedLimit, 20)
+  assert.equal(s.points, 'spur', 'the train is on the depot side: they stay')
+  sim.step(300)
+  assert.equal(s.points, 'main', 'but not for more than 5 minutes')
 })
 
-test('all the way round with the points left towards the depot: a run-through from the west', () => {
+test('all the way round, and somebody has set the points towards the depot meanwhile: a run-through from the west', () => {
   const sim = readySim()
   const s = sim.state
   const rec = recorder(sim)
@@ -230,6 +236,8 @@ test('all the way round with the points left towards the depot: a run-through fr
   runUntil(sim, () => s.pos.s > TUNNEL_S0, 900)
   must(sim.set('afbSpeed', 40))
   assert.equal(s.emergency, false)
+  assert.equal(s.points, 'main')
+  must(sim.setPoints('spur'))
   runUntil(sim, () => s.emergency, 300)
   assert.match(s.emergencyReason, /run through/i)
   assert.equal(s.pos.edge, 'main')

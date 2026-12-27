@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { LocoSim } from '../src/sim/loco.js'
-import { PLACES, LIMITS, POINTS_ZONE, JUNCTION_S, SPUR_LENGTH } from '../src/sim/track.js'
-import { readySim, runUntil, recorder, tapSifa, must, DT } from './_helpers.js'
+import { LocoSim, DEFAULT_START } from '../src/sim/loco.js'
+import { LIMITS, POINTS_ZONE, JUNCTION_S, SPUR_LENGTH, RAKE } from '../src/sim/track.js'
+import { readySim, runUntil, recorder, tapSifa, must, DT, LIGHT } from './_helpers.js'
 
 /** Drive in the set direction at up to `kmh` until pred, then stop with the train brake. */
 function run(sim, kmh, pred, max = 300) {
@@ -22,14 +22,27 @@ function stop(sim) {
   sim.step(0.5)
 }
 
-test('starts on the spur at the depot, cab 1 facing east', () => {
+test('starts on the depot road, cab 1 facing east, coupled to the east end of the five coaches', () => {
   const sim = new LocoSim()
   const s = sim.state
-  assert.deepEqual(s.pos, PLACES.locoStart)
+  assert.deepEqual(s.pos, { edge: 'spur', s: 215 })
+  assert.deepEqual(s.pos, DEFAULT_START)
+  assert.equal(s.rake.coupled, 'east')
+  assert.equal(sim.controls.coupling, 1)
+  assert.equal(s.buffered, true)
+  assert.equal(s.rake.pos.edge, 'spur')
+  assert.ok(Math.abs(s.rake.pos.s - 205.51) < 1e-9, "the rake's east face is at the locomotive's west buffers")
+  assert.ok(Math.abs(s.rake.pos.s - RAKE.length - 73.51) < 1e-9, 'and it reaches back to s = 73.5, clear of the shed')
+  assert.deepEqual(s.doors, { left: 0, right: 0, closed: true, trackLeft: 0, trackRight: 0, openFor: 0 })
   assert.equal(s.points, 'main')
-  assert.equal(s.speedLimit, 20)
+  assert.equal(s.speedLimit, 40)
   assert.equal(s.pointsLocked, false)
   assert.equal(s.speed, 0)
+  const light = new LocoSim(LIGHT).state
+  assert.equal(light.rake.coupled, false)
+  assert.equal(light.rake.pos, null)
+  assert.equal(light.buffered, false)
+  assert.equal(light.speedLimit, 20)
 })
 
 test('out of the depot onto the main line, and back to the depot road with the points set to spur', () => {
@@ -48,9 +61,12 @@ test('out of the depot onto the main line, and back to the depot road with the p
   assert.equal(s.pointsLocked, false)
   assert.equal(s.speedLimit, 120)
   const out = s.odometer
-  assert.ok(Math.abs(out - (SPUR_LENGTH - PLACES.locoStart.s + s.pos.s - JUNCTION_S)) < 0.01, 'odometer = distance along the track')
+  assert.ok(Math.abs(out - (SPUR_LENGTH - LIGHT.start.s + s.pos.s - JUNCTION_S)) < 0.01, 'odometer = distance along the track')
 
-  // back: reverse from cab 1 (points still towards the depot)
+  // back: the points have returned to normal behind it, so they are set again from the post; reverse from cab 1
+  assert.equal(s.points, 'main')
+  assert.ok(rec.first('points', (p) => p.auto))
+  must(sim.setPoints('spur'))
   must(sim.set('reverser', -1))
   assert.equal(s.direction, -1)
   run(sim, 25, () => s.pos.edge === 'spur' && s.pos.s < 150)

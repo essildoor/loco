@@ -19,8 +19,17 @@
 //  - Blending: on a train-brake application the electric brake does the work and the brake computer holds the
 //    cylinders back by the same force; below about 8 km/h the electric brake fades and the friction brake takes over.
 //  - After any traction lock the power lever must be returned to 0 before power comes back.
+//  - The train: five coaches (track.RAKE) with their own distributors on the brake pipe. Coupled, locomotive and rake
+//    are one rigid train; the locomotive's centre (state.pos) is the reference and everything else is placed from it
+//    with track.advance, so every vehicle follows the points the same way. The points are locked under any part of the
+//    train, so the route cannot change in the middle of it.
+//  - The points are a locally operated turnout with a normal position ('main'): set to 'spur', they return by
+//    themselves 8 s after a train has passed over them and is clear on the main line, or after 5 minutes.
+//
+// ASSUMPTION: state.doors.left / right are seen from the active cab (as the `doors` control is); the physical sides
+//   are state.doors.trackLeft / trackRight (left / right of increasing s = the coach frame's +X / -X).
 
-import { advance, speedLimitAt, trackPose, tunnelDepth, bridgeAt, LIMITS, POINTS_ZONE, PLACES, JUNCTION_S, SPUR_LENGTH } from './track.js'
+import { advance, speedLimitAt, trackPose, tunnelDepth, bridgeAt, stationAt, loopDistance, LIMITS, POINTS_ZONE, JUNCTION_S, SPUR_LENGTH, MAIN_LENGTH, STATIONS, RAKE } from './track.js'
 
 const G = 9.81
 const MAX_H = 1 / 60
@@ -60,7 +69,18 @@ export const SPEC = Object.freeze({
   // Sifa
   sifaInterval: 30, sifaLamp: 2.5, sifaHorn: 2.5, sifaMinKmh: 3,
   ambient: 12,
+  // the rake of coaches (lengths and masses: track.RAKE)
+  coachDavis: [612, 8, 0.65],                // per coach: N, N/(m/s), N/(m/s)^2
+  coachRotary: 1.04,
+  coachBrakePerBar: 14.3e3,                  // N per bar and coach: full service about 1.0 m/s2 for the whole train
+  rakePipeVolume: 2.5,                       // the rake's pipe and reservoirs, in units of the locomotive's
+  bufferTouch: 0.15,                         // m: buffers count as touching
+  softContactKmh: 5, hardShuntKmh: 12,
+  doorOpenTime: 3, doorCloseTime: 4, doorReleaseMaxKmh: 3,
+  pointsReturnAfter: 8, pointsHold: 300,     // s
 })
+/** Where the locomotive stands at the start: coupled to the east end of the rake on the depot road. */
+export const DEFAULT_START = Object.freeze({ edge: 'spur', s: 215 })
 
 const CONTROLS = {
   battery: { kind: 'toggle', desk: false },
@@ -83,24 +103,58 @@ const CONTROLS = {
   wiper: { kind: 'multi', min: 0, max: 2, desk: true },
   emergencyStop: { kind: 'toggle', desk: false },
   afbSpeed: { kind: 'lever', min: 0, max: 160, desk: true },
+  coupling: { kind: 'toggle', desk: false },
+  doors: { kind: 'multi', min: -1, max: 1, desk: true },
 }
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x)
 const OK = Object.freeze({ ok: true, reason: null })
 const WHY_PIPE = `Brake pipe below ${SPEC.tractionPipeMin} bar`
 const WHY_OVERSPEED = `Overspeed: above ${SPEC.overspeedTripKmh} km/h`
+const WHY_DOORS = 'Doors not closed'
+const wrapL = (x) => ((x % MAIN_LENGTH) + MAIN_LENGTH) % MAIN_LENGTH
+const eqOf = (p) => (p.edge === 'spur' ? JUNCTION_S - (SPUR_LENGTH - p.s) : p.s)
+
+/** Distance from a to b going in direction dir (+1 = increasing s) along the route the points give; Infinity if not that way. */
+function along(a, b, dir, points) {
+  let d
+  if (dir > 0) {
+    if (b.edge === 'spur') d = a.edge === 'spur' ? b.s - a.s : Infinity
+    else if (a.edge === 'spur') d = SPUR_LENGTH - a.s + wrapL(b.s - JUNCTION_S)
+    else { d = wrapL(b.s - a.s); if (d > MAIN_LENGTH - 1) d -= MAIN_LENGTH }
+  } else {
+    if (a.edge === 'spur') d = b.edge === 'spur' ? a.s - b.s : Infinity
+    else if (b.edge === 'spur') d = points === 'spur' && a.s >= JUNCTION_S ? a.s - JUNCTION_S + SPUR_LENGTH - b.s : Infinity
+    else {
+      d = wrapL(a.s - b.s)
+      if (d > MAIN_LENGTH - 1) d -= MAIN_LENGTH
+      else if (points === 'spur' && a.s >= JUNCTION_S && d > a.s - JUNCTION_S) d = Infinity // it would turn into the depot first
+    }
+  }
+  return d > -1 ? d : Infinity
+}
 
 export class LocoSim {
-  /** @param {{trainMass?: number, start?: {edge: string, s: number}, points?: 'main'|'spur'}} [opts] */
+  /**
+   * @param {object} [opts]
+   * @param {{edge: string, s: number}} [opts.start]  the locomotive's centre (default: DEFAULT_START)
+   * @param {'main'|'spur'} [opts.points]
+   * @param {'coupled'|'none'|{edge: string, s: number}} [opts.rake]  the five coaches: coupled behind (west of) the
+   *   locomotive (default), absent, or standing uncoupled with their east buffer face at the given position
+   * @param {number} [opts.trainMass]  extra hauled mass, kg (default 0)
+   */
   constructor(opts = {}) {
     this.spec = SPEC
-    this.trainMass = opts.trainMass ?? 0          // kg hauled (no wagons yet: 0)
-    const start = opts.start ?? PLACES.locoStart
+    this.trainMass = opts.trainMass ?? 0
+    const start = opts.start ?? DEFAULT_START
     const points = opts.points ?? 'main'
+    const rakeOpt = opts.rake ?? 'coupled'
+    this._hasRake = rakeOpt !== 'none' && rakeOpt !== false
+    const coupled = rakeOpt === 'coupled' ? 'east' : false
     this.controls = {
       battery: 0, deskKey: 0, deskKeyCab: 0, reverser: 0, panto: 0, mcb: 0, throttle: 0, trainBrake: 0, locoBrake: 0,
       parkingBrake: 1, sifaPedal: 0, sifaIsolate: 0, headlights: 0, cabLight: 0, deskLight: 0, hornHigh: 0, hornLow: 0,
-      sander: 0, wiper: 0, emergencyStop: 0, afbSpeed: 0, points,
+      sander: 0, wiper: 0, emergencyStop: 0, afbSpeed: 0, points, coupling: coupled ? 1 : 0, doors: 0,
     }
     this.state = {
       t: 0, batteryOn: false, busVoltage: 0, batteryCharge: 0.82, displaysUp: 0, activeCab: 0,
@@ -115,6 +169,12 @@ export class LocoSim {
       speed: 0, speedKmh: 0, accel: 0, odometer: 0,
       pos: { edge: start.edge, s: start.s }, points, pointsLocked: false, speedLimit: 0,
       tunnel: 0, onBridge: null,   // metres to the nearer portal while inside a tunnel (else 0); bridge id or null
+      // the rake: pos = its east buffer face (null when there is no rake); gap = m between the locomotive's buffers and
+      // the nearer rake end (0 coupled or touching, null when more than 500 m away or not on the way)
+      rake: { coupled, pos: this._hasRake ? { edge: start.edge, s: start.s } : null, speed: 0, brakeCyl: 0, brakePipe: 0, gap: coupled ? 0 : null },
+      buffered: coupled !== false,
+      doors: { left: 0, right: 0, closed: true, trackLeft: 0, trackRight: 0, openFor: 0 },
+      station: null,
       wheelAngle: 0, wheelSlip: 0, sanding: false,
       temps: { transformerOil: SPEC.ambient, converter: SPEC.ambient, motors: SPEC.ambient },
       fans: { cooling: 0, motorBlowers: 0 },
@@ -145,11 +205,40 @@ export class LocoSim {
     this._emgText = null
     this._overLimit = false
     this._overMax = false
-    this._curveK = 0
-    this._curveAt = -1e9
+    this._curveAt = -1
     this._battLowWarned = false
+    // train
+    this._gap = 0                      // m between the buffers when coupled (at most SPEC.bufferTouch)
+    this._westExt = SPEC.halfLength    // from the locomotive's centre to the west / east end of the train
+    this._eastExt = SPEC.halfLength
+    this._rakeW = { edge: start.edge, s: start.s }   // the rake's west buffer face
+    this._gapE = Infinity              // uncoupled: locomotive's east buffers to the rake's west face, going east
+    this._gapW = Infinity              // and its west buffers to the rake's east face, going west
+    this._rakeCtrl = 0                 // the coaches' distributor control reservoirs, bar
+    this._curveR = 0                   // curve resistance of the whole train, N
+    this._doorSide = 0                 // released side, physical: -1 = left of increasing s, +1 = right, 0 = none
+    this._lastCab = 1
+    this._doorsRollWarned = false
+    this._station = { id: null, name: null, side: 0, distance: 0, atPlatform: false }
+    this._stDir = 1
+    this._wasMoving = false
+    // points: normal position 'main'
+    this._ptAge = 0
+    this._ptPassed = false
+    this._ptClear = 0
+    if (this._hasRake) {
+      if (coupled) { this._extents(); this._placeRake() }
+      else {
+        const e = rakeOpt
+        this.state.rake.pos.edge = e.edge; this.state.rake.pos.s = e.s
+        const w = advance(e, -RAKE.length, points)
+        this._rakeW.edge = w.edge; this._rakeW.s = w.s
+        this._gaps()
+      }
+    }
     this.state.pointsLocked = this._overPoints()
     this._whereAmI()
+    this._updateStation()
   }
 
   // ---- events ------------------------------------------------------------------------------------------------------
@@ -274,6 +363,27 @@ export class LocoSim {
           this._emergency('Emergency stop button')
         }
         break
+      case 'coupling': {
+        const r = v === 1 ? this._couple() : this._uncouple()
+        if (!r.ok) return r
+        break
+      }
+      case 'doors':
+        if (v !== 0) {
+          if (!s.rake.coupled) return this._refuse('DOORS_NO_TRAIN', 'Doors: no train coupled')
+          if (s.speedKmh >= SPEC.doorReleaseMaxKmh) return this._refuse('DOORS_MOVING', `Doors can only be released below ${SPEC.doorReleaseMaxKmh} km/h`)
+          const side = v * (s.activeCab === 2 ? -1 : 1)
+          this._doorSide = side
+          const mid = advance(s.rake.pos, -RAKE.length / 2, s.points)
+          const st = Math.abs(s.speed) < 0.03 ? stationAt(mid.edge, mid.s) : null
+          if (!st || st.side !== side) this._msg('warn', 'DOORS_NO_PLATFORM', `No platform on the ${v < 0 ? 'left' : 'right'}!`)
+          else this._msg('info', 'DOORS_RELEASED', `Doors released on the ${v < 0 ? 'left' : 'right'}`)
+          this._emit('doorsRelease', { side: v })
+        } else {
+          this._doorSide = 0
+          this._emit('doorsClosing', {})
+        }
+        break
       case 'battery':
         break
       default:
@@ -334,11 +444,86 @@ export class LocoSim {
     if (to === s.points) return OK
     s.pointsLocked = this._overPoints()
     if (s.pointsLocked) return this._refuse('POINTS_LOCKED', 'Points locked: a vehicle is standing on them')
-    s.points = to
-    this.controls.points = to
+    this._setPoints(to)
     this._emit('points', { to })
     this._msg('info', 'POINTS', to === 'spur' ? 'Points set for the depot road' : 'Points set for the main line')
     return OK
+  }
+
+  _setPoints(to) {
+    this.state.points = to
+    this.controls.points = to
+    this._ptAge = 0
+    this._ptPassed = false
+    this._ptClear = 0
+  }
+
+  // ---- coupling ------------------------------------------------------------------------------------------------
+  _couple() {
+    const s = this.state, rk = s.rake
+    if (rk.coupled) return OK
+    if (!this._hasRake) return this._refuse('COUPLE_NO_TRAIN', 'Coupling: there is no train here')
+    if (Math.abs(s.speed) > 0.03) return this._refuse('COUPLE_MOVING', 'Coupling: only at standstill')
+    if (!s.buffered) return this._refuse('COUPLE_NOT_BUFFERED', "Coupling: the locomotive's buffers are not against the train")
+    const end = this._gapE <= this._gapW ? 'west' : 'east'    // which end of the rake the locomotive is on
+    this._gap = Math.max(0, Math.min(this._gapE, this._gapW))
+    rk.coupled = end
+    this._extents()
+    this._placeRake()
+    // hoses connected, cocks opened: the locomotive's pipe empties into the train's
+    const p = (s.brakePipe + SPEC.rakePipeVolume * rk.brakePipe) / (1 + SPEC.rakePipeVolume)
+    s.brakePipe = p
+    rk.brakePipe = p
+    rk.gap = 0
+    s.buffered = true
+    s.pointsLocked = this._overPoints()
+    this._emit('couple', { end })
+    this._msg('info', 'COUPLED', `Coupled to the ${end} end of the train: brake pipe recharging, brake test due`)
+    return OK
+  }
+
+  _uncouple() {
+    const s = this.state, c = this.controls, rk = s.rake
+    if (!rk.coupled) return OK
+    if (Math.abs(s.speed) > 0.03) return this._refuse('UNCOUPLE_MOVING', 'Uncoupling: only at standstill')
+    if (!s.doors.closed) return this._refuse('UNCOUPLE_DOORS', 'Uncoupling: close the doors first')
+    if (!(c.trainBrake >= 1 || s.parkingBrakeApplied)) {
+      return this._refuse('UNCOUPLE_UNSECURED', 'Uncoupling: secure the train first (brake valve at full service or parking brake on)')
+    }
+    rk.coupled = false
+    rk.speed = 0
+    this._extents()
+    this._gaps()
+    s.buffered = true
+    this._emit('uncouple', {})
+    this._msg('info', 'UNCOUPLED', 'Uncoupled: the coaches stand with their brakes applied')
+    return OK
+  }
+
+  _extents() {
+    const HL = SPEC.halfLength, c = this.state.rake.coupled
+    this._westExt = c === 'east' ? HL + this._gap + RAKE.length : HL
+    this._eastExt = c === 'west' ? HL + this._gap + RAKE.length : HL
+  }
+
+  /** Coupled: put the rake where the locomotive is. */
+  _placeRake() {
+    const s = this.state, rk = s.rake
+    const e = advance(s.pos, rk.coupled === 'east' ? -(SPEC.halfLength + this._gap) : this._eastExt, s.points)
+    rk.pos.edge = e.edge; rk.pos.s = e.s
+    const w = advance(e, -RAKE.length, s.points)
+    this._rakeW.edge = w.edge; this._rakeW.s = w.s
+    rk.speed = s.speed
+  }
+
+  /** Uncoupled: how far the locomotive's buffers are from each end of the standing rake. */
+  _gaps() {
+    const s = this.state, rk = s.rake
+    const fe = advance(s.pos, SPEC.halfLength, s.points), fw = advance(s.pos, -SPEC.halfLength, s.points)
+    this._gapE = along(fe, this._rakeW, 1, s.points)
+    this._gapW = along(fw, rk.pos, -1, s.points)
+    const g = Math.min(this._gapE, this._gapW)
+    rk.gap = g < 500 ? Math.max(0, g) : null
   }
 
   _deskRefusal(cab) {
@@ -395,6 +580,7 @@ export class LocoSim {
       this._emit('relay', { what: 'desk', on: cab !== 0 })
       this._msg('info', 'DESK', cab ? `Desk of cab ${cab} active` : 'Desk switched off')
     }
+    if (cab) this._lastCab = cab
     s.reverser = cab ? c.reverser : 0
     s.direction = s.reverser * (cab === 2 ? -1 : 1)
     s.lights.head = on ? c.headlights : 0
@@ -418,6 +604,7 @@ export class LocoSim {
     else if (!s.auxConverterOn) why = 'Auxiliary converter starting'
     else if (s.reverser === 0) why = 'Reverser in 0'
     else if (s.parkingBrakeApplied) why = 'Parking brake applied'
+    else if (!s.doors.closed) why = WHY_DOORS
     else if (s.brakePipe < SPEC.tractionPipeMin) why = WHY_PIPE
     else if (this._overMax) why = WHY_OVERSPEED
     if (why && c.throttle > 0) this._zeroLock = true
@@ -470,9 +657,15 @@ export class LocoSim {
     return p.edge === 'spur' ? JUNCTION_S - (SPUR_LENGTH - p.s) : p.s
   }
 
+  /** Any part of the train (or of the standing rake) over the points. */
   _overPoints() {
-    const e = this._eqS()
-    return e + 9.5 >= POINTS_ZONE[0] && e - 9.5 <= POINTS_ZONE[1]
+    const e = this._eqS(), rk = this.state.rake
+    if (e + this._eastExt + 0.01 >= POINTS_ZONE[0] && e - this._westExt - 0.01 <= POINTS_ZONE[1]) return true
+    if (this._hasRake && !rk.coupled) {
+      const r = eqOf(rk.pos)
+      if (r >= POINTS_ZONE[0] && r - RAKE.length <= POINTS_ZONE[1]) return true
+    }
+    return false
   }
 
   // ---- time --------------------------------------------------------------------------------------------------------
@@ -485,11 +678,48 @@ export class LocoSim {
   }
 
   _tick(h) {
-    const s = this.state, c = this.controls
+    const s = this.state, c = this.controls, rk = s.rake
     s.t += h
     this._derive()
     const av = Math.abs(s.speed)
     const moving = av > 0.03
+    const coupled = rk.coupled !== false
+
+    // ---- doors of the coaches ----
+    {
+      const D = s.doors
+      if (coupled || D.trackLeft > 0 || D.trackRight > 0) {
+        const tl = this._doorSide < 0 ? 1 : 0, tr = this._doorSide > 0 ? 1 : 0
+        if (D.trackLeft !== tl) D.trackLeft = tl ? Math.min(1, D.trackLeft + h / SPEC.doorOpenTime) : Math.max(0, D.trackLeft - h / SPEC.doorCloseTime)
+        if (D.trackRight !== tr) D.trackRight = tr ? Math.min(1, D.trackRight + h / SPEC.doorOpenTime) : Math.max(0, D.trackRight - h / SPEC.doorCloseTime)
+        const closed = this._doorSide === 0 && D.trackLeft === 0 && D.trackRight === 0
+        if (closed !== D.closed) {
+          D.closed = closed
+          if (closed) { this._emit('doorsClosed', {}); this._msg('info', 'DOORS_CLOSED', 'Doors closed and locked') }
+        }
+        D.openFor = (tl && D.trackLeft === 1) || (tr && D.trackRight === 1) ? D.openFor + h : 0
+        if (!closed && av * 3.6 > SPEC.doorReleaseMaxKmh) {
+          if (!this._doorsRollWarned) { this._doorsRollWarned = true; this._msg('fault', 'DOORS_MOVING_OPEN', 'Train moving with the doors not closed!') }
+        } else this._doorsRollWarned = false
+      }
+      const east = (s.activeCab || this._lastCab) !== 2          // cab 1 looks towards increasing s
+      D.left = east ? D.trackLeft : D.trackRight
+      D.right = east ? D.trackRight : D.trackLeft
+    }
+
+    // ---- points: back to the normal position by themselves ----
+    if (s.points === 'spur') {
+      this._ptAge += h
+      if (s.pointsLocked) { this._ptPassed = true; this._ptClear = 0 }
+      else {
+        if (this._ptPassed && s.pos.edge === 'main') this._ptClear += h
+        if (this._ptClear >= SPEC.pointsReturnAfter || this._ptAge >= SPEC.pointsHold) {
+          this._setPoints('main')
+          this._emit('points', { to: 'main', auto: true })
+          this._msg('info', 'POINTS_NORMAL', 'Points returned to the normal position')
+        }
+      }
+    }
 
     // ---- 110 V battery and displays ----
     if (s.batteryOn) {
@@ -630,12 +860,25 @@ export class LocoSim {
       const tb = c.trainBrake
       let target = tb < 0.03 ? SPEC.pipeReleased : SPEC.pipeFirstStep - (SPEC.pipeFirstStep - SPEC.pipeFullService) * Math.min(tb, 1)
       if (target > mr) target = mr
-      const d = clamp((target - bp) * 3, -0.7, 0.6) * h
-      if (d > 0) mr -= d * 0.075                                  // pipe and reservoirs filled from the main reservoir
+      // with the train on, the same valve has three and a half times the volume to empty and to fill
+      const d = (coupled ? clamp((target - bp) * 1.5, -0.45, 0.22) : clamp((target - bp) * 3, -0.7, 0.6)) * h
+      if (d > 0) mr -= d * (coupled ? 0.275 : 0.075)              // pipe and reservoirs filled from the main reservoir
       bp += d
     }
     if (bp > this._ctrlRes) this._ctrlRes = Math.min(bp, this._ctrlRes + 0.6 * h)
     s.brakePipe = bp
+    if (this._hasRake) {                                          // the coaches: pipe, distributors, cylinders
+      let rbp = rk.brakePipe
+      if (coupled) rbp += clamp((bp - rbp) * 2, emg ? -3 : -1.2, 0.5) * h
+      else rbp = Math.max(0, rbp - 3 * h)                         // hoses parted: vented
+      if (rbp > this._rakeCtrl) this._rakeCtrl = Math.min(rbp, this._rakeCtrl + 0.3 * h)
+      rk.brakePipe = rbp
+      const rd = this._rakeCtrl - rbp
+      const req = rd > 0.15 ? Math.min(SPEC.cylMax, rd * SPEC.cylMax / 1.5) : 0
+      let rc = rk.brakeCyl + clamp((req - rk.brakeCyl) * 3, -0.3, 1.0) * h   // P brake: on in about 4 s, off in about 13 s
+      if (rc < 0.005 && req === 0) rc = 0
+      rk.brakeCyl = rc
+    }
 
     // ---- parking brake (spring applied, air released) ----
     if (mr >= SPEC.parkingReleaseMin) this._pbAirOk = true
@@ -719,13 +962,15 @@ export class LocoSim {
 
     // ---- forces and motion ----
     const v = s.speed
-    const mEff = SPEC.mass * SPEC.rotaryFactor + this.trainMass * 1.04
-    if (Math.abs(s.odometer - this._curveAt) > 2) { this._curveAt = s.odometer; this._curveK = Math.abs(trackPose(s.pos.edge, s.pos.s).k) }
-    const mTot = SPEC.mass + this.trainMass
-    let resist = SPEC.davis[0] + SPEC.davis[1] * av + SPEC.davis[2] * av * av + this.trainMass * G * 0.0012
-    if (this._curveK > 0) { const r = 1 / this._curveK; if (r > 100) resist += mTot * G * 0.65 / (r - 55) }
+    const nCoach = coupled ? RAKE.coaches : 0
+    const mEff = SPEC.mass * SPEC.rotaryFactor + nCoach * RAKE.coachMass * SPEC.coachRotary + this.trainMass * 1.04
+    if (Math.abs(s.odometer - this._curveAt) > 2 || this._curveAt < 0) { this._curveAt = s.odometer; this._curveR = this._curveResistance() }
+    const cv = SPEC.coachDavis
+    const resist = SPEC.davis[0] + SPEC.davis[1] * av + SPEC.davis[2] * av * av + nCoach * (cv[0] + cv[1] * av + cv[2] * av * av)
+      + this.trainMass * G * 0.0012 + this._curveR
     const friction = SPEC.brakeForcePerBar * cyl + SPEC.parkingForce * this._pbFrac
-      + this.trainMass * 0.9 * Math.min(1, cylReq / SPEC.cylMax)   // wagons brake from the pipe (none yet)
+      + nCoach * SPEC.coachBrakePerBar * rk.brakeCyl
+      + this.trainMass * 0.9 * Math.min(1, cylReq / SPEC.cylMax)   // any extra hauled mass brakes from the pipe
     const drive = teRail > 0 ? teRail * s.direction : 0
     let a, vNew
     if (v === 0) {
@@ -753,6 +998,9 @@ export class LocoSim {
 
     const ds = (v + vNew) * 0.5 * h
     if (ds !== 0) this._move(ds, vNew)
+    if (coupled) rk.speed = s.speed
+    else if (this._hasRake) s.buffered = !moving && Math.min(this._gapE, this._gapW) <= SPEC.bufferTouch
+    this._updateStation()
     s.wheelAngle += (vNew + (teRail > 0 ? s.direction : -Math.sign(vNew)) * 3 * s.wheelSlip) / SPEC.wheelRadius * h
 
     // ---- overspeed ----
@@ -780,40 +1028,123 @@ export class LocoSim {
   }
 
   _move(ds, vNew) {
-    const s = this.state
-    const HL = SPEC.halfLength
+    const s = this.state, rk = s.rake
+    const coupled = rk.coupled !== false
     const eqPrev = this._eqS()
-    const np = advance(s.pos, ds, s.points)
-    s.pos.edge = np.edge
-    s.pos.s = np.s
-    s.odometer += Math.abs(ds)
 
-    // the only end of track is the depot buffer stop: the main line is a loop
-    if (s.pos.edge === 'spur' && s.pos.s < LIMITS.spur[0] + HL) {
-      s.pos.s = LIMITS.spur[0] + HL
+    // the standing rake in the way
+    if (this._hasRake && !coupled) {
+      const g = ds > 0 ? this._gapE : this._gapW
+      if (Math.abs(ds) >= g) {
+        const sp = Math.abs(vNew), kmh = sp * 3.6
+        ds = Math.sign(ds) * Math.max(0, g)
+        s.speed = 0; s.speedKmh = 0; this._teCmd = 0
+        if (g > 1e-6) {                                           // arriving (not just leaning on it)
+          this._emit('buffer', { speed: sp, on: 'train' })
+          if (kmh < SPEC.softContactKmh) this._msg('info', 'BUFFERED', 'Buffers against the train: ready to couple')
+          else {
+            if (kmh < SPEC.hardShuntKmh) this._msg('fault', 'HARD_SHUNT', `Hard shunt: hit the train at ${Math.round(kmh)} km/h (buffer up below ${SPEC.softContactKmh} km/h)`)
+            else this._msg('fault', 'COLLISION', `Collision with the train at ${Math.round(kmh)} km/h`)
+            this._emergency(kmh < SPEC.hardShuntKmh ? 'Hard shunt' : 'Collision with the train')
+          }
+        }
+      }
+    }
+    if (ds !== 0) {
+      const np = advance(s.pos, ds, s.points)
+      s.pos.edge = np.edge
+      s.pos.s = np.s
+      s.odometer += Math.abs(ds)
+    }
+
+    // the only end of track is the depot buffer stop (the main line is a loop): the west end of the train meets it
+    if (s.pos.edge === 'spur' && s.pos.s - this._westExt < LIMITS.spur[0]) {
+      s.pos.s = LIMITS.spur[0] + this._westExt
       const sp = Math.abs(vNew)
       s.speed = 0; s.speedKmh = 0; this._teCmd = 0
-      this._emit('buffer', { speed: sp })
+      this._emit('buffer', { speed: sp, on: 'bufferStop' })
       if (sp > 1.4) {
         this._msg('fault', 'BUFFER_HIT', `Collision with the buffer stop at ${Math.round(sp * 3.6)} km/h`)
         this._emergency('Buffer stop collision')
       } else this._msg(sp > 0.4 ? 'warn' : 'info', 'BUFFER', 'Stopped against the buffer stop')
     }
 
-    // trailing move through points set against it: a run-through
-    const eq = this._eqS()
-    if (ds > 0 && eqPrev + HL < JUNCTION_S && eq + HL >= JUNCTION_S) {
+    // trailing move through points set against it: a run-through (the east end of the train leads)
+    const eq = this._eqS(), E = this._eastExt
+    if (ds > 0 && eqPrev + E < JUNCTION_S && eq + E >= JUNCTION_S) {
       const need = s.pos.edge === 'spur' ? 'spur' : 'main'
       if (s.points !== need) {
-        s.points = need
-        this.controls.points = need
+        this._setPoints(need)
         this._emit('points', { to: need, forced: true })
         this._msg('fault', 'POINTS_RUN_THROUGH', 'Points run through: they were set against this move and have been forced open')
         this._emergency('Points run through')
       }
     }
-    s.pointsLocked = eq + 9.5 >= POINTS_ZONE[0] && eq - 9.5 <= POINTS_ZONE[1]
+    if (coupled) this._placeRake()
+    else if (this._hasRake) this._gaps()
+    s.pointsLocked = this._overPoints()
     this._whereAmI()
+  }
+
+  /** Curve resistance of the whole train, N (Roeckl), from the curvature under each vehicle. */
+  _curveResistance() {
+    const s = this.state, rk = s.rake
+    const f = (k, m) => { const r = k !== 0 ? 1 / Math.abs(k) : 0; return r > 100 ? m * G * 0.65 / (r - 55) : 0 }
+    let R = f(trackPose(s.pos.edge, s.pos.s).k, SPEC.mass + this.trainMass)
+    if (rk.coupled) {
+      for (let i = 0; i < RAKE.coaches; i++) {
+        const p = advance(rk.pos, -(i + 0.5) * RAKE.coachLength, s.points)
+        R += f(trackPose(p.edge, p.s).k, RAKE.coachMass)
+      }
+    }
+    return R
+  }
+
+  /** state.station: the next station ahead of the train's front, and whether the train stands at its platform. */
+  _updateStation() {
+    const s = this.state
+    const moving = Math.abs(s.speed) > 0.03
+    const dir = moving ? Math.sign(s.speed) : s.direction || (s.activeCab === 2 ? -1 : s.activeCab === 1 ? 1 : this._stDir)
+    this._stDir = dir
+    // the front, as a main-line s (with the way still to go on the depot road, if it stands there)
+    const ext = dir > 0 ? this._eastExt : this._westExt
+    let front = null, extra = 0
+    if (s.pos.edge === 'main') {
+      if (!(dir < 0 && s.points === 'spur' && s.pos.s >= JUNCTION_S && s.pos.s - ext < JUNCTION_S)) front = wrapL(s.pos.s + dir * ext)
+    } else if (dir > 0) {
+      const f = s.pos.s + ext
+      if (f > SPUR_LENGTH) front = JUNCTION_S + f - SPUR_LENGTH
+      else { front = JUNCTION_S; extra = SPUR_LENGTH - f }
+    }
+    const st = this._station
+    if (front === null) { s.station = null; st.id = null }
+    else {
+      let best = null, bd = Infinity
+      for (let i = 0; i < STATIONS.length; i++) {
+        const q = STATIONS[i]
+        let d = loopDistance(front, dir > 0 ? q.s1 - 5 : q.s0 + 5, dir)
+        if (d > MAIN_LENGTH - 30 && extra === 0) d -= MAIN_LENGTH   // up to 30 m past the board it is still this station
+        if (d < bd) { bd = d; best = q }
+      }
+      const facing = (s.activeCab || this._lastCab) === 2 ? -1 : 1
+      st.id = best.id
+      st.name = best.name
+      st.side = best.side * facing
+      st.distance = bd + extra
+      st.atPlatform = !moving && s.pos.edge === 'main' && extra === 0
+        && wrapL(s.pos.s - this._westExt) >= best.s0 && wrapL(s.pos.s + this._eastExt) <= best.s1 && wrapL(s.pos.s + this._eastExt) > best.s0
+      s.station = st
+    }
+    // coming to a stand with the train: say where
+    if (this._wasMoving && !moving && s.rake.coupled && s.station) {
+      const d = st.distance, where = `platform on the ${st.side < 0 ? 'left' : 'right'}`
+      if (st.atPlatform) {
+        if (d > 10) this._msg('warn', 'STATION_SHORT', `${st.name}: ${where}, stopped ${Math.round(d)} m short of the stop board`)
+        else this._msg('info', 'STATION', `${st.name}: ${where}`)
+      } else if (d > 10 && d <= 80) this._msg('warn', 'STATION_SHORT', `${st.name}: stopped ${Math.round(d)} m short of the stop board, not all doors at the platform`)
+      else if (d < -10) this._msg('warn', 'STATION_OVERRUN', `${st.name}: stop board overrun by ${Math.round(-d)} m`)
+    }
+    this._wasMoving = moving
   }
 
   _whereAmI() {

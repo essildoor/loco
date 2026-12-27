@@ -2,6 +2,8 @@
 import { LocoSim } from '../src/sim/loco.js'
 
 export const DT = 1 / 60
+/** The light engine alone on the depot road (most tests): no coaches. */
+export const LIGHT = { rake: 'none', start: { edge: 'spur', s: 78 } }
 
 /** Step until pred() is true; returns the simulated seconds it took. Throws after `max` seconds. */
 export function runUntil(sim, pred, max = 300, dt = DT, each) {
@@ -22,7 +24,7 @@ export function tapSifa(sim) {
 
 /** A sim brought through the whole start-up by hand, ready to take power, from cab `cab`. */
 export function readySim(opts = {}, cab = 1) {
-  const sim = new LocoSim(opts)
+  const sim = new LocoSim({ ...LIGHT, ...opts })
   const s = sim.state
   must(sim.set('battery', 1, cab))
   must(sim.set('deskKey', 1, cab))
@@ -30,7 +32,7 @@ export function readySim(opts = {}, cab = 1) {
   must(sim.set('panto', 1, cab))
   runUntil(sim, () => s.panto[0].contact || s.panto[1].contact, 40)
   must(sim.set('mcb', 1, cab))
-  runUntil(sim, () => s.mainRes >= 9.5 && s.brakePipe >= 4.95, 120)
+  runUntil(sim, () => s.mainRes >= 9.5 && s.brakePipe >= 4.95 && (!s.rake.coupled || s.rake.brakePipe >= 4.95), 200)
   must(sim.set('headlights', 1, cab))
   must(sim.set('reverser', 1, cab))
   must(sim.set('parkingBrake', 0, cab))

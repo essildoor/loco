@@ -5,7 +5,9 @@
 //   title    what a driver's checklist says (short)
 //   detail   one or two sentences on *why*, for a clever child, factually right
 //   control  the control id the player uses for this step, or null (a step where the player waits or watches)
-//   value    the control value the step wants, when it is a single value (for a lever range it is left out: see title)
+//   value    the control value the step wants, when it is a single value (for a lever range it is left out: see title).
+//            It may be a function (state, controls) => value when the value depends on the situation: the door side
+//            at a station is `value: (state) => state.station.side`. Use stepValue(step, state, controls) to read it.
 //   where    'cab1RearWall' | 'desk' | 'outside' | null : where that control is
 //   watch    (state, controls) => string | null : a short live reading while waiting or watching, else null
 //   done     (state, controls) => boolean
@@ -15,6 +17,13 @@
 
 const bar = (x) => x.toFixed(1)
 const NONE = Object.freeze({})
+const hasTrain = (s) => !!(s.rake && s.rake.coupled)
+function doorText(s) {
+  const d = s.doors
+  if (d.closed) return 'Doors closed and locked'
+  const open = Math.max(d.left, d.right)
+  return open >= 1 ? `Doors open on the ${d.left > d.right ? 'left' : 'right'}` : `Doors ${Math.round(open * 100)} % open`
+}
 
 export const PROCEDURES = {
   // ------------------------------------------------------------------------------------------------------------------
@@ -129,10 +138,17 @@ export const PROCEDURES = {
     },
     {
       id: 'releaseTrainBrake', title: 'Brake valve to release',
-      detail: 'The brake pipe must be at 5.0 bar and the brake cylinders empty. The locomotive refuses to give power while the brake pipe is below 4.7 bar.',
+      detail: 'The brake pipe must be at 5.0 bar and the brake cylinders empty. The locomotive refuses to give power while the brake pipe is below 4.7 bar. With coaches on, the pipe fills more slowly and their brakes need a quarter of a minute to let go.',
       control: 'trainBrake', value: 0, where: 'desk',
-      watch: (s) => `Brake pipe ${bar(s.brakePipe)} / 5.0 bar`,
-      done: (s) => s.brakePipe >= 4.7,
+      watch: (s) => (hasTrain(s) ? `Brake pipe ${bar(s.brakePipe)} / 5.0 bar, train brake cylinders ${bar(s.rake.brakeCyl)} bar` : `Brake pipe ${bar(s.brakePipe)} / 5.0 bar`),
+      done: (s) => s.brakePipe >= 4.7 && (!hasTrain(s) || s.rake.brakeCyl <= 0.3),
+    },
+    {
+      id: 'doorsClosed', title: 'Doors closed',
+      detail: 'A passenger train may only start when every door is shut and locked. The locomotive gives no power until the doors report closed.',
+      control: 'doors', value: 0, where: 'desk',
+      watch: (s) => doorText(s),
+      done: (s) => !hasTrain(s) || s.doors.closed,
     },
     {
       id: 'releaseLocoBrake', title: 'Direct brake off',
@@ -246,6 +262,124 @@ export const PROCEDURES = {
   ],
 
   // ------------------------------------------------------------------------------------------------------------------
+  stationStop: [
+    {
+      id: 'brakeToStand', title: 'Brake to a stand at the stop board (H)',
+      detail: 'The H board shows where the front of the train must stop so that every door is at the platform. Brake early and gently: a train of 350 tonnes needs several hundred metres.',
+      control: 'trainBrake', where: 'desk', latch: true,
+      watch: (s) => {
+        const st = s.station
+        if (!st) return `${Math.round(s.speedKmh)} km/h`
+        if (st.distance < -10) return `${st.name}: stop board overrun by ${Math.round(-st.distance)} m`
+        return `${st.name}: stop board in ${Math.round(Math.max(0, st.distance))} m, ${Math.round(s.speedKmh)} km/h`
+      },
+      done: (s) => s.speedKmh < 0.05 && !!s.station && s.station.atPlatform,
+    },
+    {
+      id: 'releaseDoors', title: 'Release the doors on the platform side',
+      detail: 'The driver releases only the doors on the platform side; the passengers then open them. On the other side there is nothing but track, so those doors stay locked.',
+      control: 'doors', value: (s) => (s.station ? s.station.side : 1), where: 'desk', latch: true,
+      watch: (s) => (s.station ? `${s.station.name}: platform on the ${s.station.side < 0 ? 'left' : 'right'}` : null),
+      done: (s) => !!s.station && (s.station.side < 0 ? s.doors.left : s.doors.right) > 0,
+    },
+    {
+      id: 'boarding', title: 'Wait for the passengers: 20 s',
+      detail: 'People get off first, then the others get on. The timetable gives the train a short stop; the driver uses it to look at the gauges.',
+      control: null, where: null, latch: true,
+      watch: (s) => (s.doors.openFor > 0 ? `Boarding: ${Math.max(0, Math.ceil(20 - s.doors.openFor))} s` : 'Doors opening'),
+      done: (s) => s.doors.openFor >= 20,
+    },
+    {
+      id: 'closeDoors', title: 'Close the doors',
+      detail: 'A warning tone sounds, then the doors shut and lock. It takes about four seconds.',
+      control: 'doors', value: 0, where: 'desk', latch: true,
+      watch: (s) => doorText(s),
+      done: (s, c = NONE) => c.doors === 0 || s.doors.closed,
+    },
+    {
+      id: 'doorsShut', title: 'Wait until the doors are closed',
+      detail: 'Only when every door reports closed and locked does the locomotive give power again.',
+      control: null, where: null, latch: true,
+      watch: (s) => doorText(s),
+      done: (s) => s.doors.closed,
+    },
+    {
+      id: 'releaseBrake', title: 'Brake valve to release',
+      detail: 'The brake pipe goes back to 5.0 bar and the brakes of the coaches let go, the last coach a little after the first.',
+      control: 'trainBrake', value: 0, where: 'desk', latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} / 5.0 bar, train brake cylinders ${bar(s.rake.brakeCyl)} bar`,
+      done: (s) => s.brakePipe >= 4.7,
+    },
+    {
+      id: 'power', title: 'Power lever forward: depart',
+      detail: 'Pull away gently so that nobody in the coaches falls over, then build up to the line speed.',
+      control: 'throttle', where: 'desk',
+      watch: (s) => (s.tractionInhibit ? `No power: ${s.tractionInhibit}` : `${Math.round(s.te)} kN, ${Math.round(s.speedKmh)} km/h`),
+      done: (s) => s.speedKmh > 1,
+    },
+  ],
+
+  // ------------------------------------------------------------------------------------------------------------------
+  coupleTrain: [
+    {
+      id: 'bufferUp', title: 'Buffer up to the train, below 5 km/h',
+      detail: 'Roll up to the coaches at walking pace until the buffers touch. Faster than 5 km/h is a hard shunt: it throws the passengers about and can break the couplers.',
+      control: 'throttle', where: 'desk',
+      watch: (s) => (s.rake.gap === null ? 'The train is not ahead' : `Train in ${s.rake.gap.toFixed(1)} m, ${s.speedKmh.toFixed(1)} km/h`),
+      done: (s) => s.buffered || !!s.rake.coupled,
+    },
+    {
+      id: 'couple', title: 'Couple: screw coupling and air hoses',
+      detail: 'Outside, between the buffers: the screw coupling is hung on the hook and tightened, the brake pipe hoses are joined and their cocks opened. Only then does the air reach the brakes of the coaches.',
+      control: 'coupling', value: 1, where: 'outside',
+      watch: () => null,
+      done: (s) => !!s.rake.coupled,
+    },
+    {
+      id: 'chargeValve', title: 'Brake valve to release',
+      detail: 'The brake pipe of the coaches is empty. In the release position the brake valve fills the whole train from the main reservoir.',
+      control: 'trainBrake', value: 0, where: 'desk', latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} / 5.0 bar`,
+      done: (s, c = NONE) => c.trainBrake === 0 || s.brakePipe >= 4.9,
+    },
+    {
+      id: 'chargePipe', title: 'Wait for the brake pipe: 5.0 bar',
+      detail: 'Five coaches hold much more air than the locomotive alone, so this takes about half a minute and the compressor may start. No power before the pipe is full.',
+      control: null, where: null, latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} / 5.0 bar, at the last coach ${bar(s.rake.brakePipe)} bar`,
+      done: (s) => s.brakePipe >= 4.9 && s.rake.brakePipe >= 4.9,
+    },
+    {
+      id: 'brakeTestApply', title: 'Brake test: brake valve to full service',
+      detail: 'A newly coupled train must prove that the brakes of every coach obey the brake pipe before it may run.',
+      control: 'trainBrake', value: 1, where: 'desk', latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} bar`,
+      done: (s, c = NONE) => c.trainBrake >= 1 || (s.brakePipe <= 3.6 && s.rake.brakeCyl >= 3.5),
+    },
+    {
+      id: 'brakeTestCylinders', title: "Brake test: watch the train's cylinders rise",
+      detail: 'The brake pipe falls to 3.5 bar and the brake cylinders of the coaches fill to about 3.8 bar: the pads now grip the discs on every axle.',
+      control: null, where: null, latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} bar, train brake cylinders ${bar(s.rake.brakeCyl)} / 3.8 bar`,
+      done: (s) => s.brakePipe <= 3.6 && s.rake.brakeCyl >= 3.5,
+    },
+    {
+      id: 'brakeTestRelease', title: 'Brake test: brake valve to release',
+      detail: 'Now the other half of the test: the brakes must also let go again.',
+      control: 'trainBrake', value: 0, where: 'desk', latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} bar`,
+      done: (s, c = NONE) => c.trainBrake === 0 || (s.brakePipe >= 4.9 && s.rake.brakeCyl <= 0.2),
+    },
+    {
+      id: 'brakeTestReleased', title: "Brake test: watch the train's cylinders fall",
+      detail: 'The pipe returns to 5.0 bar and the cylinders of the coaches empty. A passenger brake lets go slowly, in about a quarter of a minute.',
+      control: null, where: null, latch: true,
+      watch: (s) => `Brake pipe ${bar(s.brakePipe)} / 5.0 bar, train brake cylinders ${bar(s.rake.brakeCyl)} bar`,
+      done: (s) => s.brakePipe >= 4.9 && s.rake.brakeCyl <= 0.2,
+    },
+  ],
+
+  // ------------------------------------------------------------------------------------------------------------------
   shutdown: [
     {
       id: 'standstill', title: 'Stop at the stabling place',
@@ -316,16 +450,26 @@ export const PROCEDURES = {
   ],
 }
 
-/** The order the procedures are met in a session, and their names for a menu. */
-export const PROCEDURE_ORDER = ['startup', 'depart', 'stop', 'changeEnds', 'shutdown']
+/** The procedures, in the order of a session, and their names for a menu. */
+export const PROCEDURE_ORDER = ['startup', 'depart', 'stationStop', 'stop', 'changeEnds', 'coupleTrain', 'shutdown']
 export const PROCEDURE_TITLES = {
-  startup: 'Start-up', depart: 'Departure', stop: 'Stopping', changeEnds: 'Changing ends', shutdown: 'Shutting down',
+  startup: 'Start-up', depart: 'Departure', stationStop: 'Station stop', stop: 'Stopping', changeEnds: 'Changing ends',
+  coupleTrain: 'Coupling the train', shutdown: 'Shutting down',
 }
+/** What follows by itself when a procedure is complete (the rest are chosen on request). A station stop repeats. */
+export const PROCEDURE_NEXT = { startup: 'depart', depart: 'stationStop', stationStop: 'stationStop', coupleTrain: 'depart' }
 
 // A procedure starts again from the top (its latched steps are forgotten) when this is true.
 const RESTART = {
   startup: (s) => !s.batteryOn,
   changeEnds: (s) => s.speedKmh > 0.5,
+  stationStop: (s) => s.speedKmh > 15 && (!s.station || s.station.distance > 100),   // on the way to the next station
+  coupleTrain: (s) => !s.rake.coupled && !s.buffered,  // away from the train
+}
+
+/** The value a step wants for its control (resolves a function value), or undefined. */
+export function stepValue(step, state, controls = NONE) {
+  return typeof step.value === 'function' ? step.value(state, controls) : step.value
 }
 
 // Progress of the latched steps, kept per sim.state object so that currentStep can stay a plain function.

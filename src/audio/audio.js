@@ -5,7 +5,8 @@
 //   audio.attach(sim)                                    // subscribes to sim.on(...) events (may be called before resume)
 //   audio.update(sim.state, dt, { inside: 'cab'|'machineRoom'|null, distance, side, speedOfListener })   // every frame
 //   audio.setVolume(0..1); audio.setMuted(bool)
-//   audio.fire(type, payload)                            // extra (dev page): the same as a sim event
+//   audio.fire(type, payload)                            // extra: the same as a sim event, plus two of the player's own:
+//                                                        //   fire('step', { surface: 'gravel'|'metal'|'floor' }), fire('door', { open: bool })
 //   createAudio({ context })                             // extra (dev page): build on an OfflineAudioContext to measure
 //
 // One fixed graph is built once; `update` only steers parameters (setTargetAtTime, no node creation, no allocation).
@@ -122,7 +123,8 @@ function buildEngine(ctx) {
   chain(pre, biq('highpass', 30, 0.7), limiter, gain(0.72), soft, outGain, ctx.destination)
 
   function makeBus() { const f = biq('lowpass', TOP, 0.5), g = gain(0); chain(f, g, pre); return { in: f, f: H(f.frequency), g: H(g.gain) } }
-  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus() }
+  const bus = { cab: makeBus(), mach: makeBus(), under: makeBus(), roof: makeBus(), horn: makeBus(), amb: makeBus(), wind: makeBus(), self: makeBus() }
+  bus.self.g.p.value = 1; bus.self.g.v = 1 // the player's own noises (footsteps, the door in the hand): never muffled
   // Hillside echo for the horns (and a little of the birds): one delay with a damped feedback, no convolution.
   const echoIn = gain(1), echoDelay = ctx.createDelay(1.5), echoLP = biq('lowpass', 1500, 0.5), echoFb = gain(0.34), echoOut = gain(0), echoH = H(echoOut.gain)
   echoDelay.delayTime.value = 0.63
@@ -395,6 +397,18 @@ function buildEngine(ctx) {
       case 'message':
         if (p.level === 'fault') for (let i = 0; i < 3; i++) tone(bus.cab, { t: i * 0.24, f: 2300, type: 'square', a: 0.004, hold: 0.13, d: 0.03, g: 0.085 })
         break
+      case 'step': {
+        const g = 0.5 + Math.random() * 0.5
+        if (p.surface === 'metal') { tone(bus.self, { f: 170, f2: 110, d: 0.06, g: 0.07 * g }); burst(bus.self, { f: 1500, q: 1.2, d: 0.03, g: 0.05 * g }); ring(bus.self, 0, [540 + Math.random() * 60, 912], 0.12, 0.012 * g) }
+        else if (p.surface === 'floor') { tone(bus.self, { f: 130, f2: 80, d: 0.06, g: 0.06 * g }); burst(bus.self, { type: 'lowpass', f: 700, q: 0.6, d: 0.04, g: 0.05 * g, pink: true }) }
+        else { burst(bus.self, { f: 1700 + Math.random() * 600, q: 0.7, a: 0.004, d: 0.07, g: 0.05 * g }); burst(bus.self, { t: 0.05 + Math.random() * 0.03, f: 2600, q: 0.8, a: 0.004, d: 0.06, g: 0.035 * g }); burst(bus.self, { type: 'lowpass', f: 300, q: 0.6, d: 0.05, g: 0.06 * g, pink: true }) }
+        break
+      }
+      case 'door': // the cab door: latch, then the leaf against its seal (closing) or the handle springing back (opening)
+        burst(bus.self, { f: 2300, q: 1.5, d: 0.018, g: 0.14, a: 0.001 }); tone(bus.self, { f: 380, f2: 240, d: 0.04, g: 0.08, type: 'triangle' })
+        if (p.open) burst(bus.self, { t: 0.12, f: 1500, q: 1.5, d: 0.02, g: 0.06 })
+        else { tone(bus.self, { t: 0.02, f: 95, f2: 55, d: 0.16, g: 0.18 }); burst(bus.self, { t: 0.02, type: 'lowpass', f: 600, q: 0.6, d: 0.08, g: 0.2, pink: true }) }
+        break
       case 'control': {
         if (!cabAudible(p.cab) && p.id !== 'battery') break
         const b = bus.cab
@@ -444,7 +458,7 @@ function buildEngine(ctx) {
       to(bus.cab.g, deskHere ? 1 : 0.04, TP); to(bus.cab.f, deskHere ? TOP : 700, TP)
       to(bus.mach.g, 0.2, TP); to(bus.mach.f, 650, TP); to(bus.under.g, 0.33, TP); to(bus.under.f, 480, TP)
       to(bus.roof.g, 0.28, TP); to(bus.roof.f, 900, TP); to(bus.horn.g, 0.4, TP); to(bus.horn.f, 1800, TP)
-      to(bus.amb.g, 0.05, TP); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06, TP)
+      to(bus.amb.g, 0.09, TP); to(bus.amb.f, 700, TP); to(bus.wind.g, 0.5, TP); to(bus.wind.f, 420, TP); to(echoH, 0.06, TP)
     } else if (inside === 'machineRoom') {
       to(bus.cab.g, 0.05, TP); to(bus.cab.f, 900, TP)
       to(bus.mach.g, 1, TP); to(bus.mach.f, TOP, TP); to(bus.under.g, 0.42, TP); to(bus.under.f, 800, TP)
@@ -496,7 +510,8 @@ function buildEngine(ctx) {
       to(panto.sg, contact ? 0.03 * Math.pow(v / 160, 1.6) : 0, 0.2) }
 
     // ---- traction
-    { const f1 = Math.max(0.4, v * HZ_PER_KMH + 0.9 * te / 300)
+    const slip = clamp(state.wheelSlip || 0, 0, 1)
+    { const f1 = Math.max(0.4, v * HZ_PER_KMH * (1 + 0.35 * slip) + 0.9 * te / 300 + 6 * slip)
       if (trac.pat < PATTERNS.length - 1 && f1 > PATTERNS[trac.pat].max) trac.pat++
       else if (trac.pat > 0 && f1 < PATTERNS[trac.pat - 1].max * 0.94) trac.pat--
       const n = PATTERNS[trac.pat].n, fc = n ? n * f1 : ASYNC_CARRIER
@@ -513,7 +528,7 @@ function buildEngine(ctx) {
     // ---- rolling
     { const x = clamp(v / 160, 0, 1.2)
       to(roll.bp, 170 + 5.2 * v); to(roll.g, 0.75 * Math.pow(x, 1.4), 0.1); to(roll.lp, 70 + 0.9 * v); to(roll.g2, 0.7 * x, 0.1)
-      to(roll.g3, 0.1 * x * x, 0.1); to(roll.sl, Math.max(4, vms / 0.6), 0.05); to(roll.g4, vms > 2 ? 0.03 * Math.min(1, x * 2) : 0, 0.15)
+      to(roll.g3, 0.1 * x * x + 0.12 * slip, 0.1); to(roll.sl, Math.max(4, vms / 0.6), 0.05); to(roll.g4, vms > 2 ? 0.03 * Math.min(1, x * 2) : 0, 0.15)
       to(roll.sag, state.sanding ? 0.12 : 0, 0.05)
       // rail joints of the turnout: every wheelset over every joint
       const sEq = sEquivalent(state.pos), prev = mem.sEq

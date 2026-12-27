@@ -79,7 +79,8 @@ const EV = [['relay', { what: 'aux relay' }, 'Relay click'], ['relay', { what: '
   ['pantoContact', { index: 1 }, 'Panto touches wire'], ['mcbClose', {}, 'MCB close'], ['mcbOpen', { reason: 'driver' }, 'MCB open'], ['compressor', { on: true }, 'Compressor contactor'],
   ['brakeApply', { kind: 'loco' }, 'Direct brake apply'], ['brakeRelease', { kind: 'loco' }, 'Direct brake release'], ['parkingBrake', { applied: true }, 'Parking brake on'], ['parkingBrake', { applied: false }, 'Parking brake off'],
   ['sifa', { stage: 3 }, 'Sifa penalty valve'], ['emergency', { reason: 'test' }, 'Emergency vent'], ['points', { to: 'spur' }, 'Points lever'], ['buffer', { speed: 1 }, 'Buffer stop 1 m/s'],
-  ['message', { level: 'fault', code: 'T', text: 'test' }, 'Fault buzzer'], ['control', { id: 'headlights', value: 1, cab: 1 }, 'Switch click'], ['control', { id: 'reverser', value: 1, cab: 1 }, 'Reverser notch'], ['control', { id: 'deskKey', value: 1, cab: 1 }, 'Key switch']]
+  ['message', { level: 'fault', code: 'T', text: 'test' }, 'Fault buzzer'], ['control', { id: 'headlights', value: 1, cab: 1 }, 'Switch click'], ['control', { id: 'reverser', value: 1, cab: 1 }, 'Reverser notch'], ['control', { id: 'deskKey', value: 1, cab: 1 }, 'Key switch'],
+  ['step', { surface: 'gravel' }, 'Footstep: gravel'], ['step', { surface: 'metal' }, 'Footstep: cab steps'], ['step', { surface: 'floor' }, 'Footstep: floor'], ['door', { open: true }, 'Cab door opens'], ['door', { open: false }, 'Cab door shuts']]
 for (const [type, p, label] of EV) $('#events').append(el('button', { textContent: label, onclick: () => audio.fire(type, p) }))
 $('#events').append(el('button', { textContent: 'Pass the points at 40 km/h', onclick: () => { manualOn(); Object.assign(sim.state, { speedKmh: 40, speed: -11.1 }); sim.state.pos.edge = 'main'; sim.state.pos.s = JUNCTION_S + 70; passing = true } }))
 let passing = false
@@ -89,7 +90,7 @@ const manualOn = () => { $('#simrun').checked = false; player = null }
 const M = [['speedKmh', 'speed (km/h)', 0, 160, 1, v => { sim.state.speedKmh = v; sim.state.speed = v / 3.6 }], ['te', 'tractive effort (kN)', -240, 300, 5, v => { sim.state.te = v }],
   ['cool', 'cooling fans', 0, 1, 0.01, v => { sim.state.fans.cooling = v }], ['blow', 'motor blowers', 0, 1, 0.01, v => { sim.state.fans.motorBlowers = v }],
   ['bp', 'brake pipe (bar)', 0, 5, 0.01, v => { sim.state.brakePipe = v }], ['bc', 'brake cylinders (bar)', 0, 3.8, 0.01, v => { sim.state.brakeCyl = v }],
-  ['ph', 'pantograph 2 height', 0, 1, 0.005, v => { sim.state.panto[1].h = v; sim.state.panto[1].contact = v >= 1 }], ['sifa', 'Sifa stage', 0, 3, 1, v => { sim.state.sifa.stage = v }]]
+  ['ph', 'pantograph 2 height', 0, 1, 0.005, v => { sim.state.panto[1].h = v; sim.state.panto[1].contact = v >= 1 }], ['sifa', 'Sifa stage', 0, 3, 1, v => { sim.state.sifa.stage = v }], ['slip', 'wheel slip', 0, 1, 0.01, v => { sim.state.wheelSlip = v }]]
 for (const [id, label, min, max, step, fn] of M) { const inp = el('input', { type: 'range', min, max, step, value: id === 'bp' ? 5 : 0 }), o = el('output', { textContent: id === 'bp' ? 5 : 0 }); $('#manual').append(el('label', { className: 's' }, label, inp, o)); inp.addEventListener('input', () => { manualOn(); fn(+inp.value); o.textContent = inp.value }) }
 for (const [key, label] of [['transformerOn', 'Transformer'], ['auxConverterOn', 'Aux converter'], ['compressorOn', 'Main compressor'], ['auxCompressorOn', 'Aux compressor'], ['sanding', 'Sanding']])
   $('#flags').append(el('button', { textContent: label, onclick: e => { manualOn(); sim.state[key] = !sim.state[key]; if (key === 'transformerOn') sim.state.mcbClosed = sim.state[key]; e.target.classList.toggle('on', sim.state[key]) } }))

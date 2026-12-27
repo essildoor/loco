@@ -84,7 +84,7 @@ export function createFakeSim() {
       if (compOn) s.mainRes += 0.12 * dt
       // air brake
       const emerg = s.emergency || c.trainBrake > 1.1
-      const bpT = emerg ? 0 : Math.min(s.mainRes, 5 - 1.5 * c.trainBrake)
+      const bpT = emerg ? 0 : s.activeCab ? Math.min(s.mainRes, 5 - 1.5 * c.trainBrake) : s.brakePipe
       const d = clamp(bpT - s.brakePipe, -(emerg ? 3.5 : 0.35) * dt, 0.6 * dt)
       s.brakePipe += d; if (d > 0) s.mainRes -= d * 0.08
       const bcT = Math.max(c.locoBrake * 3.8, s.brakePipe > 0.2 || emerg ? clamp((5 - s.brakePipe) / 1.5, 0, 1) * 3.8 : 0)
@@ -241,6 +241,9 @@ export const TESTS = [
   ['compressor stops: dryer purge (outside 5 m)', 4, [1.3, 2.6], OUT5, () => held('ready', { ...quiet, compressorOn: true }, noFans), (m, t) => { if (t > 0.4) m.state.compressorOn = false }],
   ['rail joints over the points, 40 km/h (outside)', 5, [0.2, 4.5], OUT5, () => held('ready', { ...quiet, speedKmh: 40, speed: -11.1, pos: { edge: 'main', s: JUNCTION_S + 60 } }, noFans), (m, t) => { m.state.pos.s -= 11.1 / 60 }, { bare: true }],
   ['buffer stop hit at 1 m/s (outside)', 2, [0.3, 1.2], OUT5, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('buffer', { speed: 1 }))],
+  ['player: footsteps on gravel (outside)', 1.6, [0.25, 1.4], OUT5, () => held('cold'), (m, t, a, once) => { once(0.3, () => a.fire('step', { surface: 'gravel' })); once(0.8, () => a.fire('step', { surface: 'gravel' })) }],
+  ['player: cab door shuts (cab)', 1.2, [0.3, 0.7], CAB, () => held('cold'), (m, t, a, once) => once(0.3, () => a.fire('door', { open: false }))],
+  ['wheel slip 30 km/h, 300 kN, slip 0.6 (outside)', 3, [1.2, 2.8], OUT5, () => held('ready', { ...quiet, speedKmh: 30, speed: 8.3, te: 300, wheelSlip: 0.6 }, noFans), null],
   ['ambience only (outside, 30 s)', 30, [2, 29], { ...OUT5, distance: 60 }, () => held('cold'), null],
   ['standing, all auxiliaries (outside 5 m)', 4, [2, 3.8], OUT5, () => held('ready', { compressorOn: true }), null],
   ['standing, all auxiliaries (cab)', 4, [2, 3.8], CAB, () => held('ready', { compressorOn: true }), null],

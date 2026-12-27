@@ -276,7 +276,8 @@ export async function createCoaches() {
       const t = P.tables[P.family.table]
       places.family = { coach: i, seats: { mum: seat('mum'), boy: seat('boy'), catBlack: seat('catBlack'), catTabby: seat('catTabby') }, table: anchor('familyTable', (t.x0 + t.x1) / 2, F + 0.716, t.z, Math.sign(t.x1) > 0 ? Math.PI / 2 : -Math.PI / 2) }
     }
-    coaches.push({ group: g, bogies, length: LENGTH, doors, type: T.code, order: spec.order, walk })
+    const what = { B: 'economy', Bacc: 'economy, wheelchair and bicycle space', AR: 'first class and bistro', A: 'first class' }[spec.plan || spec.type]
+    coaches.push({ group: g, bogies, length: LENGTH, doors, type: T.code, order: spec.order, label: `Coach ${spec.order} (${what})`, walk })
     colliders.push({ min: [-1.45, 0, -D.HB], max: [1.45, 4.1, D.HB] })
     rig.push({ g, leaves, wheels, bogies, bellows, det, seats, cls, trays, withTray, seatM, trayT, trayGoal, trayBusy: 0, autos, wc, spots, lampAt, lampOn, lamps: 0, handles, alarms: K.alarms, alarm: -1, near: null })
   })

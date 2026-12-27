@@ -213,7 +213,10 @@ export function buildInterior(kind, atlas) {
   if (P.open) {
     // wheelchair and bicycle space: signs, a padded rest and two wheel channels on the wall, a call button
     const o = P.open, zc = (o.za + o.zb) / 2, xw = -wall(F + 1)
-    sign('wheel', xw, F + 1.55, zc - 0.5, 0.16, 0.16, 'x+'); sign('bike', xw, F + 1.55, zc + 0.5, 0.16, 0.16, 'x+')
+    // the pictograms on the window pillar nearest the middle of the space
+    let zp = zc, best = 9
+    for (let j = 0; j < T.n - 1; j++) { const m = (winZ(T, j)[0] + winZ(T, j + 1)[1]) / 2; if (Math.abs(m - zc) < best) { best = Math.abs(m - zc); zp = m } }
+    sign('wheel', -wall(F + 1.62), F + 1.62, zp, 0.15, 0.15, 'x+'); sign('bike', -wall(F + 1.42), F + 1.42, zp, 0.15, 0.15, 'x+')
     g.box(0.07, 0.42, 0.50, xw + 0.04, F + 0.95, zc - 0.5, 0x2d3336, 0.8, 0, { r: 0.02 })
     for (const dz of [0.25, 0.75]) { box(g, xw, xw + 0.035, F + 0.2, F + 1.85, zc + dz - 0.03, zc + dz + 0.03, C.alu, 0.4); g.tube([[xw + 0.03, F + 1.8, zc + dz], [xw + 0.14, F + 1.82, zc + dz], [xw + 0.16, F + 1.72, zc + dz]], 0.012, C.dark, 0.5, 0, { radial: 6, seg: 8 }) }
     box(g, xw, xw + 0.5, F, F + 0.012, o.za + 0.1, o.zb - 0.1, 0x45484d, 0.7)
@@ -385,7 +388,7 @@ function rectAt(g, x, z0, z1, y0, y1, t) { g.quadTo([x, y0, z0], [x, y0, z1], [x
 /** sliding glass leaf: origin at the middle of its foot, in the XY plane; pbr.y = opacity */
 export function slidingLeafGeo(w, h = DOORH) {
   const g = new Geo()
-  g.quadTo([-w / 2, 0.02, 0], [w / 2, 0.02, 0], [w / 2, h, 0], [-w / 2, h, 0], [0, 0, 1], C.glass, 0.06, 0.16)
+  g.quadTo([-w / 2, 0.02, 0], [w / 2, 0.02, 0], [w / 2, h, 0], [-w / 2, h, 0], [0, 0, 1], 0xb9d6cc, 0.06, 0.10)
   for (const y of [0.92, 1.10, 1.28, 1.46]) g.quadTo([-w / 2 + 0.02, y, 0.001], [w / 2 - 0.02, y, 0.001], [w / 2 - 0.02, y + 0.09, 0.001], [-w / 2 + 0.02, y + 0.09, 0.001], [0, 0, 1], 0xf2f4f3, 0.6, 0.5)
   for (const [y0, y1] of [[0, 0.07], [h - 0.05, h]]) bx(g, w, y1 - y0, 0.022, 0, (y0 + y1) / 2, 0, C.frame, 0.4, 1)
   for (const s of [1, -1]) bx(g, 0.022, h, 0.022, s * (w / 2 - 0.011), h / 2, 0, C.frame, 0.4, 1)

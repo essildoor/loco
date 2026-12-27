@@ -229,7 +229,7 @@ export function makeInterior(signTex) {
             float toWin = clamp(-ln.x * sign(vLxy.x) * 0.5 + 0.5, 0.0, 1.0);
             vec3 dayLight = uFill * (0.55 + 0.2 * up + 0.35 * (1.0 - toWin)) * mix(0.7, 1.25, side) * mix(0.6, 1.0, low) * occ * vec3(0.94, 0.97, 1.0);
             vec3 glow = mix(mix(vec3(1.0, 0.97, 0.90), vec3(1.0, 0.90, 0.74), uWarm), mix(vec3(0.74, 0.92, 0.90) * 0.26, vec3(1.0, 0.66, 0.22) * 0.5, step(3.5, vPbr.y)), band) * uLamp;
-            totalEmissiveRadiance = mix(diffuseColor.rgb * (lampLight + dayLight), glow, lamp);
+            totalEmissiveRadiance = mix(diffuseColor.rgb * (lampLight + dayLight), glow, lamp)${kind === 'glass' ? ' * mix(0.15, 1.0, smoothstep(0.12, 0.45, vPbr.y))' : ''};   // clear glass takes hardly any light
           }`)
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= uAmb; reflectedLight.indirectSpecular *= uAmb;')
       if (kind === 'glass') sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vPbr.y;')

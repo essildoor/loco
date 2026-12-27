@@ -106,6 +106,7 @@ if (q.has('top')) {
   player.coach = num('top', 0)
 }
 window.__op = (type, coach, index) => { let hit = null; rake.group.traverse(o => { const op = o.userData.op; if (!hit && op && op.type === type && op.coach === coach && (index === undefined || op.index === index)) hit = o }); return hit ? rake.operate(hit, 1) : { ok: false, reason: 'no such control' } }
+window.__player = player   // move it from --eval to work the automatic doors while the camera stays
 const events = []; rake.onEvent = (type, data) => { events.push([type, data]); if (events.length > 40) events.shift() }; window.__events = events
 if (q.has('rects')) {
   const pts = { g: [], r: [], b: [] }, fill = []

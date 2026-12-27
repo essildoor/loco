@@ -81,15 +81,18 @@ export function buildDesk(cx, displayTextures) {
   {
     const f = facet(FACETS.lamps), fault = s => !!(s.mcbTrip || (s.messages && s.messages[0] && s.messages[0].level === 'fault' && s.t - s.messages[0].t < 20))
     label(cx, f, [['LEUCHTMELDER', 3.4], ['Indicator lamps', 2.6, '#c9c9c4', 500]], 0, 0.092)
-    lampBlock(cx, f, 0, 0.012, 4, [
+    const doorsBusy = s => !!s.doors && s.doors.closed === false          // released, open or still moving
+    lampBlock(cx, f, 0, 0.012, 5, [
       { de: 'SIFA', en: 'Vigilance', color: 'white', lit: (s, c, live) => live && s.sifa && s.sifa.stage >= 1 ? (s.sifa.stage >= 2 ? blink(s.t, 2) : 1) : 0 },
       { de: 'HS AUS', en: 'MCB open', color: 'yellow', lit: (s, c, live) => live && !s.mcbClosed ? 1 : 0 },
       { de: 'ZS GESP.', en: 'No traction', color: 'yellow', lit: (s, c, live) => live && !s.tractionReady ? 1 : 0 },
       { de: 'STÖRUNG', en: 'Fault', color: 'red', lit: (s, c, live) => live && fault(s) ? 1 : 0 },
+      { de: 'TÜREN', en: 'Doors', color: 'yellow', lit: (s, c, live) => live && doorsBusy(s) ? 1 : 0 },
       { de: 'SCHNELLBR.', en: 'Emergency', color: 'red', lit: (s, c, live) => live && s.emergency ? blink(s.t, 2) : 0 },
       { de: 'FSPBR', en: 'Parking brake', color: 'red', lit: (s, c, live) => live && s.parkingBrakeApplied ? 1 : 0 },
       { de: 'SCHLEUDERN', en: 'Wheel slip', color: 'yellow', lit: (s, c, live) => live && s.wheelSlip > 0.05 ? 1 : 0 },
       { de: 'SANDEN', en: 'Sanding', color: 'blue', lit: (s, c, live) => live && s.sanding ? 1 : 0 },
+      { de: 'E-BREMSE', en: 'Electric brake', color: 'green', lit: (s, c, live) => live && (s.te ?? 0) < -1 ? 1 : 0 },
     ])
   }
 
@@ -175,6 +178,18 @@ export function buildDesk(cx, displayTextures) {
     lever(cx, f2, { x: 0.085, y: -0.03, tag: 'air', len: 0.08, knob: 'ball', gateW: 0.044, gateL: 0.128, control: { id: 'locoBrake', kind: 'lever', min: 0, max: 1, step: 0.1, label: 'Direct brake' }, angle: c => lb(c.locoBrake ?? 0) })
     scalePlate(cx, f2, 'scaleLB', 0.085 + 0.044, -0.03, 34, 96, [{ a: lb(0), text: 'LÖSEN', sub: 'release', bold: 1 }, { a: lb(0.25) }, { a: lb(0.5) }, { a: lb(0.75) }, { a: lb(1), text: 'BREMSEN', sub: 'apply', bold: 1 }])
     twoLine(cx, f2, 'ZUSATZBREMSE', 'Direct brake', 0.1, 0.06, 4.4)
+    // door buttons of the train, between the centre section and the brake valve: release left, close, release right
+    // (left / right as the driver sees them, looking forward). The release buttons stay lit while that side is released.
+    {
+      const fd = top(DX - 0.377, 8.193)
+      plate(cx, fd, 0, 0, 0.176, 0.092, 'aux')
+      const fd2 = mul(fd, M(0, 0, 0.0021)), set = (value, lab) => ({ id: 'doors', kind: 'set', value, label: lab })
+      const moving = (s, k) => !!s.doors && s.doors[k] > 0.02 && s.doors[k] < 0.98
+      button(cx, fd2, { x: -0.056, y: -0.02, color: 'yellow', control: set(-1, 'Doors: release left'), de: 'FREI LI', en: 'Release left', lit: (s, c, live) => live && c.doors === -1 ? (moving(s, 'left') ? blink(s.t, 2) : 1) : 0 })
+      button(cx, fd2, { x: 0, y: -0.02, color: 'white', control: set(0, 'Doors: close'), de: 'ZU', en: 'Close', lit: (s, c, live) => live && !c.doors && !!s.doors && s.doors.closed === false ? blink(s.t, 2) : 0 })
+      button(cx, fd2, { x: 0.056, y: -0.02, color: 'yellow', control: set(1, 'Doors: release right'), de: 'FREI RE', en: 'Release right', lit: (s, c, live) => live && c.doors === 1 ? (moving(s, 'right') ? blink(s.t, 2) : 1) : 0 })
+      twoLine(cx, fd2, 'TÜREN', 'Train doors', 0, 0.033, 4.4)
+    }
     // emergency stop, between the brake valve and the centre section
     mushroom(cx, top(DX - 0.375, 8.31), { x: 0, y: 0, control: { id: 'emergencyStop', kind: 'toggle', label: 'Emergency stop' } })
     // horn buttons at the outer front corner

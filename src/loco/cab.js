@@ -8,6 +8,9 @@
 //   left wing (towards the cab centre): power / el. brake lever, AFB lever, direction switch + key; beyond it the second
 //   man's side table with the radio and handset.  right wing (wall side): driver's brake valve, direct brake, emergency
 //   stop, horn.  front edge: push-button row.  footrest: Sifa pedal.
+//   Between the centre plate and the brake valve: the train's door buttons (control 'doors': release left -1, close 0,
+//   release right 1, as the driver sees them); lamp 'TÜREN' in the indicator block. The displays read state.doors,
+//   state.rake and state.station defensively (absent = light engine, no door tiles).
 //   rear wall behind the driver: switch cabinet with the battery main switch (cab 1 only) and Sifa isolating switch.
 //
 // The bulkhead door to the machine room is a control: id 'door:bulkhead:<cabNo>' (toggle); the coordinator sets

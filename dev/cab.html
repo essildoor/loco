@@ -185,11 +185,20 @@ addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); comp.setS
 const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }))
 comp.addPass(new RenderPass(s, cam)); if (!num('noao', 0)) comp.addPass(new GTAOPass(s, cam, innerWidth, innerHeight)); comp.addPass(new OutputPass())
 let n = 0, last = performance.now()
+// &train=left|right|closed: stand-in train state (rake coupled, doors, next stop) for looking at the door buttons and
+// displays; it overrides whatever the sim provides, on this dev page only.
+const trainMock = q.has('train') ? (() => {
+  const mode = q.get('train'), rake = { coupled: 'east', pos: { edge: 'main', s: 0 }, speed: 0, brakeCyl: 2.4, brakePipe: 4.2 }
+  const doors = { left: mode === 'left' ? 0.6 : 0, right: mode === 'right' ? 1 : 0, closed: mode === 'closed' }
+  const station = { id: 'hirschbach', name: 'Hirschbach', side: -1, distance: mode === 'closed' ? 640 : 0, atPlatform: mode !== 'closed' }
+  return () => { sim.state.rake = rake; sim.state.doors = doors; sim.state.station = station; sim.controls.doors = mode === 'left' ? -1 : mode === 'right' ? 1 : 0 }
+})() : null
 const frozen = num('freeze', 0)
 const loop = () => {
   const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now
   if (!frozen) { sim.step(dt); if (q.has('seq') && Math.floor(sim.state.t / 20) !== Math.floor((sim.state.t - dt) / 20)) { sim.press('sifaPedal', cabNo); sim.release('sifaPedal', cabNo) } }
   force()
+  if (trainMock) trainMock()
   cab.update(sim, dt)
   comp.render()
   if (++n % 10 === 0) { const o = pick(); hud.textContent = (o ? `${o.userData.control.label}  [${o.userData.control.id}${o.userData.control.value !== undefined ? ' = ' + o.userData.control.value : ''}]  ${sim.controls[o.userData.control.id] ?? ''}` : '') + (sim.mock ? '   (stand-in sim)' : '   LocoSim') }

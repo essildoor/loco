@@ -1,7 +1,8 @@
 // The four desk displays: live canvas textures redrawn at about 10 Hz, and only when what they show has changed.
 // From the left: timetable (EBuLa), diagnostics, main driving display, train protection / brakes.
 import * as THREE from 'three'
-import { SPEED_LIMITS, MAIN_LENGTH, JUNCTION_S } from '../../sim/track.js'
+import { SPEED_LIMITS, MAIN_LENGTH, JUNCTION_S, SPUR_LENGTH, TUNNELS, BRIDGES, GALLERIES, CROSSINGS, STATIONS, RAKE } from '../../sim/track.js'
+import { SPEC } from '../../sim/loco.js'
 
 const W = 640, H = 480
 const F = '"Helvetica Neue", Arial, sans-serif'
@@ -56,42 +57,111 @@ function drawBoot(g, p, name) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// 1. Timetable (EBuLa): the line with its speed limits, read from the bottom up; a marker shows where we are.
-const ROWS = (() => {
-  const named = [[0, 'Tunnel portal'], [JUNCTION_S, 'Abzw  Junction / depot spur'], [MAIN_LENGTH - 130, 'Hp  Halt platform'], [MAIN_LENGTH, 'End of line  (buffer stop)']]
-  const rows = SPEED_LIMITS.main.map(([f, , v]) => ({ s: f, v, name: '' }))
-  for (const [s, name] of named) { const r = rows.find(q => Math.abs(q.s - s) < 1); if (r) r.name = name; else rows.push({ s, v: 0, name }) }
-  rows.sort((a, b) => a.s - b.s)
-  return rows
-})()
-function sigTimetable(s) { return hmix(hmix(hstr(7, s.pos?.edge), Math.round((s.pos?.s ?? 0) / 8)), Math.floor(s.t)) }
-function drawTimetable(g, s) {
-  header(g, 'EBuLa   Lz 91827', s, 'Timetable')
-  const top = 62, rh = 34, n = ROWS.length, yOf = i => top + (n - 1 - i) * rh + rh / 2
-  g.fillStyle = C.panel; g.fillRect(0, 36, W, 24)
-  txt(g, 'km/h', 46, 53, 14, C.dim, 'center'); txt(g, 'km', 140, 53, 14, C.dim, 'center'); txt(g, 'Location', 200, 53, 14, C.dim)
-  g.strokeStyle = C.line; g.lineWidth = 1
+// 1. Timetable (EBuLa): the stretch of line ahead in the direction of travel, read from the bottom up. The main line
+// is a closed loop, so the list wraps round its seam and never ends. Bottom row = where the locomotive is now.
+const wrapS = q => ((q % MAIN_LENGTH) + MAIN_LENGTH) % MAIN_LENGTH
+const limitMain = q => { q = wrapS(q); for (const [f, t, v] of SPEED_LIMITS.main) if (q >= f && q < t) return v; return SPEED_LIMITS.main[0][2] }
+const byId = (list, id, i) => list.find(e => e.id === id) ?? list[i]
+/** Route entries for a direction of travel (+1 = increasing s): places (entered at their near end) and speed-limit steps. */
+function routeEntries(dir) {
+  const span = (o, name) => o && { s: dir > 0 ? o.s0 : wrapS(o.s1), name }, at = (q, name) => ({ s: wrapS(q), name })
+  const kehr = byId(TUNNELS, 'kehr', 1)
+  const places = [
+    dir > 0 ? at(0, 'Kehrtunnel Hirschbach  (north portal)') : at(0, 'Kehrtunnel Hirschbach'),
+    at(JUNCTION_S, 'Abzw  Depot junction'),
+    at(byId(CROSSINGS, 'saegewerk', 0).s, 'Bü  Sägewerk level crossing'),
+    span(byId(GALLERIES, 'felsenenge', 0), 'Felsenenge gallery'),
+    span(byId(BRIDGES, 'wildbach', 0), 'Wildbach bridge'),
+    at(byId(CROSSINGS, 'hirschbach', 1).s, 'Bü  Hirschbach level crossing'),
+    span(byId(BRIDGES, 'viaduct', 1), 'Hirschbach viaduct'),
+    span(byId(TUNNELS, 'rabenstein', 0), 'Rabenstein-Tunnel'),
+    dir > 0 ? at(kehr.s0, 'Kehrtunnel Hirschbach') : at(kehr.s0, 'Kehrtunnel Hirschbach  (south portal)'),
+    ...STATIONS.map(t => ({ s: (t.s0 + t.s1) / 2, name: `Hp  ${t.name}`, hp: t.id })),      // the four stations, at the platform centre
+  ].filter(Boolean)
+  const out = places.map(e => ({ s: e.s, name: e.name, v: limitMain(e.s + dir * 0.5), step: false, hp: e.hp ?? null }))
+  const segs = SPEED_LIMITS.main, n = segs.length
   for (let i = 0; i < n; i++) {
-    const r = ROWS[i], y = yOf(i)
+    // the limit that begins here for this direction of travel, if it differs from the one before
+    const q = wrapS(dir > 0 ? segs[i][0] : segs[i][1]), v = segs[i][2], prev = segs[(i + n - dir) % n][2]
+    if (v === prev) continue
+    const e = out.find(o => Math.abs(o.s - q) < 2)
+    if (e) { e.step = true; e.v = v } else out.push({ s: q, name: '', v, step: true, was: prev })
+  }
+  return out
+}
+const ROUTE = { 1: routeEntries(1), '-1': routeEntries(-1) }
+const travelDir = s => ((s.speed ?? 0) > 0.05 ? 1 : (s.speed ?? 0) < -0.05 ? -1 : (s.direction || 1))
+const ahead = []          // reused: the rows ahead of the locomotive, nearest first: { d, s, name, v, step, spur }
+/** Fill `ahead` for the current position and direction; returns the direction. */
+function lookAhead(s) {
+  const dir = travelDir(s), pos = s.pos ?? { edge: 'main', s: 0 }
+  ahead.length = 0
+  let base = 0, from = pos.s
+  if (pos.edge === 'spur') {
+    const lim = SPEED_LIMITS.spur
+    if (dir > 0) {
+      for (const [f, , v] of lim) if (f > pos.s) ahead.push({ d: f - pos.s, s: -1, name: '', v, step: true })
+      base = SPUR_LENGTH - pos.s; from = JUNCTION_S
+      ahead.push({ d: base, s: JUNCTION_S, name: 'Abzw  Depot junction: on to the main line', v: limitMain(JUNCTION_S + 1), step: false })
+    } else {
+      for (let i = lim.length - 2; i >= 0; i--) if (lim[i][1] < pos.s) ahead.push({ d: pos.s - lim[i][1], s: -1, name: '', v: lim[i][2], step: true })
+      ahead.push({ d: Math.max(0, pos.s - 44), s: -1, name: 'Bw  Locomotive shed', v: lim[0][2], step: false })
+      ahead.push({ d: pos.s, s: -1, name: 'Buffer stop: end of the depot road', v: 0, step: false })
+      return dir
+    }
+  }
+  const list = ROUTE[dir], n0 = ahead.length
+  for (const e of list) {
+    const d = dir > 0 ? wrapS(e.s - from) : wrapS(from - e.s)
+    if (pos.edge === 'spur' && d < 1) continue
+    ahead.push({ d: base + d, s: e.s, name: e.name, v: e.v, step: e.step, hp: e.hp })
+  }
+  if (n0 === 0) ahead.sort((p, q) => p.d - q.d); else { const head = ahead.splice(0, n0); ahead.sort((p, q) => p.d - q.d); ahead.unshift(...head) }
+  return dir
+}
+/** The next change of the speed limit ahead: { v, d } or null. Recomputed only every 5 m of travel. */
+const NL = { v: 0, d: 0 }
+let nlKey = NaN, nlHas = false
+function nextLimit(s) {
+  const now = s.speedLimit ?? 0, key = (s.pos?.edge === 'spur' ? 5e6 : 0) + Math.round((s.pos?.s ?? 0) / 5) * 8 + (travelDir(s) + 1) + now * 1e7
+  if (key !== nlKey) {
+    nlKey = key; nlHas = false
+    lookAhead(s)
+    for (const e of ahead) if (e.step && e.v !== now && e.d > 1) { NL.v = e.v; NL.d = e.d; nlHas = true; break }
+  }
+  return nlHas ? NL : null
+}
+const km = q => (q / 1000).toFixed(1).replace('.', ',')
+const dist = d => (d >= 1000 ? `${km(d)} km` : `${Math.round(d / 10) * 10} m`)
+function sigTimetable(s) { return hmix(hstr(hmix(hmix(hstr(7, s.pos?.edge), Math.round((s.pos?.s ?? 0) / 10)), travelDir(s)), s.station?.id), Math.floor(s.t)) }
+function drawTimetable(g, s) {
+  const dir = lookAhead(s), pos = s.pos ?? { edge: 'main', s: 0 }
+  header(g, 'EBuLa   Lz 91827', s, dir > 0 ? 'km rising' : 'km falling')
+  const top = 62, rh = 34, rows = 11, yOf = i => top + (rows - 1 - i) * rh + rh / 2      // i = 0 is the bottom row
+  g.fillStyle = C.panel; g.fillRect(0, 36, W, 24)
+  txt(g, 'km/h', 46, 53, 14, C.dim, 'center'); txt(g, 'km', 140, 53, 14, C.dim, 'center'); txt(g, 'Location', 200, 53, 14, C.dim); txt(g, 'ahead', W - 12, 53, 14, C.dim, 'right')
+  g.strokeStyle = C.line; g.lineWidth = 1
+  for (let i = 1; i < rows; i++) {
+    const e = ahead[i - 1], y = yOf(i)
     g.beginPath(); g.moveTo(0, y + rh / 2); g.lineTo(W, y + rh / 2); g.stroke()
-    if (r.v) txt(g, String(r.v), 46, y + 8, 24, C.text, 'center', 700)
-    txt(g, (r.s / 1000).toFixed(1).replace('.', ','), 140, y + 7, 19, C.text, 'center')
-    if (r.name) txt(g, r.name, 200, y + 7, 18, C.text)
+    if (!e) continue
+    if (e.step) { g.fillStyle = '#1a2330'; g.fillRect(0, y - rh / 2 + 1, 92, rh - 2) }
+    if (e.v) txt(g, String(e.v), 46, y + 8, e.step ? 24 : 19, e.step ? C.text : C.dim, 'center', e.step ? 700 : 500)
+    if (e.s >= 0) txt(g, km(e.s), 140, y + 7, 19, C.text, 'center')
+    const stop = e.hp && e.hp === s.station?.id                                         // the next booked stop
+    if (e.hp) { g.fillStyle = stop ? C.yellow : C.dim; g.fillRect(188, y - rh / 2 + 4, 5, rh - 8) }
+    txt(g, e.name || (e.step ? `Speed limit ${e.v} km/h` : ''), 200, y + 7, e.name ? 18 : 16, stop ? C.yellow : e.name ? C.text : C.dim, 'left', e.hp ? 700 : 500)
+    txt(g, dist(e.d), W - 12, y + 7, 15, C.dim, 'right')
   }
-  const yd = top + n * rh + rh / 2
-  txt(g, '25', 46, yd + 8, 24, C.dim, 'center', 700); txt(g, 'Bw  Depot road (spur)', 200, yd + 7, 18, C.dim)
   g.beginPath(); g.moveTo(92, 36); g.lineTo(92, H); g.moveTo(186, 36); g.lineTo(186, H); g.stroke()
-  // position marker
-  let y = yd
-  if (s.pos && s.pos.edge === 'main') {
-    const ps = s.pos.s; let i = 0
-    while (i < n - 2 && ROWS[i + 1].s <= ps) i++
-    const a = ROWS[i], b = ROWS[i + 1], f = Math.max(0, Math.min(1, (ps - a.s) / Math.max(1, b.s - a.s)))
-    y = yOf(i) + (yOf(i + 1) - yOf(i)) * f
-  }
-  g.fillStyle = C.yellow; g.fillRect(94, y - 1.5, W - 94, 3)
-  g.beginPath(); g.moveTo(94, y - 9); g.lineTo(110, y); g.lineTo(94, y + 9); g.closePath(); g.fill()
-  txt(g, `limit ${Math.round(s.speedLimit ?? 0)} km/h`, W - 12, H - 10, 15, C.dim, 'right')
+  // the bottom row: where we are
+  const y = yOf(0)
+  g.fillStyle = '#2a2408'; g.fillRect(0, y - rh / 2, W, rh)
+  g.fillStyle = C.yellow; g.fillRect(0, y - rh / 2, W, 3)
+  g.beginPath(); g.moveTo(94, y - 6); g.lineTo(110, y + 3); g.lineTo(94, y + 12); g.closePath(); g.fill()
+  txt(g, String(Math.round(s.speedLimit ?? 0)), 46, y + 10, 24, C.yellow, 'center', 700)
+  if (pos.edge === 'main') txt(g, km(pos.s), 140, y + 9, 19, C.yellow, 'center', 600)
+  txt(g, pos.edge === 'main' ? 'Position' : 'Bw  Depot road (spur)', 200, y + 9, 18, C.yellow, 'left', 600)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -148,12 +218,18 @@ function drawDiag(g, s) {
 // 3. Main driving display: speedometer, AFB marker, tractive / braking effort, line voltage and current, status.
 const SP = { x: 228, y: 252, r: 168 }
 const spA = v => (135 + Math.max(0, Math.min(200, v)) / 200 * 270) * Math.PI / 180
+const LOCO_M = 18.98                                             // length over buffers
+/** True when the train's doors are not all shut and locked (false while the sim has no door state). */
+const doorsOpen = s => !!s.doors && s.doors.closed === false
 function sigMain(s, c) {
   let h = hmix(13, Math.round((s.speedKmh ?? 0) * 5))
   h = hmix(h, Math.round(c.afbSpeed ?? 0)); h = hmix(h, Math.round(s.te ?? 0)); h = hmix(h, Math.round((s.teMax ?? 0) / 4))
   h = hmix(h, Math.round((s.primaryVoltage ?? 0) * 10)); h = hmix(h, Math.round((s.lineCurrent ?? 0) / 2)); h = hmix(h, Math.round((c.throttle ?? 0) * 50))
   h = hmix(h, (s.mcbClosed ? 1 : 0) | (s.tractionReady ? 2 : 0) | ((s.reverser ?? 0) + 1) << 2 | (s.panto?.[0]?.contact ? 16 : 0) | (s.panto?.[1]?.contact ? 32 : 0) | (s.panto?.[0]?.cmd ? 64 : 0) | (s.panto?.[1]?.cmd ? 128 : 0))
   h = hmix(h, s.speedLimit ?? 0); h = hstr(h, s.tractionInhibit); h = hstr(h, s.mcbTrip)
+  const nl = nextLimit(s); h = hmix(h, nl ? nl.v * 4096 + Math.round(nl.d / 10) : -1)
+  const stn = s.station; h = hstr(h, stn?.id); h = hmix(h, stn ? Math.round((stn.distance ?? 0) / 10) * 8 + (stn.atPlatform ? 4 : 0) + (stn.side ?? 0) + 1 : -1)
+  h = hmix(h, (s.rake?.coupled ? 1 : 0) | (doorsOpen(s) ? 2 : 0))
   return hmix(h, Math.floor(s.t))
 }
 function drawMain(g, s, c, cabNo) {
@@ -181,6 +257,24 @@ function drawMain(g, s, c, cabNo) {
     g.fillStyle = C.magenta; g.beginPath(); g.moveTo(-14, 0); g.lineTo(6, -9); g.lineTo(6, 9); g.closePath(); g.fill(); g.restore()
   }
   txt(g, 'km/h', x, y - 56, 17, C.dim, 'center')
+  // the next change of the speed limit ahead, and how far
+  const nl = nextLimit(s)
+  txt(g, 'next limit', 10, 58, 13, C.dim)
+  if (nl) { txt(g, String(nl.v), 10, 84, 26, nl.v < lim ? C.yellow : C.text, 'left', 700); txt(g, `in ${dist(nl.d)}`, 10, 102, 14, C.dim) } else txt(g, '—', 10, 82, 22, C.dim)
+  // the next stop: name, distance to the stop board, platform side (seen from this cab)
+  const stn = s.station
+  txt(g, 'next stop', 436, 58, 13, C.dim, 'right')
+  if (stn) {
+    txt(g, String(stn.name ?? stn.id ?? ''), 436, 80, 19, stn.atPlatform ? C.green : C.text, 'right', 700)
+    const side = stn.side < 0 ? 'platform left' : stn.side > 0 ? 'platform right' : ''
+    txt(g, stn.atPlatform ? `at the platform` : `in ${dist(Math.max(0, stn.distance ?? 0))}`, 436, 99, 14, stn.atPlatform ? C.green : C.dim, 'right')
+    if (side) txt(g, side, 436, 116, 13, C.dim, 'right')
+  } else txt(g, '—', 436, 82, 22, C.dim, 'right')
+  // the train: length and mass with the coaches coupled
+  const coupled = !!s.rake?.coupled
+  txt(g, coupled ? `Train  ${RAKE.coaches} coaches` : 'Light engine', 8, 384, 13, C.dim)
+  txt(g, `${Math.round(LOCO_M + (coupled ? RAKE.length : 0))} m   ${Math.round((SPEC.mass + (coupled ? RAKE.coaches * RAKE.coachMass : 0)) / 1000)} t`, 8, 402, 15, C.text, 'left', 600)
+  if (s.doors) tile(g, 304, 376, 132, 28, doorsOpen(s) ? 'Doors not closed' : 'Doors closed', C.yellow, doorsOpen(s))
   txt(g, afb > 0 ? `AFB ${Math.round(afb)}` : 'AFB off', x, y + 124, 17, afb > 0 ? C.magenta : C.dim, 'center', 600)
   // needle
   const a = spA(v)
@@ -228,6 +322,7 @@ function sigProt(s) {
   let h = hmix(17, Math.round((s.sifa?.timer ?? 0) * 4)); h = hmix(h, (s.sifa?.stage ?? 0) | (s.sifa?.isolated ? 8 : 0) | (s.emergency ? 16 : 0) | (s.parkingBrakeApplied ? 32 : 0) | (s.sanding ? 64 : 0) | ((s.wheelSlip ?? 0) > 0.05 ? 128 : 0))
   h = hmix(h, Math.round((s.mainRes ?? 0) * 20)); h = hmix(h, Math.round((s.brakePipe ?? 0) * 20)); h = hmix(h, Math.round((s.brakeCyl ?? 0) * 20))
   h = hmix(h, s.speedLimit ?? 0); h = hmix(h, (s.speedKmh ?? 0) > (s.speedLimit ?? 999) + 2 ? 1 : 0); h = hstr(h, s.emergencyReason)
+  h = hmix(h, s.rake?.coupled ? 1 + Math.round((s.rake.brakeCyl ?? 0) * 20) : 0); h = hmix(h, doorsOpen(s) ? 1 : 0)
   return hmix(h, Math.floor(s.t * 2))
 }
 function drawProt(g, s) {
@@ -255,7 +350,7 @@ function drawProt(g, s) {
     g.save(); g.beginPath(); g.rect(8, 326, 316, 24); g.clip(); txt(g, String(s.emergencyReason ?? ''), 166, 343, 14, '#fff', 'center'); g.restore()
   } else {
     g.strokeStyle = C.line; g.lineWidth = 1.5; g.strokeRect(8.75, 276.75, 314.5, 72.5)
-    const bc = s.brakeCyl ?? 0
+    const bc = Math.max(s.brakeCyl ?? 0, s.rake?.coupled ? s.rake.brakeCyl ?? 0 : 0)
     txt(g, bc > 0.15 ? 'Brakes applied' : 'Brakes released', 166, 308, 20, bc > 0.15 ? C.yellow : C.green, 'center', 700)
     txt(g, `friction brake force ${Math.round(s.brakeForce ?? 0)} kN`, 166, 332, 14, C.dim, 'center')
   }
@@ -264,16 +359,21 @@ function drawProt(g, s) {
   tile(g, 8, 410, 152, 34, (s.wheelSlip ?? 0) > 0.05 ? 'Wheel slip' : 'Adhesion OK', C.yellow, (s.wheelSlip ?? 0) > 0.05)
   tile(g, 172, 410, 152, 34, s.compressorOn ? 'Compressor ON' : 'Compressor off', C.green, !!s.compressorOn)
   // pressures
-  const bars = [['HBL', 'Main res.', s.mainRes ?? 0, 12, C.red, 8.5, 10], ['HL', 'Brake pipe', s.brakePipe ?? 0, 6, C.yellow, 4.9, 5.1], ['C', 'Brake cyl.', s.brakeCyl ?? 0, 6, C.cyan, 0, 3.8]]
-  for (let i = 0; i < 3; i++) {
-    const [ab, name, val, max, cl, n0, n1] = bars[i], x = 356 + i * 96, y0 = 84, y1 = 384
-    txt(g, ab, x + 20, y0 - 30, 20, cl, 'center', 700); txt(g, name, x + 20, y0 - 12, 12.5, C.dim, 'center')
-    vbar(g, x, y0, y1, 40, val / max, cl)
+  const train = !!s.rake?.coupled, n = train ? 4 : 3, pitch = train ? 72 : 96, bw = train ? 34 : 40
+  for (let i = 0; i < n; i++) {
+    const [ab, name, max, cl, n0, n1] = BARS[i === 2 && train ? 4 : i], val = i === 0 ? s.mainRes ?? 0 : i === 1 ? s.brakePipe ?? 0 : i === 2 ? s.brakeCyl ?? 0 : s.rake.brakeCyl ?? 0
+    const x = (train ? 350 : 356) + i * pitch, y0 = 84, y1 = 384
+    txt(g, ab, x + bw / 2, y0 - 30, 20, cl, 'center', 700); txt(g, name, x + bw / 2, y0 - 12, 12.5, C.dim, 'center')
+    vbar(g, x, y0, y1, bw, val / max, cl)
     g.fillStyle = C.green; g.fillRect(x - 6, y1 - (y1 - y0) * n1 / max, 3, (y1 - y0) * (n1 - n0) / max)
-    for (let q = 0; q <= max; q += max / 6) txt(g, String(q), x + 46, y1 - (y1 - y0) * q / max + 5, 12.5, C.dim)
-    txt(g, val.toFixed(1), x + 20, y1 + 30, 24, C.text, 'center', 700); txt(g, 'bar', x + 20, y1 + 48, 13, C.dim, 'center')
+    for (let q = 0; q <= max; q += max / 6) txt(g, String(q), x + bw + 5, y1 - (y1 - y0) * q / max + 5, 12.5, C.dim)
+    txt(g, val.toFixed(1), x + bw / 2, y1 + 30, train ? 22 : 24, C.text, 'center', 700); txt(g, 'bar', x + bw / 2, y1 + 48, 13, C.dim, 'center')
   }
+  if (s.doors) tile(g, 8, 450, 316, 26, doorsOpen(s) ? 'Türen offen   Doors not closed' : 'Türen zu   Doors closed', C.yellow, doorsOpen(s))
 }
+// pressure bars: abbreviation, name, full scale, colour, normal band. The last two replace 'C' when a train is coupled.
+const BARS = [['HBL', 'Main res.', 12, C.red, 8.5, 10], ['HL', 'Brake pipe', 6, C.yellow, 4.9, 5.1], ['C', 'Brake cyl.', 6, C.cyan, 0, 3.8],
+  ['C Zug', 'Train cyl.', 6, C.cyan, 0, 3.8], ['C Lok', 'Loco cyl.', 6, C.cyan, 0, 3.8]]
 
 const NAMES = ['Timetable display', 'Diagnostic display', 'Driving display', 'Train protection display']
 

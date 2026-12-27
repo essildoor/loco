@@ -1,0 +1,100 @@
+<!doctype html><meta charset="utf-8"><title>systems</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:system-ui,sans-serif}
+#dbg{position:fixed;left:8px;bottom:8px;color:#9ab;font:11px ui-monospace,monospace;pointer-events:none;white-space:pre}</style>
+<div id="dbg"></div>
+<script type="module">
+// Dev page of the `systems` module: equipment + system views.
+// ?view=hv|traction|air|cooling|aux|mech|none   state: &panto=1|2|3&mcb=1&power=3000&speed=20&brakeCyl=2&comp=1&sand=1&battery=0
+// ?cam=x,y,z&look=x,y,z (normal view)   &card=<partId> (open an info card)   &standin=1 (force the stand-in exterior)
+// &hide=shell (normal view without the body)   &az=..&el=..&dist=.. (view camera)
+import * as THREE from 'three'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { createSystems } from '/src/loco/systems.js'
+import { createStandinExterior, createStandinState } from '/src/view/xray/standin.js'
+
+const q = new URLSearchParams(location.search)
+const vec = (k, d) => (q.get(k) || d).split(',').map(Number)
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(innerWidth, innerHeight)
+document.body.append(renderer.domElement)
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.55
+const scene = new THREE.Scene()
+const sky = new Sky(); sky.scale.setScalar(4000)
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(72), THREE.MathUtils.degToRad(215))
+sky.material.uniforms.turbidity.value = 6; sky.material.uniforms.rayleigh.value = 1.6; sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.sunPosition.value.copy(sunDir)
+scene.add(sky)
+const pm = new THREE.PMREMGenerator(renderer), es = new THREE.Scene(); es.add(sky.clone()); scene.environment = pm.fromScene(es).texture; scene.environmentIntensity = 0.6
+const sun = new THREE.DirectionalLight(0xffe2b8, 4); sun.position.copy(sunDir).multiplyScalar(60); scene.add(sun)
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x5b4a33, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.2; scene.add(ground)
+for (const s of [-1, 1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.17, 60), new THREE.MeshStandardMaterial({ color: 0x6a5a50, metalness: 0.8, roughness: 0.5 })); r.position.set(s * 0.7525, -0.085, 0); scene.add(r) }
+
+// the locomotive: real exterior when it exists, otherwise the stand-in
+const locoRoot = new THREE.Group(); locoRoot.name = 'loco'; scene.add(locoRoot)
+let exterior = null, extKind = 'stand-in'
+if (!q.has('standin')) {
+  try {
+    const extUrl = '/src/loco/' + 'exterior.js', probe = await fetch(extUrl, { method: 'HEAD' })
+    if (probe.ok && !(probe.headers.get('content-type') || '').includes('html')) {
+      const m = await import(/* @vite-ignore */ extUrl)
+      exterior = await m.createExterior(); extKind = 'real'
+    }
+  } catch (e) { console.warn('exterior.js not usable, using the stand-in:', e.message) }
+}
+if (!exterior) exterior = createStandinExterior()
+locoRoot.add(exterior.group)
+const systems = createSystems()
+locoRoot.add(systems.group)
+if (q.get('hide') === 'shell') locoRoot.traverse(o => { if (o.userData.shell) o.visible = false })
+
+const state = createStandinState(q)
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 3000)
+camera.position.set(...vec('cam', '9,3.4,13'))
+const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(...vec('look', '0,2,0')); controls.update()
+
+let xray = null
+const view = q.get('view') || 'none'
+try {
+  const xrayUrl = '/src/view/' + 'xray.js', m = await import(/* @vite-ignore */ xrayUrl)
+  xray = m.createXray({ scene, renderer, locoRoot, parts: systems.parts, getState: () => state, getPlayerCamera: () => camera })
+  document.body.append(xray.dom)
+  if (view !== 'none') { xray.enter(view, { instant: true, az: q.has('az') ? +q.get('az') : undefined, el: q.has('el') ? +q.get('el') : undefined, dist: q.has('dist') ? +q.get('dist') : undefined }); controls.enabled = false }
+  if (q.get('card')) xray.showCard(q.get('card'))
+} catch (e) { if (view !== 'none') throw e; console.warn('xray not loaded:', e.message) }
+
+// keys for manual testing: P pantograph, M breaker, C compressor, B brake, T power, R regenerate, 1-6 views, 0 leave
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase()
+  if (k === 'p') { const up = !state.panto[1].contact; state.panto[1] = { cmd: +up, h: +up, contact: up }; state.primaryVoltage = up ? 15 : 0; if (!up) state.mcbClosed = state.transformerOn = state.auxConverterOn = state.batteryCharging = false }
+  if (k === 'm' && state.panto[1].contact) { const c = !state.mcbClosed; state.mcbClosed = state.transformerOn = state.auxConverterOn = state.batteryCharging = c; state.fans.cooling = c ? 0.6 : 0; state.fans.motorBlowers = c ? 0.8 : 0 }
+  if (k === 'c') state.compressorOn = !state.compressorOn
+  if (k === 'b') state.brakeCyl = state.brakeCyl > 0 ? 0 : 3.8
+  if (k === 't') { state.power = state.power > 0 ? 0 : 4000; state.te = state.power ? 200 : 0; state.speed = 20; state.lineCurrent = state.power / 15 }
+  if (k === 'r') { state.power = state.power < 0 ? 0 : -3000; state.te = state.power ? -150 : 0; state.speed = 20; state.lineCurrent = state.power / 15 }
+  const i = '123456'.indexOf(k)
+  if (xray && i >= 0) { xray.enter(xray.systems[i].id); controls.enabled = false }
+  if (xray && k === '0') xray.exit()
+})
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() })
+
+const clock = new THREE.Clock(), dbg = document.getElementById('dbg')
+let frames = 0
+function loop() {
+  const dt = Math.min(0.05, clock.getDelta())
+  state.t += dt; state.wheelAngle += state.speed / 0.625 * dt; state.odometer += state.speed * dt
+  if (state.compressorOn) state.mainRes = Math.min(10, state.mainRes + dt * 0.05)
+  exterior.update?.(state, dt)
+  systems.update(state, dt)
+  if (xray) { xray.update(dt); if (!xray.active) controls.enabled = true }
+  renderer.info.reset?.()
+  renderer.render(scene, xray && xray.active ? xray.camera : camera)
+  if (++frames === 30) {
+    window.__info = { exterior: extKind, tris: systems.stats.tris, meshes: systems.stats.meshes, calls: renderer.info.render.calls, frameTris: renderer.info.render.triangles }
+    dbg.textContent = JSON.stringify(window.__info)
+    if (q.has('nodbg')) dbg.remove()
+    window.__ready = true
+  }
+  requestAnimationFrame(loop)
+}
+loop()
+window.__dev = { scene, locoRoot, systems, state, xray, camera, renderer }
+</script>
